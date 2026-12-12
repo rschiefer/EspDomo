@@ -1,0 +1,547 @@
+#include "web.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+#include "esp_heap_caps.h"
+#include "esp_http_server.h"
+#include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "mbedtls/base64.h"
+#include "nvs.h"
+#include "backup.h"
+#include "cam.h"
+#include "cam_model.h"
+#include "fullbackup.h"
+#include "storage.h"
+#include "zw_driver.h"
+
+static const char *TAG = "web";
+#define NS_WEB "web"
+#define MAX_BODY (32 * 1024) /* settings import with all rules */
+
+extern const char index_html_start[] asm("_binary_index_html_start");
+extern const char home_html_start[] asm("_binary_home_html_start");
+extern const char home_html_end[] asm("_binary_home_html_end");
+extern const char index_html_end[] asm("_binary_index_html_end");
+
+static char s_auth[128]; /* expected "Basic ..." header, empty = no auth */
+
+static void load_auth(void)
+{
+    char pw[64] = {0};
+    char auth[sizeof(s_auth)] = {0};
+    esp_err_t err = storage_get_str(NS_WEB, "password", pw, sizeof(pw));
+    if (err == ESP_OK && pw[0]) {
+        char plain[80];
+        snprintf(plain, sizeof(plain), "admin:%s", pw);
+        size_t olen = 0;
+        strcpy(auth, "Basic ");
+        mbedtls_base64_encode((unsigned char *)auth + 6, sizeof(auth) - 7, &olen,
+                              (const unsigned char *)plain, strlen(plain));
+        auth[6 + olen] = 0;
+    } else if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
+        /* a password is set but unreadable: stay locked rather than open */
+        ESP_LOGE(TAG, "can't read web password (%s): web UI locked", esp_err_to_name(err));
+        strcpy(auth, "\x01locked");
+    }
+    memcpy(s_auth, auth, sizeof(s_auth));
+}
+
+esp_err_t web_set_password(const char *password)
+{
+    if (password && strlen(password) > 63) return ESP_ERR_INVALID_SIZE;
+    esp_err_t err = (password && *password) ? storage_set_str(NS_WEB, "password", password)
+                                            : storage_erase_key(NS_WEB, "password");
+    load_auth();
+    return err == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : err;
+}
+
+static bool authorized(httpd_req_t *req)
+{
+    if (!s_auth[0]) return true;
+    char hdr[128];
+    if (httpd_req_get_hdr_value_str(req, "Authorization", hdr, sizeof(hdr)) == ESP_OK &&
+        strcmp(hdr, s_auth) == 0) {
+        return true;
+    }
+    httpd_resp_set_status(req, "401 Unauthorized");
+    httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"EspDomo\"");
+    httpd_resp_sendstr(req, "authentication required");
+    return false;
+}
+
+static esp_err_t index_get(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    return httpd_resp_send(req, index_html_start, index_html_end - index_html_start);
+}
+
+static const char *status_line(int code)
+{
+    switch (code) {
+    case 200: return "200 OK";
+    case 400: return "400 Bad Request";
+    case 401: return "401 Unauthorized";
+    case 403: return "403 Forbidden";
+    case 404: return "404 Not Found";
+    case 405: return "405 Method Not Allowed";
+    case 409: return "409 Conflict";
+    case 415: return "415 Unsupported Media Type";
+    case 503: return "503 Service Unavailable";
+    default: return "500 Internal Server Error";
+    }
+}
+
+static esp_err_t json_reply(httpd_req_t *req, const char *status, const char *body)
+{
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, body);
+}
+
+/* CSRF guard. Another web page can make the browser POST here only with a "simple" content
+ * type (text/plain, form, multipart, or none) unless we allow it via CORS, which we never
+ * do. So a POST must carry the type our own UI sends: application/json, or
+ * application/octet-stream for uploads. Otherwise 415. */
+static bool post_type_ok(httpd_req_t *req, const char *want)
+{
+    if (req->method != HTTP_POST) return true;
+    char ct[96];
+    size_t n = strlen(want);
+    if (httpd_req_get_hdr_value_str(req, "Content-Type", ct, sizeof(ct)) == ESP_OK &&
+        strncasecmp(ct, want, n) == 0 && (ct[n] == 0 || ct[n] == ';' || ct[n] == ' ')) {
+        return true;
+    }
+    char msg[96];
+    snprintf(msg, sizeof(msg), "{\"error\":\"Content-Type must be %s\"}", want);
+    json_reply(req, "415 Unsupported Media Type", msg);
+    return false;
+}
+
+static esp_err_t api_handler(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    if (!post_type_ok(req, "application/json")) return ESP_OK;
+    char *body = NULL;
+    if (req->content_len > 0) {
+        if (req->content_len > MAX_BODY) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too large");
+            return ESP_OK;
+        }
+        body = heap_caps_calloc_prefer(1, req->content_len + 1, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
+        if (!body) return httpd_resp_send_500(req);
+        size_t got = 0;
+        while (got < req->content_len) {
+            int r = httpd_req_recv(req, body + got, req->content_len - got);
+            if (r <= 0) {
+                free(body);
+                return ESP_FAIL;
+            }
+            got += (size_t)r;
+        }
+    }
+    const char *method = req->method == HTTP_GET ? "GET" : req->method == HTTP_POST ? "POST" : "OTHER";
+    /* someone is working in the UI: an automatic backup now would turn the radio off on them */
+    if (req->method == HTTP_POST) backup_note_activity();
+    char *out = NULL;
+    int code = zw_driver_api(method, req->uri, body, &out);
+    free(body);
+    httpd_resp_set_status(req, status_line(code));
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t err = httpd_resp_sendstr(req, out ? out : "{}");
+    free(out);
+    return err;
+}
+
+/* /api/cams...: the camera list (cam.c), and /api/cams/<id>/snapshot[?live=1] as a JPEG */
+static esp_err_t cams_handler(httpd_req_t *req)
+{
+    /* a motion event from a camera: it can't log in, the per-camera key in the URL is the secret */
+    const char *m = strstr(req->uri, "/motion?");
+    if (m && !strncmp(req->uri, "/api/cams/", 10) && (size_t)(m - req->uri) - 10 < 16) {
+        char id[16], key[CAM_KEY_LEN] = "";
+        size_t n = (size_t)(m - req->uri) - 10;
+        memcpy(id, req->uri + 10, n);
+        id[n] = 0;
+        httpd_query_key_value(m + 8, "key", key, sizeof(key));
+        int code = cam_motion_event(id, key);
+        return json_reply(req, status_line(code), code == 200 ? "{\"result\":\"ok\"}" : "{\"error\":\"refused\"}");
+    }
+    if (!authorized(req)) return ESP_OK;
+    if (!post_type_ok(req, "application/json")) return ESP_OK;
+    char path[96];
+    if (strlen(req->uri) >= sizeof(path)) return json_reply(req, "404 Not Found", "{\"error\":\"unknown camera request\"}");
+    memcpy(path, req->uri, strlen(req->uri) + 1);
+    char *q = strchr(path, '?');
+    bool live = q && strstr(q, "live=1");
+    if (q) *q = 0;
+    size_t pl = strlen(path);
+    if (req->method == HTTP_GET && pl > 19 && !strncmp(path, "/api/cams/", 10) && !strcmp(path + pl - 9, "/snapshot")) {
+        char id[16];
+        size_t n = pl - 9 - 10; /* "/api/cams/" */
+        if (n >= sizeof(id)) return json_reply(req, "404 Not Found", "{\"error\":\"no such camera\"}");
+        memcpy(id, path + 10, n);
+        id[n] = 0;
+        uint8_t *jpg;
+        size_t len;
+        uint32_t frame;
+        if (!cam_snapshot(id, live, 3000, &jpg, &len, &frame))
+            return json_reply(req, "404 Not Found", "{\"error\":\"no picture from this camera\"}");
+        char fr[12];
+        snprintf(fr, sizeof(fr), "%lu", (unsigned long)frame);
+        httpd_resp_set_type(req, "image/jpeg");
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        httpd_resp_set_hdr(req, "X-Frame", fr);
+        esp_err_t err = httpd_resp_send(req, (const char *)jpg, (ssize_t)len);
+        free(jpg);
+        return err;
+    }
+    char *body = NULL;
+    if (req->content_len > 0) {
+        if (req->content_len > 1024) return json_reply(req, "400 Bad Request", "{\"error\":\"body too large\"}");
+        body = calloc(1, req->content_len + 1);
+        if (!body) return httpd_resp_send_500(req);
+        size_t got = 0;
+        while (got < req->content_len) {
+            int r = httpd_req_recv(req, body + got, req->content_len - got);
+            if (r <= 0) {
+                free(body);
+                return ESP_FAIL;
+            }
+            got += (size_t)r;
+        }
+    }
+    char *out = NULL;
+    int code = cam_api(req->method == HTTP_GET ? "GET" : "POST", path, body, &out);
+    free(body);
+    esp_err_t err = json_reply(req, status_line(code), out ? out : "{}");
+    free(out);
+    return err;
+}
+
+typedef struct {
+    uint8_t *buf;
+    uint32_t size;
+    uint32_t home_id;
+} nvm_copy_t;
+
+static void nvm_copy_fn(zw_ctrl_t *c, void *arg)
+{
+    nvm_copy_t *o = arg;
+    if (c->nvm.state != ZW_NVM_DONE || !c->nvm.buf) return;
+    o->buf = heap_caps_malloc_prefer(c->nvm.size, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
+    if (!o->buf) return;
+    memcpy(o->buf, c->nvm.buf, c->nvm.size);
+    o->size = c->nvm.size;
+    o->home_id = c->nvm.home_id;
+}
+
+/* GET the last controller NVM backup as a file (start one with POST /api/controller/nvm-backup) */
+static esp_err_t nvm_download(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    nvm_copy_t o = {0};
+    if (zw_driver_call(nvm_copy_fn, &o, 2000) != ESP_OK || !o.buf) {
+        free(o.buf);
+        httpd_resp_set_status(req, "404 Not Found");
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, "{\"error\":\"no backup available\"}");
+    }
+    char disp[80];
+    snprintf(disp, sizeof(disp), "attachment; filename=\"zwave-nvm-%08lx.bin\"", (unsigned long)o.home_id);
+    httpd_resp_set_type(req, "application/octet-stream");
+    httpd_resp_set_hdr(req, "Content-Disposition", disp);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t err = httpd_resp_send(req, (const char *)o.buf, o.size);
+    free(o.buf);
+    return err;
+}
+
+typedef struct {
+    const uint8_t *data;
+    size_t len;
+    zw_status_t st;
+} nvm_restore_t;
+
+static void nvm_restore_fn(zw_ctrl_t *c, void *arg)
+{
+    nvm_restore_t *r = arg;
+    r->st = zw_ctrl_nvm_restore(c, r->data, r->len); /* copies the data */
+}
+
+/* POST a raw NVM backup (application/octet-stream) to write it back to the stick. */
+static esp_err_t nvm_restore_handler(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    if (!post_type_ok(req, "application/octet-stream")) return ESP_OK;
+    httpd_resp_set_type(req, "application/json");
+    if (req->content_len < 64 || req->content_len > 0x10000) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        return httpd_resp_sendstr(req, "{\"error\":\"not an NVM backup (size)\"}");
+    }
+    uint8_t *buf = heap_caps_malloc(req->content_len, MALLOC_CAP_SPIRAM);
+    if (!buf) {
+        httpd_resp_set_status(req, "500 Internal Server Error");
+        return httpd_resp_sendstr(req, "{\"error\":\"out of memory\"}");
+    }
+    size_t got = 0;
+    int timeouts = 0;
+    while (got < (size_t)req->content_len) {
+        int r = httpd_req_recv(req, (char *)buf + got, req->content_len - got);
+        if (r == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 5) continue;
+        if (r <= 0) break;
+        timeouts = 0;
+        got += (size_t)r;
+    }
+    nvm_restore_t a = {.data = buf, .len = got, .st = ZW_ERR_INVALID};
+    if (got == (size_t)req->content_len) zw_driver_call(nvm_restore_fn, &a, 5000);
+    free(buf);
+    if (a.st != ZW_OK) {
+        httpd_resp_set_status(req, "409 Conflict");
+        return httpd_resp_sendstr(req, got == (size_t)req->content_len
+                                           ? "{\"error\":\"controller busy or not ready\"}"
+                                           : "{\"error\":\"upload incomplete\"}");
+    }
+    ESP_LOGW(TAG, "NVM restore: writing %u bytes to the stick", (unsigned)got);
+    return httpd_resp_sendstr(req, "{\"result\":\"ok\"}");
+}
+
+/* Backups saved on the ESP32 flash:
+ *   GET  /api/backups                list
+ *   GET  /api/backups/<name>         download
+ *   POST /api/backups/<name>/restore write it to the stick
+ *   POST /api/backups/<name>/delete */
+static esp_err_t backups_handler(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    if (!post_type_ok(req, "application/json")) return ESP_OK;
+    const char *rest = req->uri + strlen("/api/backups");
+    if (*rest == 0 || !strcmp(rest, "/")) {
+        if (req->method != HTTP_GET) return json_reply(req, "405 Method Not Allowed", "{\"error\":\"use GET\"}");
+        cJSON *o = backup_list_json();
+        char *out = o ? cJSON_PrintUnformatted(o) : NULL;
+        cJSON_Delete(o);
+        esp_err_t err = json_reply(req, out ? "200 OK" : "500 Internal Server Error", out ? out : "{}");
+        free(out);
+        return err;
+    }
+    char name[40], action[12] = "";
+    const char *slash = strchr(rest + 1, '/');
+    size_t nlen = slash ? (size_t)(slash - rest - 1) : strlen(rest + 1);
+    if (nlen >= sizeof(name)) return json_reply(req, "404 Not Found", "{\"error\":\"no such backup\"}");
+    memcpy(name, rest + 1, nlen);
+    name[nlen] = 0;
+    if (slash) snprintf(action, sizeof(action), "%s", slash + 1);
+    if (!backup_valid_name(name)) return json_reply(req, "404 Not Found", "{\"error\":\"no such backup\"}");
+
+    if (req->method == HTTP_POST && !strcmp(action, "delete")) {
+        return backup_delete(name) ? json_reply(req, "200 OK", "{\"result\":\"ok\"}")
+                                   : json_reply(req, "404 Not Found", "{\"error\":\"no such backup\"}");
+    }
+    size_t len = 0;
+    if (req->method == HTTP_GET && !action[0]) {
+        uint8_t *buf = backup_read(name, &len);
+        if (!buf) return json_reply(req, "404 Not Found", "{\"error\":\"no such backup\"}");
+        char disp[80];
+        snprintf(disp, sizeof(disp), "attachment; filename=\"%s\"", name);
+        httpd_resp_set_type(req, "application/octet-stream");
+        httpd_resp_set_hdr(req, "Content-Disposition", disp);
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        esp_err_t err = httpd_resp_send(req, (const char *)buf, len);
+        free(buf);
+        return err;
+    }
+    if (req->method == HTTP_POST && !strcmp(action, "restore")) {
+        uint8_t *buf = backup_read(name, &len);
+        if (!buf) return json_reply(req, "404 Not Found", "{\"error\":\"no such backup\"}");
+        nvm_restore_t a = {.data = buf, .len = len, .st = ZW_ERR_INVALID};
+        zw_driver_call(nvm_restore_fn, &a, 5000);
+        free(buf);
+        if (a.st != ZW_OK) return json_reply(req, "409 Conflict", "{\"error\":\"controller busy or not ready\"}");
+        ESP_LOGW(TAG, "NVM restore from %s: writing %u bytes to the stick", name, (unsigned)len);
+        return json_reply(req, "200 OK", "{\"result\":\"ok\"}");
+    }
+    return json_reply(req, "404 Not Found", "{\"error\":\"not found\"}");
+}
+
+/* One-file backup of the hub:
+ *   GET  /api/backup/full           download (JSON)
+ *   POST /api/backup/full/restore   upload it (application/json): writes the stick, then the
+ *                                   device records, automations and settings come back */
+#define MAX_FULL_BACKUP (512 * 1024)
+static esp_err_t full_backup_handler(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    if (!post_type_ok(req, "application/json")) return ESP_OK;
+    if (req->method == HTTP_GET && !strcmp(req->uri, "/api/backup/full")) {
+        const char *err = NULL;
+        char fname[48], disp[96];
+        char *out = fullbackup_build(&err, fname, sizeof(fname));
+        if (!out) {
+            char msg[160];
+            snprintf(msg, sizeof(msg), "{\"error\":\"%s\"}", err);
+            return json_reply(req, "409 Conflict", msg);
+        }
+        snprintf(disp, sizeof(disp), "attachment; filename=\"%s\"", fname);
+        httpd_resp_set_type(req, "application/json");
+        httpd_resp_set_hdr(req, "Content-Disposition", disp);
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        esp_err_t e = httpd_resp_send(req, out, (ssize_t)strlen(out));
+        free(out);
+        return e;
+    }
+    if (req->method != HTTP_POST || strcmp(req->uri, "/api/backup/full/restore")) {
+        return json_reply(req, "404 Not Found", "{\"error\":\"not found\"}");
+    }
+    if (req->content_len < 2 || req->content_len > MAX_FULL_BACKUP) {
+        return json_reply(req, "400 Bad Request", "{\"error\":\"not a backup file (size)\"}");
+    }
+    char *buf = heap_caps_malloc(req->content_len + 1, MALLOC_CAP_SPIRAM);
+    if (!buf) return json_reply(req, "500 Internal Server Error", "{\"error\":\"out of memory\"}");
+    size_t got = 0;
+    int timeouts = 0;
+    while (got < (size_t)req->content_len) {
+        int r = httpd_req_recv(req, buf + got, req->content_len - got);
+        if (r == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 5) continue;
+        if (r <= 0) break;
+        timeouts = 0;
+        got += (size_t)r;
+    }
+    buf[got] = 0;
+    if (got != (size_t)req->content_len) {
+        free(buf);
+        return json_reply(req, "400 Bad Request", "{\"error\":\"upload incomplete\"}");
+    }
+    backup_note_activity();
+    char msg[160];
+    int code = fullbackup_restore(buf, msg, sizeof(msg));
+    free(buf);
+    cJSON *o = cJSON_CreateObject();
+    if (code == 200) cJSON_AddStringToObject(o, "result", "ok");
+    else cJSON_AddStringToObject(o, "error", msg);
+    char *out = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    esp_err_t e = json_reply(req, status_line(code), out ? out : "{}");
+    free(out);
+    return e;
+}
+
+void ota_confirm_if_pending(void)
+{
+    const esp_partition_t *run = esp_ota_get_running_partition();
+    esp_ota_img_states_t ost;
+    if (run && esp_ota_get_state_partition(run, &ost) == ESP_OK && ost == ESP_OTA_IMG_PENDING_VERIFY) {
+        esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+        if (err == ESP_OK) ESP_LOGI(TAG, "new firmware confirmed");
+        else ESP_LOGE(TAG, "could not confirm the new firmware: %s", esp_err_to_name(err));
+    }
+}
+
+static void restart_task(void *arg)
+{
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    esp_restart();
+}
+
+/* POST raw firmware image (application/octet-stream) */
+static esp_err_t ota_handler(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    if (!post_type_ok(req, "application/octet-stream")) return ESP_OK;
+    /* still on probation after the last update (main.c), yet its web UI works well enough to
+     * upload another image: keep it, or esp_ota_begin refuses */
+    ota_confirm_if_pending();
+    const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
+    if (!part || req->content_len <= 0 || req->content_len > (int)part->size) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad image size");
+        return ESP_OK;
+    }
+    esp_ota_handle_t ota;
+    esp_err_t err = esp_ota_begin(part, req->content_len, &ota);
+    if (err != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
+        return ESP_OK;
+    }
+    ESP_LOGI(TAG, "OTA: receiving %d bytes into %s", req->content_len, part->label);
+    char *buf = malloc(4096);
+    if (!buf) err = ESP_ERR_NO_MEM;
+    int remaining = req->content_len;
+    int timeouts = 0;
+    while (remaining > 0 && err == ESP_OK) {
+        int r = httpd_req_recv(req, buf, remaining < 4096 ? remaining : 4096);
+        if (r == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 5) continue;
+        if (r <= 0) {
+            err = r == HTTPD_SOCK_ERR_TIMEOUT ? ESP_ERR_TIMEOUT : ESP_FAIL;
+            break;
+        }
+        timeouts = 0;
+        err = esp_ota_write(ota, buf, (size_t)r);
+        remaining -= r;
+    }
+    free(buf);
+    if (err == ESP_OK) err = esp_ota_end(ota);
+    else esp_ota_abort(ota);
+    if (err == ESP_OK) err = esp_ota_set_boot_partition(part);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "OTA failed: %s", esp_err_to_name(err));
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
+        return ESP_OK;
+    }
+    ESP_LOGI(TAG, "OTA complete, rebooting into %s", part->label);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, "{\"result\":\"ok\",\"rebooting\":true}");
+    xTaskCreate(restart_task, "restart", 4096, NULL, 5, NULL);
+    return ESP_OK;
+}
+
+/* the dashboard: entities by room (hub model, any radio) */
+static esp_err_t home_get(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    return httpd_resp_send(req, home_html_start, home_html_end - home_html_start);
+}
+
+esp_err_t web_start(void)
+{
+    load_auth();
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.stack_size = 8192;
+    cfg.max_uri_handlers = 18;
+    cfg.lru_purge_enable = true;
+    cfg.uri_match_fn = httpd_uri_match_wildcard;
+    httpd_handle_t srv = NULL;
+    esp_err_t err = httpd_start(&srv, &cfg);
+    if (err != ESP_OK) return err;
+
+    const httpd_uri_t uris[] = {
+        {.uri = "/", .method = HTTP_GET, .handler = index_get},
+        {.uri = "/index.html", .method = HTTP_GET, .handler = index_get},
+        {.uri = "/home", .method = HTTP_GET, .handler = home_get},
+        {.uri = "/api/system/ota", .method = HTTP_POST, .handler = ota_handler},
+        {.uri = "/api/controller/nvm-backup.bin", .method = HTTP_GET, .handler = nvm_download},
+        {.uri = "/api/controller/nvm-restore", .method = HTTP_POST, .handler = nvm_restore_handler},
+        {.uri = "/api/backup/full*", .method = HTTP_GET, .handler = full_backup_handler},
+        {.uri = "/api/backup/full*", .method = HTTP_POST, .handler = full_backup_handler},
+        {.uri = "/api/backups*", .method = HTTP_GET, .handler = backups_handler},
+        {.uri = "/api/backups*", .method = HTTP_POST, .handler = backups_handler},
+        {.uri = "/api/cams*", .method = HTTP_GET, .handler = cams_handler},
+        {.uri = "/api/cams*", .method = HTTP_POST, .handler = cams_handler},
+        {.uri = "/api/*", .method = HTTP_GET, .handler = api_handler},
+        {.uri = "/api/*", .method = HTTP_POST, .handler = api_handler},
+    };
+    for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(srv, &uris[i]);
+    ESP_LOGI(TAG, "web server on port 80%s", s_auth[0] ? " (password protected)" : "");
+    return ESP_OK;
+}

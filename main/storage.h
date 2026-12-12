@@ -1,0 +1,31 @@
+/* NVS persistence: node registry (bound to Home ID), WiFi credentials, web password. */
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "esp_err.h"
+#include "zw_ctrl.h"
+
+esp_err_t storage_init(void);
+
+/* zw_ctrl hooks */
+void storage_load_nodes(void *ctx, zw_ctrl_t *c, uint32_t home_id);
+void storage_save_node(void *ctx, uint32_t home_id, const zw_node_info_t *info);
+void storage_delete_node(void *ctx, uint32_t home_id, uint16_t node_id);
+void storage_save_values(void *ctx, uint32_t home_id, uint16_t node_id, const zw_value_t *values,
+                         uint8_t count);
+void storage_save_rules(void *ctx, uint32_t home_id, const zw_rule_t *rules, uint8_t count);
+esp_err_t storage_clear_nodes(void);
+
+esp_err_t storage_get_str(const char *ns, const char *key, char *buf, size_t len);
+esp_err_t storage_set_str(const char *ns, const char *key, const char *value);
+esp_err_t storage_erase_key(const char *ns, const char *key);
+/* hub settings registry (hub_registry.h) as JSON: load returns malloc'd text or NULL */
+char *storage_load_registry(void);
+void storage_save_registry(void *ctx, const char *json);
+char *storage_load_autos(void);
+void storage_save_autos(void *ctx, const char *json);
+char *storage_load_cams(void);
+void storage_save_cams(const char *json);

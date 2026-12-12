@@ -1,0 +1,8 @@
+# ZST39 on ESP32-S3 native USB (via external hub), espdomo Phase 1 firmware, 2026-12-12
+# Descriptor summary: CDC-ACM, bcdUSB 1.10 (full speed), bMaxPacketSize0 8, bcdDevice 4.40, 134 mA
+#   IF0 comm: EP 0x83 INT IN (16)   IF1 data: EP 0x02 BULK OUT (32), EP 0x82 BULK IN (64)
+# RX chunks as delivered by the CDC driver (note: response frame split across two USB packets)
+TX 01 03 00 15 e9
+RX 06
+RX 01 10 01 15 5a 2d 57 61 76 65 20 37 2e 32 33 00
+RX 07 96

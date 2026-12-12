@@ -1,0 +1,408 @@
+/*
+ * Per-node command queue.
+ *
+ * Each node has a FIFO of commands. One command per node is in flight at a time:
+ * SendData -> (optional) wait for the expected report -> done -> next.
+ * Sleeping nodes hold their queue until they wake up (Wake Up Notification or NIF);
+ * when the queue drains while awake we send Wake Up No More Information.
+ */
+#include <string.h>
+
+#include "zw_internal.h"
+
+static inline bool time_reached(uint32_t now, uint32_t t) { return (int32_t)(now - t) >= 0; }
+
+bool zw_node_is_sleeping(const zw_node_t *n)
+{
+    /* listening bit = 0x80 of capability; FLiRS (frequently listening) = security bits 0x60 */
+    bool listening = n->info.capability & 0x80;
+    bool flirs = n->info.security & 0x60;
+    if (listening || flirs) return false;
+    /* Before protocol info is known, treat as awake-capable (don't block the queue). */
+    return n->info.capability != 0 || zw_node_has_cc(n, 0, CC_WAKE_UP);
+}
+
+bool zw_node_has_cc(const zw_node_t *n, uint8_t endpoint, uint8_t cc)
+{
+    if (endpoint == 0) {
+        for (int i = 0; i < n->info.cc_count; i++) {
+            if (n->info.ccs[i] == cc) return true;
+        }
+        return false;
+    }
+    if (endpoint > n->info.ep_count || endpoint > ZW_MAX_ENDPOINTS) return false;
+    const zw_endpoint_t *ep = &n->info.ep[endpoint - 1];
+    for (int i = 0; i < ep->cc_count; i++) {
+        if (ep->ccs[i] == cc) return true;
+    }
+    return false;
+}
+
+uint8_t zw_node_cc_version(const zw_node_t *n, uint8_t cc)
+{
+    for (int i = 0; i < n->info.cc_count; i++) {
+        if (n->info.ccs[i] == cc) return n->info.cc_versions[i] ? n->info.cc_versions[i] : 1;
+    }
+    for (int i = 0; i < n->info.ep_only_count && i < ZW_MAX_EP_ONLY_CCS; i++) {
+        if (n->info.ep_only_ccs[i] == cc) return n->info.ep_only_versions[i] ? n->info.ep_only_versions[i] : 1;
+    }
+    return 0;
+}
+
+const zw_value_t *zw_node_value(const zw_node_t *n, uint8_t ep, uint8_t cc, uint8_t prop, uint8_t prop2)
+{
+    for (int i = 0; i < n->value_count; i++) {
+        const zw_value_t *v = &n->values[i];
+        if (v->endpoint == ep && v->cc == cc && v->prop == prop && v->prop2 == prop2) return v;
+    }
+    return NULL;
+}
+
+void node_apply_nif(zw_ctrl_t *c, zw_node_t *n, const uint8_t *nif, size_t len)
+{
+    if (len < 3) return;
+    n->info.basic = nif[0];
+    n->info.generic = nif[1];
+    n->info.specific = nif[2];
+    uint8_t ccs[ZW_MAX_CCS], vers[ZW_MAX_CCS];
+    uint8_t count = 0;
+    for (size_t i = 3; i < len && count < ZW_MAX_CCS; i++) {
+        uint8_t cc = nif[i];
+        if (cc == CC_MARK) break;              /* controlled CCs follow */
+        if (cc >= 0xF1) { i++; continue; }      /* extended (2-byte) CC: not supported */
+        bool dup = false;
+        for (int k = 0; k < count; k++) dup |= ccs[k] == cc;
+        if (dup) continue;
+        ccs[count] = cc;
+        vers[count] = zw_node_cc_version(n, cc);
+        if (vers[count] == 1 && zw_node_has_cc(n, 0, cc)) {
+            /* keep an explicitly discovered version 1 */
+        }
+        count++;
+    }
+    memcpy(n->info.ccs, ccs, count);
+    memcpy(n->info.cc_versions, vers, count);
+    n->info.cc_count = count;
+    (void)c;
+}
+
+void node_set_status(zw_ctrl_t *c, zw_node_t *n, zw_node_status_t st)
+{
+    if (n->status == st) return;
+    n->status = st;
+    ctrl_emit(c, ZW_EVT_NODE_UPDATED, n->info.id, NULL, "node %u is %s", n->info.id,
+              zw_node_status_str(st));
+}
+
+void node_seen(zw_ctrl_t *c, zw_node_t *n)
+{
+    n->last_seen = zw_ctrl_uptime_s(c);
+    n->failed_tx = 0;
+    if (zw_node_is_sleeping(n)) {
+        if (n->status == ZW_STATUS_DEAD || n->status == ZW_STATUS_UNKNOWN) {
+            node_set_status(c, n, n->awake ? ZW_STATUS_AWAKE : ZW_STATUS_ASLEEP);
+        }
+    } else if (n->status != ZW_STATUS_ALIVE) {
+        node_set_status(c, n, ZW_STATUS_ALIVE);
+    }
+}
+
+void node_set_awake(zw_ctrl_t *c, zw_node_t *n, bool awake)
+{
+    n->awake = awake;
+    if (zw_node_is_sleeping(n)) {
+        node_set_status(c, n, awake ? ZW_STATUS_AWAKE : ZW_STATUS_ASLEEP);
+    }
+    if (awake) {
+        /* Resume an interview that was waiting for this node to wake up. */
+        if (n->info.state != ZW_NODE_READY && n->q_count == 0 && !n->in_flight) {
+            interview_start(c, n, n->interview_stage);
+        }
+        node_kick(c, n);
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+
+static void complete_head(zw_ctrl_t *c, zw_node_t *n, zw_cmd_result_t res)
+{
+    if (n->q_count == 0) return;
+    zw_cmd_t cmd = n->queue[n->q_head];
+    n->q_head = (uint8_t)((n->q_head + 1) % ZW_NODE_QUEUE_LEN);
+    n->q_count--;
+    n->in_flight = false;
+    n->waiting_report = false;
+    if (cmd.done) cmd.done(c, n, res, cmd.arg);
+}
+
+static bool send_data_ok(const zw_frame_t *res) { return res->len >= 1 && res->payload[0] != 0; }
+
+static size_t build_send_data(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *data,
+                              uint8_t len, uint8_t *out)
+{
+    size_t k = put_node_id(c, out, n->info.id);
+    uint8_t *lenp = &out[k++];
+    size_t start = k;
+    if (ep > 0) {
+        out[k++] = CC_MULTI_CHANNEL;
+        out[k++] = MC_CMD_ENCAP;
+        out[k++] = 0x00; /* source endpoint */
+        out[k++] = ep;
+    }
+    memcpy(&out[k], data, len);
+    k += len;
+    *lenp = (uint8_t)(k - start);
+    out[k++] = TX_OPTIONS_DEFAULT;
+    out[k++] = 0; /* callback id (stamped by engine) */
+    return k;
+}
+
+static void send_done(void *ctx, zw_status_t st, const zw_frame_t *res, const zw_frame_t *cb)
+{
+    zw_send_slot_t *slot = ctx;
+    zw_ctrl_t *c = slot->c;
+    zw_node_t *n = zw_ctrl_node(c, slot->node_id);
+    if (!n || !n->in_flight || n->send_seq != slot->seq || n->waiting_report) return;
+    if (st == ZW_ERR_ABORTED) return; /* node_abort_all handles the queue */
+
+    uint8_t tx_status = (st == ZW_OK && cb && cb->len >= 2) ? cb->payload[1] : 0xFF;
+    if (tx_status == TX_STATUS_OK) {
+        n->tx_ok++;
+        if (cb->len >= 4) n->last_tx_ms = (uint32_t)(cb->payload[2] << 8 | cb->payload[3]) * 10u;
+    } else {
+        n->tx_failed++;
+    }
+    if (tx_status == TX_STATUS_OK) {
+        node_seen(c, n);
+        zw_cmd_t *cmd = &n->queue[n->q_head];
+        if (cmd->expect_cc) {
+            n->waiting_report = true;
+            n->report_deadline = c->now + (cmd->timeout_ms ? cmd->timeout_ms : ZW_REPORT_TIMEOUT_MS);
+        } else {
+            complete_head(c, n, ZW_CMD_OK);
+            node_kick(c, n);
+        }
+        return;
+    }
+
+    if (zw_node_is_sleeping(n)) {
+        /* It went back to sleep: keep the command for the next wake-up. */
+        ctrl_log(c, n->info.id, "node %u: tx failed (%s/0x%02x), assuming asleep", n->info.id,
+                 zw_status_str(st), tx_status);
+        n->in_flight = false;
+        node_set_awake(c, n, false);
+        return;
+    }
+    n->failed_tx++;
+    ctrl_log(c, n->info.id, "node %u: tx failed (%s, tx status 0x%02x)", n->info.id,
+             zw_status_str(st), tx_status);
+    if (n->failed_tx >= ZW_DEAD_AFTER_FAILURES) {
+        node_set_status(c, n, ZW_STATUS_DEAD);
+    }
+    complete_head(c, n, ZW_CMD_TX_FAILED);
+    node_kick(c, n);
+}
+
+static void nif_req_done(void *ctx, zw_status_t st, const zw_frame_t *res, const zw_frame_t *cb)
+{
+    zw_send_slot_t *slot = ctx;
+    zw_ctrl_t *c = slot->c;
+    zw_node_t *n = zw_ctrl_node(c, slot->node_id);
+    if (!n || !n->in_flight || n->send_seq != slot->seq || st == ZW_ERR_ABORTED) return;
+    if (n->waiting_report) return; /* NIF already arrived */
+    if (st != ZW_OK) {
+        complete_head(c, n, ZW_CMD_TX_FAILED);
+        node_kick(c, n);
+        return;
+    }
+    n->waiting_report = true;
+    n->report_deadline = c->now + ZW_NIF_TIMEOUT_MS;
+}
+
+void interview_on_nif(zw_ctrl_t *c, zw_node_t *n, bool ok)
+{
+    if (n->q_count && n->in_flight && n->queue[n->q_head].kind == ZW_CMD_KIND_NIF) {
+        complete_head(c, n, ok ? ZW_CMD_OK : ZW_CMD_TX_FAILED);
+        node_kick(c, n);
+    }
+}
+
+void node_check_report(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, uint8_t cc, uint8_t cmd)
+{
+    if (!n->q_count || !n->in_flight) return;
+    zw_cmd_t *q = &n->queue[n->q_head];
+    if (q->kind != ZW_CMD_KIND_SEND || !q->expect_cc) return;
+    if (q->expect_cc != cc || q->expect_cmd != cmd || q->endpoint != ep) return;
+    /* Report may race ahead of the SendData callback: accept it either way. */
+    complete_head(c, n, ZW_CMD_OK);
+    node_kick(c, n);
+}
+
+static void send_nmi(zw_ctrl_t *c, zw_node_t *n)
+{
+    static const uint8_t nmi[] = {CC_WAKE_UP, WAKEUP_NO_MORE_INFO};
+    node_send_direct(c, n, 0, nmi, sizeof(nmi));
+    n->awake = false;
+    node_set_status(c, n, ZW_STATUS_ASLEEP);
+}
+
+void node_kick(zw_ctrl_t *c, zw_node_t *n)
+{
+    while (n->q_count && !n->in_flight) {
+        zw_cmd_t *cmd = &n->queue[n->q_head];
+        if (cmd->kind == ZW_CMD_KIND_BARRIER) {
+            complete_head(c, n, ZW_CMD_OK);
+            continue;
+        }
+        if (c->state != ZW_CTRL_READY || zw_ctrl_nvm_busy(c)) return;
+        /* While a device is being added the stick must get our ADD_NODE_STOP promptly: a
+         * SendData can hold the request engine for a minute. Commands wait in the queue. */
+        if (c->incl_state == ZW_INCL_ADDING || c->incl_state == ZW_INCL_STOPPING) return;
+        bool sleeping = zw_node_is_sleeping(n);
+        if (sleeping && !n->awake) return;
+
+        if (c->engine.q_count >= ZW_QUEUE_LEN) return; /* engine queue full: retry on next poll */
+
+        zw_request_t req;
+        n->send_seq++;
+        if (cmd->kind == ZW_CMD_KIND_NIF) {
+            zw_request_init(&req, FUNC_REQUEST_NODE_INFO);
+            req.len = (uint8_t)put_node_id(c, req.payload, n->info.id);
+            req.response_ok = send_data_ok;
+            req.done = nif_req_done;
+        } else {
+            zw_request_init(&req, FUNC_SEND_DATA);
+            req.len = (uint8_t)build_send_data(c, n, cmd->endpoint, cmd->data, cmd->len, req.payload);
+            req.cb_id_offset = (int16_t)(req.len - 1);
+            req.expect_callback = true;
+            req.callback_timeout_ms = SEND_DATA_CALLBACK_TIMEOUT_MS;
+            req.response_ok = send_data_ok;
+            req.done = send_done;
+        }
+        if (ctrl_submit_slot(c, &req, n->info.id, n->send_seq, true) != ZW_OK) return;
+        n->in_flight = true;
+        n->waiting_report = false;
+    }
+
+    if (n->q_count == 0 && !n->in_flight && n->awake && zw_node_is_sleeping(n) &&
+        n->info.state == ZW_NODE_READY && c->state == ZW_CTRL_READY) {
+        send_nmi(c, n);
+    }
+}
+
+void node_values_changed(zw_ctrl_t *c, zw_node_t *n)
+{
+    if (!c->hooks.save_values || !zw_node_is_sleeping(n) || n->values_dirty) return;
+    n->values_dirty = true;
+    n->values_save_at = c->now + ZW_VALUES_SAVE_DELAY_MS;
+}
+
+void node_save_values(zw_ctrl_t *c, zw_node_t *n)
+{
+    if (!n->values_dirty) return;
+    n->values_dirty = false;
+    if (c->hooks.save_values) {
+        c->hooks.save_values(c->hooks.ctx, c->info.home_id, n->info.id, n->values, n->value_count);
+    }
+}
+
+void node_poll(zw_ctrl_t *c, zw_node_t *n)
+{
+    if (n->values_dirty && time_reached(c->now, n->values_save_at)) node_save_values(c, n);
+    if (n->waiting_report && time_reached(c->now, n->report_deadline)) {
+        zw_cmd_t *cmd = &n->queue[n->q_head];
+        if (cmd->kind == ZW_CMD_KIND_NIF) {
+            ctrl_log(c, n->info.id, "node %u: no node info received", n->info.id);
+            complete_head(c, n, ZW_CMD_TX_FAILED);
+        } else {
+            ctrl_log(c, n->info.id, "node %u: no report for %s cmd 0x%02x", n->info.id,
+                     zw_cc_name(cmd->expect_cc), cmd->expect_cmd);
+            complete_head(c, n, ZW_CMD_NO_REPORT);
+        }
+        node_kick(c, n);
+    }
+    /* An interview always has a command or barrier queued (protocol info aside, which is a
+     * controller request): an empty queue means a stage could not enqueue (queue was full).
+     * Resume it now that there is room. */
+    if (n->info.state == ZW_NODE_INTERVIEWING && n->q_count == 0 && !n->in_flight &&
+        n->interview_stage != IV_PROTOCOL_INFO && c->state == ZW_CTRL_READY) {
+        ctrl_log(c, n->info.id, "node %u: resuming stalled interview", n->info.id);
+        interview_start(c, n, n->interview_stage);
+    }
+}
+
+uint32_t node_next_timeout(const zw_ctrl_t *c, const zw_node_t *n)
+{
+    uint32_t t = UINT32_MAX;
+    if (n->waiting_report) {
+        t = time_reached(c->now, n->report_deadline) ? 0 : n->report_deadline - c->now;
+    }
+    if (n->values_dirty) {
+        uint32_t v = time_reached(c->now, n->values_save_at) ? 0 : n->values_save_at - c->now;
+        if (v < t) t = v;
+    }
+    return t;
+}
+
+void node_abort_all(zw_ctrl_t *c, zw_node_t *n)
+{
+    while (n->q_count) {
+        complete_head(c, n, ZW_CMD_ABORTED);
+    }
+    n->in_flight = false;
+    n->waiting_report = false;
+}
+
+zw_status_t node_enqueue(zw_ctrl_t *c, zw_node_t *n, const zw_cmd_t *cmd)
+{
+    /* The last slot is kept for a barrier, so an interview stage can always be closed. */
+    if (n->q_count >= ZW_NODE_QUEUE_LEN - (cmd->kind == ZW_CMD_KIND_BARRIER ? 0 : 1)) {
+        ctrl_log(c, n->info.id, "node %u: command queue full", n->info.id);
+        return ZW_ERR_QUEUE_FULL;
+    }
+    n->queue[(n->q_head + n->q_count) % ZW_NODE_QUEUE_LEN] = *cmd;
+    n->q_count++;
+    node_kick(c, n);
+    return ZW_OK;
+}
+
+zw_status_t node_send(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *data, uint8_t len,
+                      uint8_t expect_cc, uint8_t expect_cmd, zw_cmd_done_fn done, void *arg)
+{
+    if (len > ZW_MAX_CMD_LEN || len == 0) return ZW_ERR_INVALID;
+    zw_cmd_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.kind = ZW_CMD_KIND_SEND;
+    cmd.endpoint = ep;
+    cmd.len = len;
+    memcpy(cmd.data, data, len);
+    cmd.expect_cc = expect_cc;
+    cmd.expect_cmd = expect_cmd;
+    cmd.done = done;
+    cmd.arg = arg;
+    return node_enqueue(c, n, &cmd);
+}
+
+zw_status_t node_barrier(zw_ctrl_t *c, zw_node_t *n, zw_cmd_done_fn done, void *arg)
+{
+    zw_cmd_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.kind = ZW_CMD_KIND_BARRIER;
+    cmd.done = done;
+    cmd.arg = arg;
+    return node_enqueue(c, n, &cmd);
+}
+
+zw_status_t node_send_direct(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *data, uint8_t len)
+{
+    zw_request_t req;
+    zw_request_init(&req, FUNC_SEND_DATA);
+    req.len = (uint8_t)build_send_data(c, n, ep, data, len, req.payload);
+    /* callback id 0: controller sends no callback */
+    return zw_engine_submit(&c->engine, &req);
+}
+
+void node_on_command(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *data, size_t len)
+{
+    cc_handle(c, n, ep, data, len);
+}

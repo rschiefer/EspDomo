@@ -1,0 +1,18 @@
+{
+  "name": "EspDomo (ESP-IDF)",
+  "image": "espressif/idf:release-v5.5",
+  // Privileged + /dev bind so serial devices attached via usbipd show up live in the container
+  "runArgs": ["--privileged"],
+  "mounts": ["source=/dev,target=/dev,type=bind"],
+  "customizations": {
+    "vscode": {
+      "extensions": ["espressif.esp-idf-extension", "ms-vscode.cpptools"],
+      "settings": {
+        "idf.espIdfPath": "/opt/esp/idf",
+        "idf.toolsPath": "/opt/esp",
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  },
+  "postCreateCommand": "grep -q 'idf/export.sh' ~/.bashrc || echo 'source /opt/esp/idf/export.sh >/dev/null 2>&1' >> ~/.bashrc"
+}

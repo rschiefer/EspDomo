@@ -1,0 +1,1072 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home</title>
+<style>
+:root {
+  --bg: #f4f5f7; --card: #fff; --text: #1d2330; --muted: #6b7280; --line: #e3e6eb;
+  --accent: #2563eb; --ok: #16a34a; --warn: #d97706; --bad: #dc2626; --on: #f59e0b;
+  --shadow: 0 1px 2px rgba(0,0,0,.06), 0 1px 8px rgba(0,0,0,.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #9aa3b2; --line: #2a313d;
+          --accent: #60a5fa; --shadow: none; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+       background: var(--bg); color: var(--text); }
+header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: var(--card);
+         border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
+header h1 { font-size: 18px; margin: 0; font-weight: 650; }
+.spacer { flex: 1; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px;
+        font-size: 13px; background: var(--bg); color: var(--muted); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+.dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
+button, a.btn { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text);
+         padding: 6px 12px; border-radius: 8px; cursor: pointer; text-decoration: none; }
+button:hover, a.btn:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { color: var(--bad); }
+main { max-width: 1200px; margin: 0 auto; padding: 20px; }
+h2.room { font-size: 15px; font-weight: 650; color: var(--muted); margin: 22px 0 10px; text-transform: none; }
+h2.room:first-child { margin-top: 0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.tile { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+        box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 8px; min-height: 92px; }
+.tile.on { border-color: var(--on); }
+.tile.dim { opacity: .55; }
+.tile .head { display: flex; align-items: flex-start; gap: 8px; }
+.tile .icon { font-size: 20px; line-height: 1; }
+.tile .name { font-weight: 600; cursor: pointer; flex: 1; }
+.tile .name:hover { color: var(--accent); }
+.tile .dev { color: var(--muted); font-size: 12px; }
+.tile .state { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.tile .state small { font-size: 13px; color: var(--muted); font-weight: 500; }
+.tile .row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.tile input[type=range] { width: 100%; }
+.badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--bg); color: var(--muted); }
+.switch { position: relative; width: 46px; height: 26px; flex: none; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch span { position: absolute; inset: 0; background: var(--line); border-radius: 26px; transition: .15s; cursor: pointer; }
+.switch span:before { content: ""; position: absolute; width: 20px; height: 20px; left: 3px; top: 3px;
+                      background: #fff; border-radius: 50%; transition: .15s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+.switch input:checked + span { background: var(--on); }
+.switch input:checked + span:before { transform: translateX(20px); }
+.empty { text-align: center; color: var(--muted); padding: 50px 20px; background: var(--card);
+         border: 1px dashed var(--line); border-radius: 12px; }
+.overlay { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; align-items: center;
+           justify-content: center; z-index: 20; padding: 16px; }
+.overlay.show { display: flex; }
+.panel { background: var(--card); border-radius: 14px; padding: 18px 20px; width: min(480px, 100%);
+         max-height: 90vh; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+.panel h3 { margin: 0; font-size: 17px; }
+.panel label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.panel label.chk { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 14px; }
+.panel input[type=text], .panel select { font: inherit; padding: 6px 8px; border: 1px solid var(--line);
+         border-radius: 8px; background: var(--bg); color: var(--text); }
+.panel .actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.panel .sep { border-top: 1px solid var(--line); padding-top: 10px; font-weight: 600; font-size: 14px; }
+.panel table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.panel td { padding: 4px 2px; border-bottom: 1px solid var(--line); }
+.arealist .row { display: flex; gap: 6px; align-items: center; }
+.arealist .row span { flex: 1; }
+.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text);
+         color: var(--bg); padding: 8px 16px; border-radius: 8px; opacity: 0; transition: .2s; pointer-events: none; }
+.toast.show { opacity: 1; }
+.autolist { display: flex; flex-direction: column; gap: 8px; }
+.auto { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.auto .row { display: flex; align-items: center; gap: 8px; }
+.auto .what { color: var(--muted); font-size: 13px; }
+.panel.wide { width: min(760px, 100%); }
+.part { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-wrap: wrap;
+        gap: 6px; align-items: center; }
+.part select, .part input { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px;
+        background: var(--bg); color: var(--text); max-width: 100%; }
+.part input.n { width: 80px; }
+.part .x { margin-left: auto; }
+.days { display: inline-flex; gap: 2px; }
+.days label { display: inline-flex; flex-direction: column; align-items: center; font-size: 11px; color: var(--muted); }
+.sect { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.tile.cam { grid-column: span 2; }
+.tile.cam img, .live img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: #000;
+        display: block; cursor: pointer; }
+.live img { cursor: default; object-fit: contain; }
+.panel input[type=password] { font: inherit; padding: 6px 8px; border: 1px solid var(--line);
+         border-radius: 8px; background: var(--bg); color: var(--text); }
+.camrow { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; align-items: center; gap: 8px; }
+.camrow div { flex: 1; }
+@media (max-width: 520px) { .tile.cam { grid-column: span 1; } }
+label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Home</h1>
+  <span class="pill" id="live"><span class="dot"></span><span>connecting…</span></span>
+  <span class="spacer"></span>
+  <label class="top"><input type="checkbox" id="showHidden"> Show hidden</label>
+  <button id="btnAutos">Automations</button>
+  <button id="btnRooms">Rooms</button>
+  <button id="btnCams">Cameras</button>
+  <a class="btn" href="/" id="linkZwave">Z-Wave</a>
+</header>
+<main>
+  <div id="rooms"></div>
+</main>
+
+<div class="overlay" id="entityDlg">
+  <div class="panel">
+    <h3 id="edTitle"></h3>
+    <label>Name <input type="text" id="edName" maxlength="47"></label>
+    <label>Room <select id="edArea"></select></label>
+    <label id="edClassWrap">Shows as <select id="edClass"></select></label>
+    <label class="chk"><input type="checkbox" id="edHidden"> Hide from the dashboard</label>
+    <div class="sep">Device</div>
+    <label>Device name <input type="text" id="edDevName" maxlength="47"></label>
+    <label>Device room <select id="edDevArea"></select></label>
+    <table id="edInfo"></table>
+    <div class="actions">
+      <button id="edCancel">Cancel</button>
+      <button class="primary" id="edSave">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="roomsDlg">
+  <div class="panel">
+    <h3>Rooms</h3>
+    <div class="arealist" id="roomList"></div>
+    <div class="row" style="display:flex;gap:6px">
+      <input type="text" id="newRoom" placeholder="New room" maxlength="31" style="flex:1">
+      <button id="btnAddRoom">Add</button>
+    </div>
+    <div class="actions"><button id="roomsClose">Close</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="autosDlg">
+  <div class="panel wide">
+    <h3 style="display:flex;align-items:center;gap:10px">Automations <span class="spacer"></span>
+      <button class="primary" id="btnNewAuto">+ New</button></h3>
+    <div class="dev" id="autoClock"></div>
+    <div class="autolist" id="autoList"></div>
+    <div class="actions"><button id="autosClose">Close</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="autoEdit">
+  <div class="panel wide">
+    <h3 id="aeTitle">New automation</h3>
+    <label>Name <input type="text" id="aeName" maxlength="47" placeholder="e.g. Door alarm"></label>
+    <div class="sect">When <button id="aeAddTrig">+ trigger</button></div>
+    <div id="aeTrigs"></div>
+    <div class="sect">Only if <button id="aeAddCond">+ condition</button></div>
+    <div id="aeConds"></div>
+    <div class="sect">Then <button id="aeAddAct">+ action</button></div>
+    <div id="aeActs"></div>
+    <div class="actions">
+      <button id="aeCancel">Cancel</button>
+      <button class="primary" id="aeSave">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="camsDlg">
+  <div class="panel">
+    <h3 style="display:flex;align-items:center;gap:8px"><span style="flex:1">Cameras</span>
+      <button class="primary" id="btnNewCam">+ Add</button></h3>
+    <div class="autolist" id="camList"></div>
+    <div class="actions"><button id="camsClose">Close</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="camEdit">
+  <div class="panel">
+    <h3 id="ceTitle">Add camera</h3>
+    <label>Name <input type="text" id="ceName" maxlength="47" placeholder="e.g. Living room"></label>
+    <label>Address <input type="text" id="ceHost" maxlength="63" placeholder="192.168.1.20"></label>
+    <label>User name <input type="text" id="ceUser" maxlength="31" placeholder="administrator"></label>
+    <label>Password <input type="password" id="cePass" maxlength="63" autocomplete="new-password"></label>
+    <div class="dev" id="ceResult"></div>
+    <div class="actions">
+      <button id="ceTest">Test</button>
+      <button id="ceCancel">Cancel</button>
+      <button class="primary" id="ceSave">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="liveDlg">
+  <div class="panel wide live">
+    <h3 id="liveTitle"></h3>
+    <img id="liveImg" alt="">
+    <div class="dev" id="liveInfo"></div>
+    <div class="actions"><button id="liveClose">Close</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+let devices = [], areas = [], seq = 0, lastEvents = {}, editing = null, busy = false;
+const $ = (id) => document.getElementById(id);
+
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "checked" || k === "disabled" || k === "value" || k === "selected") e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k !== null && k !== undefined && k !== false) e.append(k);
+  return e;
+}
+
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove("show"), 2500);
+}
+
+async function api(method, path, body) {
+  const opts = { method, headers: {} };
+  if (method !== "GET") opts.headers["Content-Type"] = "application/json";
+  if (body !== undefined) opts.body = JSON.stringify(body);
+  const r = await fetch(path, opts);
+  let j = null;
+  try { j = await r.json(); } catch (e) { j = null; }
+  if (!r.ok) throw new Error((j && j.error) || ("HTTP " + r.status));
+  return j;
+}
+
+async function call(entity, service, data) {
+  const [domain, svc] = service.split(".");
+  try {
+    await api("POST", `/api/hub/services/${domain}/${svc}`, Object.assign({ entity_id: entity.entity_id }, data || {}));
+  } catch (e) { toast(`${entity.name}: ${e.message}`); }
+}
+
+/* ---- state display ---- */
+
+const ICONS = { switch: "🔌", siren: "🚨", light: "💡", cover: "🪟", fan: "🌀", climate: "🌡️", sensor: "📈",
+  binary_sensor: "⚪", button: "🔘", event: "🔔", number: "🔢", camera: "📷" };
+const CLASS_ICONS = { door: "🚪", garage_door: "🚪", window: "🪟", motion: "🏃", moisture: "💧", smoke: "🔥",
+  carbon_monoxide: "☁️", battery: "🔋", temperature: "🌡️", humidity: "💧", illuminance: "☀️", power: "⚡",
+  energy: "⚡", opening: "🚪", lock: "🔒", occupancy: "🏠", tamper: "⚠️", problem: "⚠️", vibration: "📳" };
+/* binary sensor words per class (HA's): [on, off] */
+const BINARY_WORDS = { door: ["Open", "Closed"], garage_door: ["Open", "Closed"], window: ["Open", "Closed"],
+  opening: ["Open", "Closed"], motion: ["Detected", "Clear"], occupancy: ["Detected", "Clear"],
+  moisture: ["Wet", "Dry"], smoke: ["Detected", "Clear"], carbon_monoxide: ["Detected", "Clear"],
+  gas: ["Detected", "Clear"], battery: ["Low", "Normal"], problem: ["Problem", "OK"], tamper: ["Tampered", "OK"],
+  vibration: ["Detected", "Clear"], heat: ["Hot", "Normal"], cold: ["Cold", "Normal"], lock: ["Unlocked", "Locked"] };
+const BINARY_CLASSES = ["", "door", "window", "garage_door", "opening", "motion", "occupancy", "moisture", "smoke",
+  "carbon_monoxide", "gas", "heat", "cold", "vibration", "tamper", "problem", "battery", "lock"];
+
+function icon(e) { return CLASS_ICONS[e.device_class] || ICONS[e.domain] || "•"; }
+
+function stateText(e) {
+  if (e.state === "unavailable") return "Unavailable";
+  if (e.domain === "binary_sensor") {
+    const w = BINARY_WORDS[e.device_class] || ["On", "Off"];
+    return e.state === "on" ? w[0] : e.state === "off" ? w[1] : "—";
+  }
+  if (e.state === undefined || e.state === "unknown") return "—";
+  return e.state;
+}
+
+function isOn(e) {
+  return ["on", "open", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"].includes(e.state) &&
+    !(e.domain === "binary_sensor" && e.device_class === "battery");
+}
+
+function toggle(e) {
+  const w = el("label", { class: "switch" });
+  const i = el("input", { type: "checkbox", checked: e.state === "on", disabled: e.state === "unavailable" });
+  i.addEventListener("change", () => call(e, `${e.domain}.${i.checked ? "turn_on" : "turn_off"}`));
+  w.append(i, el("span"));
+  return w;
+}
+
+function slider(value, disabled, onset) {
+  const r = el("input", { type: "range", min: "0", max: "100", value: String(value), disabled });
+  r.addEventListener("input", () => { busy = true; });
+  r.addEventListener("change", () => { busy = false; onset(Number(r.value)); });
+  r.addEventListener("pointerup", () => { busy = false; });
+  return r;
+}
+
+let tempTimer = null;
+function climateControls(e) {
+  const a = e.attributes || {};
+  const off = e.state === "unavailable";
+  const sel = el("select", { disabled: off });
+  for (const m of a.hvac_modes || []) sel.append(el("option", { value: m, selected: m === e.state, text: m.replace("_", " ") }));
+  sel.value = e.state;
+  sel.addEventListener("change", () => call(e, "climate.set_hvac_mode", { hvac_mode: sel.value }));
+  const parts = [el("div", { class: "row" }, sel)];
+  if (a.temperature !== undefined) {
+    const shown = el("span", { class: "state", text: `${a.temperature}°` });
+    let target = a.temperature;
+    const step = (d) => {
+      target = Math.round((target + d) * 2) / 2;
+      shown.textContent = `${target}°`;
+      busy = true;
+      clearTimeout(tempTimer);
+      tempTimer = setTimeout(() => { busy = false; call(e, "climate.set_temperature", { temperature: target }); }, 900);
+    };
+    parts.push(el("div", { class: "row" },
+      el("button", { text: "−", disabled: off, onclick: () => step(-(a.target_temp_step || 0.5)) }), shown,
+      el("button", { text: "+", disabled: off, onclick: () => step(a.target_temp_step || 0.5) })));
+  }
+  const info = [];
+  if (a.current_temperature !== undefined) info.push(`now ${a.current_temperature}°`);
+  if (a.hvac_action) info.push(a.hvac_action);
+  if (info.length) parts.push(el("div", { class: "dev", text: info.join(" · ") }));
+  return parts;
+}
+
+function controls(e) {
+  const off = e.state === "unavailable";
+  const a = e.attributes || {};
+  switch (e.domain) {
+    case "switch": case "siren":
+      return [el("div", { class: "row" }, el("span", { class: "state", text: off ? "Unavailable" : e.state === "on" ? "On" : "Off" }), toggle(e))];
+    case "light": {
+      const pct = a.brightness ? Math.round(a.brightness * 100 / 255) : 0;
+      return [el("div", { class: "row" }, el("span", { class: "state", text: off ? "Unavailable" : e.state === "on" ? `${pct}%` : "Off" }), toggle(e)),
+        slider(pct, off, (v) => call(e, v ? "light.turn_on" : "light.turn_off", v ? { brightness_pct: v } : undefined))];
+    }
+    case "fan":
+      return [el("div", { class: "row" }, el("span", { class: "state", text: off ? "Unavailable" : e.state === "on" ? `${a.percentage || 0}%` : "Off" }), toggle(e)),
+        slider(a.percentage || 0, off, (v) => call(e, "fan.set_percentage", { percentage: v }))];
+    case "cover":
+      return [el("div", { class: "row" }, el("span", { class: "state", text: off ? "Unavailable" : `${a.current_position ?? 0}%` }),
+          el("span", {}, el("button", { text: "Open", disabled: off, onclick: () => call(e, "cover.open_cover") }), " ",
+            el("button", { text: "Close", disabled: off, onclick: () => call(e, "cover.close_cover") }))),
+        slider(a.current_position ?? 0, off, (v) => call(e, "cover.set_cover_position", { position: v }))];
+    case "climate":
+      return climateControls(e);
+    case "button":
+      return [el("div", { class: "row" }, el("span"), el("button", { text: "Press", disabled: off, onclick: () => call(e, "button.press") }))];
+    case "number": {
+      const i = el("input", { type: "text", value: e.state === "unknown" ? "" : String(parseFloat(e.state)), size: "6", disabled: off });
+      return [el("div", { class: "row" }, i, el("button", { text: "Set", disabled: off, onclick: () => {
+        const v = parseFloat(i.value);
+        if (Number.isFinite(v)) call(e, "number.set_value", { value: v }); else toast("Enter a number");
+      } }))];
+    }
+    case "camera":
+      return [camPicture(e), el("div", { class: "dev", text: off ? `Offline${a.error ? ": " + a.error : ""}` : "" })];
+    case "event": {
+      const last = lastEvents[e.entity_id];
+      return [el("div", { class: "state" }, last ? last.type.replace(/_/g, " ") : "—",
+        last ? el("small", { text: ` ${last.time}` }) : null)];
+    }
+    default: {  /* sensor, binary_sensor */
+      const unit = e.unit && e.state !== "unavailable" && e.state !== "unknown" ? el("small", { text: ` ${e.unit}` }) : null;
+      let text = stateText(e);
+      if (e.domain === "sensor" && e.unit && text.endsWith(e.unit)) text = text.slice(0, -e.unit.length).trim();
+      return [el("div", { class: "state" }, text, unit)];
+    }
+  }
+}
+
+function tile(e, dev) {
+  const t = el("div", { class: e.domain === "camera" ? "tile cam" : "tile" });
+  if (isOn(e)) t.classList.add("on");
+  if (e.state === "unavailable") t.classList.add("dim");
+  const name = el("span", { class: "name", text: e.name, title: "Settings", onclick: () => openEntity(e, dev) });
+  t.append(el("div", { class: "head" }, el("span", { class: "icon", text: icon(e) }), el("div", { style: "flex:1" }, name,
+    dev.name && dev.name !== e.name ? el("div", { class: "dev", text: dev.name }) : null),
+    e.hidden ? el("span", { class: "badge", text: "hidden" }) : null));
+  for (const c of controls(e)) t.append(c);
+  return t;
+}
+
+/* devices that others are connected through (the controller) are managed on the Z-Wave page */
+function isHubDevice(d) { return devices.some((x) => x.via_device === d.id); }
+
+function render() {
+  if (busy) return;  /* the user is moving a slider or the setpoint: don't redraw under them */
+  const showHidden = $("showHidden").checked;
+  const groups = new Map();
+  for (const d of devices) {
+    if (isHubDevice(d)) continue;
+    for (const e of d.entities) {
+      if (e.entity_category) continue;  /* diagnostics / config: in the settings panel */
+      if (e.hidden && !showHidden) continue;
+      const room = e.area || "";
+      if (!groups.has(room)) groups.set(room, []);
+      groups.get(room).push([e, d]);
+    }
+  }
+  const names = [...groups.keys()].sort((a, b) => (a === "") - (b === "") || a.localeCompare(b));
+  const root = $("rooms");
+  if (!names.length) {
+    root.replaceChildren(el("div", { class: "empty", text: devices.length ? "Nothing to show yet." :
+      "No devices yet. Add them on the Z-Wave page, or add a camera." }));
+    return;
+  }
+  const out = [];
+  for (const n of names) {
+    const items = groups.get(n).sort((x, y) => x[1].name.localeCompare(y[1].name) || x[0].name.localeCompare(y[0].name));
+    out.push(el("h2", { class: "room", text: n || "No room" }));
+    out.push(el("div", { class: "grid" }, ...items.map(([e, d]) => tile(e, d))));
+  }
+  root.replaceChildren(...out);
+}
+
+/* ---- data ---- */
+
+async function loadDevices() {
+  const j = await api("GET", "/api/hub/devices");
+  devices = j.devices || [];
+  try { areas = (await api("GET", "/api/hub/areas")).areas || []; } catch (e) { areas = []; }
+  render();
+}
+
+function findEntity(id) {
+  for (const d of devices) for (const e of d.entities) if (e.entity_id === id) return e;
+  return null;
+}
+
+function setLive(ok, text) {
+  const p = $("live");
+  p.replaceChildren(el("span", { class: ok ? "dot ok" : "dot bad" }), el("span", { text }));
+}
+
+async function poll() {
+  try {
+    const j = await api("GET", `/api/hub/changes?since=${seq}`);
+    let reload = j.resync && seq !== 0, redraw = false;
+    for (const c of j.changes || []) {
+      if (c.type === "state") {
+        const e = findEntity(c.entity_id);
+        if (e) { e.state = c.state; e.attributes = c.attributes; redraw = true; } else reload = true;
+      } else if (c.type === "event") {
+        const now = new Date();
+        lastEvents[c.entity_id] = { type: c.event_type, time: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}` };
+        redraw = true;
+      } else if (seq !== 0) {
+        reload = true;  /* a device was added, changed or removed */
+      }
+    }
+    seq = j.seq;
+    if (reload) await loadDevices(); else if (redraw) render();
+    setLive(true, "live");
+  } catch (e) {
+    setLive(false, "offline");
+  }
+  setTimeout(poll, 1500);
+}
+
+/* ---- settings ---- */
+
+function areaOptions(sel, current, inheritLabel) {
+  sel.replaceChildren(el("option", { value: "", text: inheritLabel }));
+  for (const a of areas) sel.append(el("option", { value: a, text: a, selected: a === current }));
+  sel.append(el("option", { value: "__new", text: "+ New room…" }));
+  sel.value = current || "";
+}
+
+function pickNewRoom(sel) {
+  sel.addEventListener("change", () => {
+    if (sel.value !== "__new") return;
+    const n = (prompt("Room name") || "").trim();
+    if (!n) { sel.value = ""; return; }
+    if (!areas.includes(n)) areas.push(n);
+    sel.insertBefore ? sel.insertBefore(el("option", { value: n, text: n }), sel.lastChild) : sel.append(el("option", { value: n, text: n }));
+    sel.value = n;
+  });
+}
+
+function openEntity(e, d) {
+  editing = { e, d };
+  $("edTitle").textContent = e.name;
+  $("edName").value = e.name === e.original_name ? "" : e.name;
+  $("edName").setAttribute("placeholder", e.original_name);
+  areaOptions($("edArea"), e.own_area || "", d.area ? `Device's room (${d.area})` : "Device's room");
+  const cls = $("edClass");
+  const classes = e.domain === "binary_sensor" ? BINARY_CLASSES : null;
+  $("edClassWrap").style.display = classes ? "" : "none";
+  if (classes) {
+    cls.replaceChildren(...classes.map((c) => el("option", { value: c,
+      text: c ? `${(BINARY_WORDS[c] || ["On", "Off"]).join(" / ")} (${c.replace(/_/g, " ")})` :
+        `Default${e.original_device_class ? " (" + e.original_device_class.replace(/_/g, " ") + ")" : ""}` })));
+    cls.value = e.device_class && e.device_class !== e.original_device_class ? e.device_class : "";
+  }
+  $("edHidden").checked = !!e.hidden;
+  $("edDevName").value = d.name === d.original_name ? "" : d.name;
+  $("edDevName").setAttribute("placeholder", d.original_name);
+  areaOptions($("edDevArea"), d.area && d.area !== d.suggested_area ? d.area : "",
+    d.suggested_area ? `From the device (${d.suggested_area})` : "None");
+  const info = [["Model", d.model], ["Made by", d.manufacturer], ["Firmware", d.sw_version], ["Entity", e.entity_id]];
+  for (const x of d.entities) if (x.entity_category && x.state !== undefined) info.push([x.name, stateText(x) + (x.unit ? " " + x.unit : "")]);
+  $("edInfo").replaceChildren(...info.filter((r) => r[1]).map(([k, v]) => el("tr", {}, el("td", { text: k }), el("td", { text: String(v) }))));
+  $("entityDlg").classList.add("show");
+}
+
+async function saveEntity() {
+  const { e, d } = editing;
+  const name = $("edName").value.trim(), devName = $("edDevName").value.trim();
+  const area = $("edArea").value === "__new" ? "" : $("edArea").value;
+  const devArea = $("edDevArea").value === "__new" ? "" : $("edDevArea").value;
+  const patch = { name: name || null, area: area || null, hidden: $("edHidden").checked };
+  if (e.domain === "binary_sensor") patch.device_class = $("edClass").value || null;
+  try {
+    await api("POST", `/api/hub/entities/${e.entity_id}`, patch);
+    await api("POST", `/api/hub/devices/${d.id}`, { name: devName || null, area: devArea || null });
+    $("entityDlg").classList.remove("show");
+    editing = null;
+    await loadDevices();
+    toast("Saved");
+  } catch (err) { toast(`Not saved: ${err.message}`); }
+}
+
+function renderRooms() {
+  $("roomList").replaceChildren(...areas.map((a) => el("div", { class: "row" }, el("span", { text: a }),
+    el("button", { text: "Rename", onclick: async () => {
+      const to = (prompt("New name", a) || "").trim();
+      if (!to || to === a) return;
+      try { await api("POST", "/api/hub/areas/rename", { from: a, to }); await loadDevices(); renderRooms(); }
+      catch (e) { toast(e.message); }
+    } }),
+    el("button", { class: "danger", text: "Delete", onclick: async () => {
+      if (!confirm(`Delete the room "${a}"? Its devices keep working, without a room.`)) return;
+      try { await api("POST", "/api/hub/areas/delete", { name: a }); await loadDevices(); renderRooms(); }
+      catch (e) { toast(e.message); }
+    } }))));
+  if (!areas.length) $("roomList").replaceChildren(el("div", { class: "dev", text: "No rooms yet." }));
+}
+
+$("btnRooms").addEventListener("click", () => { renderRooms(); $("roomsDlg").classList.add("show"); });
+$("roomsClose").addEventListener("click", () => $("roomsDlg").classList.remove("show"));
+$("btnAddRoom").addEventListener("click", async () => {
+  const n = $("newRoom").value.trim();
+  if (!n) return;
+  try { await api("POST", "/api/hub/areas", { name: n }); $("newRoom").value = ""; await loadDevices(); renderRooms(); }
+  catch (e) { toast(e.message); }
+});
+$("edCancel").addEventListener("click", () => { $("entityDlg").classList.remove("show"); editing = null; });
+$("edSave").addEventListener("click", saveEntity);
+$("showHidden").addEventListener("change", render);
+pickNewRoom($("edArea"));
+pickNewRoom($("edDevArea"));
+
+
+/* ---- automations ---- */
+
+let autos = [], autoEditing = null;
+const DAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
+const SERVICES = {
+  switch: ["turn_on", "turn_off", "toggle"], siren: ["turn_on", "turn_off", "toggle"],
+  light: ["turn_on", "turn_off", "toggle"], fan: ["turn_on", "turn_off", "set_percentage"],
+  cover: ["open_cover", "close_cover", "set_cover_position"],
+  climate: ["set_hvac_mode", "set_temperature", "turn_off"], number: ["set_value"], button: ["press"],
+};
+/* the one setting a service takes: [data key, label, kind] */
+const SERVICE_DATA = {
+  "light.turn_on": ["brightness_pct", "brightness %", "number"], "fan.set_percentage": ["percentage", "%", "number"],
+  "cover.set_cover_position": ["position", "position %", "number"], "climate.set_hvac_mode": ["hvac_mode", "mode", "mode"],
+  "climate.set_temperature": ["temperature", "°", "number"], "number.set_value": ["value", "value", "number"],
+};
+
+function allEntities() {
+  const out = [];
+  for (const d of devices) {
+    if (isHubDevice(d)) continue;
+    for (const e of d.entities) out.push({ e, d, label: e.name === d.name ? e.name : `${d.name} · ${e.name}` });
+  }
+  return out.sort((a, b) => a.label.localeCompare(b.label));
+}
+function entityLabel(id) {
+  const x = allEntities().find((x) => x.e.entity_id === id);
+  return x ? x.label : id;
+}
+function entityById(id) { const x = allEntities().find((x) => x.e.entity_id === id); return x ? x.e : null; }
+
+function stateChoices(e) {
+  if (!e) return null;
+  if (e.domain === "binary_sensor") { const w = BINARY_WORDS[e.device_class] || ["On", "Off"]; return [["on", w[0]], ["off", w[1]]]; }
+  if (["switch", "siren", "light", "fan"].includes(e.domain)) return [["on", "On"], ["off", "Off"]];
+  if (e.domain === "cover") return [["open", "Open"], ["closed", "Closed"]];
+  if (e.domain === "climate") return ((e.attributes || {}).hvac_modes || []).map((m) => [m, m.replace("_", " ")]);
+  return null;
+}
+function stateWord(id, s) {
+  const c = stateChoices(entityById(id));
+  const f = c && c.find((x) => x[0] === s);
+  return f ? f[1] : s;
+}
+
+function entitySelect(filter, value) {
+  const sel = el("select");
+  sel.append(el("option", { value: "", text: "— pick —" }));
+  for (const x of allEntities()) if (filter(x.e)) sel.append(el("option", { value: x.e.entity_id, text: x.label, selected: x.e.entity_id === value }));
+  sel.value = value || "";
+  return sel;
+}
+function numInput(v, ph) { return el("input", { type: "text", class: "n", value: v === undefined || v === null ? "" : String(v), placeholder: ph || "" }); }
+function numOrUndef(i) { const t = i.value.trim(); if (!t) return undefined; const v = Number(t); return Number.isFinite(v) ? v : NaN; }
+function daysPicker(days) {
+  const w = el("span", { class: "days" });
+  const boxes = DAY_LETTERS.map((l, i) => {
+    const c = el("input", { type: "checkbox", checked: !days || !days.length || days.includes(i) });
+    w.append(el("label", {}, c, l));
+    return c;
+  });
+  w.get = () => { const d = boxes.map((c, i) => (c.checked ? i : -1)).filter((i) => i >= 0); return d.length === 7 ? undefined : d; };
+  return w;
+}
+function stateValueInput(entityId, value) {
+  const c = stateChoices(entityById(entityId));
+  if (c && c.length) {
+    const s = el("select");
+    for (const [v, t] of c) s.append(el("option", { value: v, text: t, selected: v === value }));
+    if (value) s.value = value;
+    return s;
+  }
+  return el("input", { type: "text", value: value || "", placeholder: "state" });
+}
+const NUMERIC = (e) => e.domain === "sensor" || e.domain === "number" || e.domain === "climate";
+const STATEFUL = (e) => !["button", "event"].includes(e.domain);
+
+/* one row of the editor: {node, get()} ; get() returns the definition or throws a message */
+function triggerRow(t) {
+  t = t || { type: "state" };
+  const box = el("div", { class: "part" });
+  const type = el("select");
+  for (const [v, txt] of [["state", "a device changes"], ["numeric", "a number goes above/below"], ["event", "a button is pressed"], ["time", "it is a time"]])
+    type.append(el("option", { value: v, text: txt, selected: v === t.type }));
+  type.value = t.type;
+  let get = null;
+  const fill = () => {
+    const kids = [type];
+    if (type.value === "state") {
+      const ent = entitySelect(STATEFUL, t.entity_id);
+      let to = stateValueInput(t.entity_id, t.to);
+      const holder = el("span", {}, to);
+      ent.addEventListener("change", () => { to = stateValueInput(ent.value, ""); holder.replaceChildren(to); });
+      const f = numInput(t.for_s, "0");
+      kids.push(ent, "becomes", holder, "for", f, "s");
+      get = () => {
+        if (!ent.value) throw "pick a device for the trigger";
+        const o = { type: "state", entity_id: ent.value };
+        if (to.value) o.to = to.value;
+        const fs = numOrUndef(f); if (Number.isNaN(fs)) throw "\"for\" must be a number"; if (fs) o.for_s = fs;
+        return o;
+      };
+    } else if (type.value === "numeric") {
+      const ent = entitySelect(NUMERIC, t.entity_id);
+      const ab = numInput(t.above, "above"), be = numInput(t.below, "below"), f = numInput(t.for_s, "0");
+      kids.push(ent, "above", ab, "below", be, "for", f, "s");
+      get = () => {
+        if (!ent.value) throw "pick a device for the trigger";
+        const o = { type: "numeric", entity_id: ent.value };
+        const e = entityById(ent.value);
+        if (e && e.domain === "climate") o.attribute = "current_temperature";
+        const a = numOrUndef(ab), b = numOrUndef(be), fs = numOrUndef(f);
+        if (Number.isNaN(a) || Number.isNaN(b) || Number.isNaN(fs)) throw "above / below / for must be numbers";
+        if (a === undefined && b === undefined) throw "give above and/or below";
+        if (a !== undefined) o.above = a; if (b !== undefined) o.below = b; if (fs) o.for_s = fs;
+        return o;
+      };
+    } else if (type.value === "event") {
+      const ent = entitySelect((e) => e.domain === "event", t.entity_id);
+      const et = el("select");
+      const fillTypes = () => {
+        const e = entityById(ent.value);
+        et.replaceChildren(el("option", { value: "", text: "any" }),
+          ...(((e && e.attributes) || {}).event_types || []).map((x) => el("option", { value: x, text: x.replace(/_/g, " "), selected: x === t.event_type })));
+        et.value = t.event_type || "";
+      };
+      fillTypes();
+      ent.addEventListener("change", fillTypes);
+      kids.push(ent, et);
+      get = () => {
+        if (!ent.value) throw "pick a button for the trigger";
+        const o = { type: "event", entity_id: ent.value };
+        if (et.value) o.event_type = et.value;
+        return o;
+      };
+    } else {
+      const at = el("input", { type: "time", value: t.at || "07:00" });
+      const days = daysPicker(t.days);
+      kids.push(at, days);
+      get = () => {
+        if (!/^\d\d:\d\d$/.test(at.value)) throw "give the time as HH:MM";
+        const o = { type: "time", at: at.value };
+        const d = days.get(); if (d) { if (!d.length) throw "pick at least one day"; o.days = d; }
+        return o;
+      };
+    }
+    kids.push(el("button", { class: "x danger", text: "✕", onclick: () => box.remove() }));
+    box.replaceChildren(...kids);
+  };
+  type.addEventListener("change", () => { t = { type: type.value }; fill(); });
+  fill();
+  box.get = () => get();
+  return box;
+}
+
+function conditionRow(c) {
+  c = c || { type: "state" };
+  const box = el("div", { class: "part" });
+  const type = el("select");
+  for (const [v, txt] of [["state", "a device is"], ["numeric", "a number is"], ["time", "the time is"]])
+    type.append(el("option", { value: v, text: txt, selected: v === c.type }));
+  type.value = c.type;
+  let get = null;
+  const fill = () => {
+    const kids = [type];
+    if (type.value === "state") {
+      const ent = entitySelect(STATEFUL, c.entity_id);
+      let st = stateValueInput(c.entity_id, c.state);
+      const holder = el("span", {}, st);
+      ent.addEventListener("change", () => { st = stateValueInput(ent.value, ""); holder.replaceChildren(st); });
+      kids.push(ent, holder);
+      get = () => {
+        if (!ent.value || !st.value) throw "pick a device and state for the condition";
+        return { type: "state", entity_id: ent.value, state: st.value };
+      };
+    } else if (type.value === "numeric") {
+      const ent = entitySelect(NUMERIC, c.entity_id);
+      const ab = numInput(c.above, "above"), be = numInput(c.below, "below");
+      kids.push(ent, "above", ab, "below", be);
+      get = () => {
+        if (!ent.value) throw "pick a device for the condition";
+        const o = { type: "numeric", entity_id: ent.value };
+        const e = entityById(ent.value);
+        if (e && e.domain === "climate") o.attribute = "current_temperature";
+        const a = numOrUndef(ab), b = numOrUndef(be);
+        if (Number.isNaN(a) || Number.isNaN(b) || (a === undefined && b === undefined)) throw "give above and/or below as numbers";
+        if (a !== undefined) o.above = a; if (b !== undefined) o.below = b;
+        return o;
+      };
+    } else {
+      const af = el("input", { type: "time", value: c.after || "" }), bf = el("input", { type: "time", value: c.before || "" });
+      const days = daysPicker(c.days);
+      kids.push("after", af, "before", bf, days);
+      get = () => {
+        const o = { type: "time" };
+        if (af.value) o.after = af.value; if (bf.value) o.before = bf.value;
+        const d = days.get(); if (d) o.days = d;
+        if (!o.after && !o.before && !o.days) throw "give a time window or days";
+        return o;
+      };
+    }
+    kids.push(el("button", { class: "x danger", text: "✕", onclick: () => box.remove() }));
+    box.replaceChildren(...kids);
+  };
+  type.addEventListener("change", () => { c = { type: type.value }; fill(); });
+  fill();
+  box.get = () => get();
+  return box;
+}
+
+function actionRow(a) {
+  a = a || {};
+  const box = el("div", { class: "part" });
+  const isDelay = a.delay_s !== undefined;
+  const type = el("select");
+  type.append(el("option", { value: "service", text: "control", selected: !isDelay }), el("option", { value: "delay", text: "wait", selected: isDelay }));
+  type.value = isDelay ? "delay" : "service";
+  let get = null;
+  const fill = () => {
+    const kids = [type];
+    if (type.value === "delay") {
+      const s = numInput(a.delay_s, "seconds");
+      kids.push(s, "seconds");
+      get = () => { const v = numOrUndef(s); if (!(v >= 0)) throw "give the wait in seconds"; return { delay_s: v }; };
+    } else {
+      const ent = entitySelect((e) => !!SERVICES[e.domain], a.entity_id);
+      const svc = el("select");
+      const dataHolder = el("span");
+      let dataInput = null;
+      const fillData = () => {
+        const d = SERVICE_DATA[svc.value];
+        dataInput = null;
+        if (!d) { dataHolder.replaceChildren(); return; }
+        const cur = a.data ? a.data[d[0]] : undefined;
+        if (d[2] === "mode") {
+          const e = entityById(ent.value);
+          dataInput = el("select");
+          for (const m of ((e && e.attributes) || {}).hvac_modes || []) dataInput.append(el("option", { value: m, text: m.replace("_", " "), selected: m === cur }));
+          if (cur) dataInput.value = cur;
+        } else {
+          dataInput = numInput(cur, d[1]);
+        }
+        dataHolder.replaceChildren(dataInput, d[2] === "number" ? d[1] : "");
+      };
+      const fillSvc = () => {
+        const e = entityById(ent.value);
+        svc.replaceChildren(...(e ? SERVICES[e.domain] : []).map((x) => el("option", { value: `${e.domain}.${x}`, text: x.replace(/_/g, " "), selected: `${e.domain}.${x}` === a.service })));
+        if (a.service) svc.value = a.service;
+        fillData();
+      };
+      ent.addEventListener("change", () => { a = {}; fillSvc(); });
+      svc.addEventListener("change", () => { a.data = undefined; fillData(); });
+      fillSvc();
+      kids.push(ent, svc, dataHolder);
+      get = () => {
+        if (!ent.value || !svc.value) throw "pick what to control";
+        const o = { service: svc.value, entity_id: ent.value };
+        const d = SERVICE_DATA[svc.value];
+        if (d && dataInput && dataInput.value !== "") {
+          const v = d[2] === "mode" ? dataInput.value : Number(dataInput.value);
+          if (d[2] !== "mode" && !Number.isFinite(v)) throw `${d[1]} must be a number`;
+          o.data = { [d[0]]: v };
+        } else if (d && svc.value !== "light.turn_on") {
+          throw `give the ${d[1]}`;
+        }
+        return o;
+      };
+    }
+    kids.push(el("button", { class: "x danger", text: "✕", onclick: () => box.remove() }));
+    box.replaceChildren(...kids);
+  };
+  type.addEventListener("change", () => { a = type.value === "delay" ? { delay_s: 0 } : {}; fill(); });
+  fill();
+  box.get = () => get();
+  return box;
+}
+
+function describe(x) {
+  const t = (x.triggers || []).map((t) => {
+    if (t.type === "time") return `at ${t.at}${t.days ? " (" + t.days.map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d]).join(", ") + ")" : ""}`;
+    const n = entityLabel(t.entity_id);
+    if (t.type === "event") return `${n} ${t.event_type ? t.event_type.replace(/_/g, " ") : "pressed"}`;
+    if (t.type === "numeric") return `${n} ${t.above !== undefined ? "above " + t.above : ""}${t.above !== undefined && t.below !== undefined ? " and " : ""}${t.below !== undefined ? "below " + t.below : ""}`;
+    return `${n} ${t.to ? "becomes " + stateWord(t.entity_id, t.to) : "changes"}${t.for_s ? " for " + t.for_s + "s" : ""}`;
+  }).join(" or ");
+  const a = (x.actions || []).map((a) => a.delay_s !== undefined ? `wait ${a.delay_s}s` :
+    `${entityLabel(a.entity_id)}: ${a.service.split(".")[1].replace(/_/g, " ")}${a.data ? " " + Object.values(a.data).join(" ") : ""}`).join(", then ");
+  return `When ${t}${(x.conditions || []).length ? " (if conditions hold)" : ""} → ${a}`;
+}
+
+async function loadAutos() {
+  try {
+    const j = await api("GET", "/api/hub/automations");
+    autos = j.automations || [];
+    $("autoClock").textContent = j.clock ? "" : "The clock isn't set yet: time triggers and conditions wait for it.";
+  } catch (e) { autos = []; toast(e.message); }
+  renderAutos();
+}
+
+function renderAutos() {
+  const list = $("autoList");
+  if (!autos.length) { list.replaceChildren(el("div", { class: "dev", text: "No automations yet." })); return; }
+  list.replaceChildren(...autos.map((x) => {
+    const sw = el("label", { class: "switch" });
+    const i = el("input", { type: "checkbox", checked: x.enabled });
+    i.addEventListener("change", async () => {
+      try { await api("POST", `/api/hub/automations/${x.id}/${i.checked ? "enable" : "disable"}`); await loadAutos(); }
+      catch (e) { toast(e.message); }
+    });
+    sw.append(i, el("span"));
+    const last = x.last_triggered ? new Date(x.last_triggered * 1000).toLocaleString() : "never";
+    return el("div", { class: "auto" },
+      el("div", { class: "row" }, el("b", { text: x.name || x.id, style: "flex:1" }), sw),
+      el("div", { class: "what", text: describe(x) }),
+      el("div", { class: "row" }, el("span", { class: "dev", style: "flex:1", text: `last ran: ${last}${x.running ? " · running" : ""}` }),
+        el("button", { text: "Run", onclick: async () => { try { await api("POST", `/api/hub/automations/${x.id}/run`); toast("Ran"); await loadAutos(); } catch (e) { toast(e.message); } } }),
+        el("button", { text: "Edit", onclick: () => openAuto(x) }),
+        el("button", { class: "danger", text: "Delete", onclick: async () => {
+          if (!confirm(`Delete "${x.name || x.id}"?`)) return;
+          try { await api("POST", `/api/hub/automations/${x.id}/delete`); await loadAutos(); } catch (e) { toast(e.message); }
+        } })));
+  }));
+}
+
+function openAuto(x) {
+  autoEditing = x || null;
+  $("aeTitle").textContent = x ? "Edit automation" : "New automation";
+  $("aeName").value = x ? x.name : "";
+  $("aeTrigs").replaceChildren(...(x ? x.triggers : [undefined]).map(triggerRow));
+  $("aeConds").replaceChildren(...(x ? x.conditions || [] : []).map(conditionRow));
+  $("aeActs").replaceChildren(...(x ? x.actions : [undefined]).map(actionRow));
+  $("autoEdit").classList.add("show");
+}
+
+async function saveAuto() {
+  let def;
+  try {
+    def = {
+      name: $("aeName").value.trim(),
+      triggers: Array.from($("aeTrigs").children).map((r) => r.get()),
+      conditions: Array.from($("aeConds").children).map((r) => r.get()),
+      actions: Array.from($("aeActs").children).map((r) => r.get()),
+    };
+    if (!def.triggers.length) throw "add a trigger";
+    if (!def.actions.length) throw "add an action";
+  } catch (msg) { toast(String(msg)); return; }
+  if (autoEditing) { def.id = autoEditing.id; def.enabled = autoEditing.enabled; }
+  try {
+    await api("POST", "/api/hub/automations", def);
+    $("autoEdit").classList.remove("show");
+    autoEditing = null;
+    await loadAutos();
+    toast("Saved");
+  } catch (e) { toast(`Not saved: ${e.message}`); }
+}
+
+$("btnAutos").addEventListener("click", async () => { await loadAutos(); $("autosDlg").classList.add("show"); });
+$("autosClose").addEventListener("click", () => $("autosDlg").classList.remove("show"));
+$("btnNewAuto").addEventListener("click", () => openAuto(null));
+$("aeAddTrig").addEventListener("click", () => { if ($("aeTrigs").children.length < 4) $("aeTrigs").append(triggerRow()); });
+$("aeAddCond").addEventListener("click", () => { if ($("aeConds").children.length < 4) $("aeConds").append(conditionRow()); });
+$("aeAddAct").addEventListener("click", () => { if ($("aeActs").children.length < 8) $("aeActs").append(actionRow()); });
+$("aeCancel").addEventListener("click", () => { $("autoEdit").classList.remove("show"); autoEditing = null; });
+$("aeSave").addEventListener("click", saveAuto);
+
+/* ---- cameras ---- */
+
+/* one <img> per camera entity, kept across redraws so the picture doesn't flicker */
+const camImgs = new Map();
+function showBlob(img, blob, holder) {
+  const u = URL.createObjectURL(blob);
+  img.src = u;
+  if (holder.url) URL.revokeObjectURL(holder.url);
+  holder.url = u;
+}
+function camPicture(e) {
+  let c = camImgs.get(e.entity_id);
+  if (!c) {
+    c = { img: el("img", { alt: "", title: "Live view" }), url: null, last: 0, busy: false };
+    c.img.addEventListener("click", () => openLive(c.e));
+    camImgs.set(e.entity_id, c);
+  }
+  c.e = e;
+  return c.img;
+}
+async function refreshCams() {
+  if (document.hidden || live) return;
+  for (const c of camImgs.values()) {
+    if (!c.img.isConnected || c.busy || Date.now() - c.last < 5000 || !c.e.attributes) continue;
+    c.busy = true;
+    c.last = Date.now();
+    try {
+      const r = await fetch(c.e.attributes.entity_picture);
+      if (r.ok) showBlob(c.img, await r.blob(), c);
+    } catch (err) { /* offline: keep the last picture */ }
+    c.busy = false;
+  }
+}
+setInterval(refreshCams, 1000);
+
+/* live view: the newest snapshot as fast as the camera gives them */
+let live = null;
+function openLive(e) {
+  $("liveTitle").textContent = e.name;
+  $("liveInfo").textContent = "Connecting…";
+  $("liveDlg").classList.add("show");
+  live = { e, url: null, frame: null, frames: 0, start: Date.now() };
+  liveLoop(live);
+}
+async function liveLoop(l) {
+  while (live === l) {
+    const t = Date.now();
+    try {
+      const r = await fetch(`${l.e.attributes.entity_picture}?live=1`);
+      if (live !== l) break;
+      if (r.ok) {
+        const f = r.headers.get("X-Frame");
+        if (f !== l.frame) { l.frame = f; l.frames++; showBlob($("liveImg"), await r.blob(), l); }
+        const secs = (Date.now() - l.start) / 1000;
+        $("liveInfo").textContent = secs > 3 ? `${(l.frames / secs).toFixed(1)} pictures a second` : "Live";
+      } else $("liveInfo").textContent = "No picture from this camera";
+    } catch (err) { $("liveInfo").textContent = "Offline"; }
+    await new Promise((res) => setTimeout(res, Math.max(50, 300 - (Date.now() - t))));
+  }
+  if (l.url) URL.revokeObjectURL(l.url);
+}
+function closeLive() { live = null; $("liveDlg").classList.remove("show"); }
+$("liveClose").addEventListener("click", closeLive);
+
+/* the camera list */
+let cams = [], camEditing = null;
+async function loadCams() {
+  try { cams = (await api("GET", "/api/cams")).cameras || []; } catch (e) { cams = []; toast(e.message); }
+  renderCams();
+}
+function camStatus(c) {
+  if (c.online) return `Online${c.model ? " · " + c.model : ""}`;
+  return c.error ? `Offline: ${c.error}` : "Checking…";
+}
+function renderCams() {
+  $("camList").replaceChildren(...cams.map((c) => el("div", { class: "camrow" },
+    el("div", {}, el("b", { text: c.name }), el("div", { class: "dev", text: `${c.host} · ${camStatus(c)}${c.motion ? " · motion on" : ""}` })),
+    el("button", { text: c.motion ? "Motion off" : "Motion", title: "Get the camera's motion events", onclick: () => camMotion(c, !c.motion) }),
+    el("button", { text: "Edit", onclick: () => openCam(c) }),
+    el("button", { class: "danger", text: "Delete", onclick: async () => {
+      if (!confirm(`Remove the camera "${c.name}"?`)) return;
+      try { await api("POST", `/api/cams/${c.id}/delete`); await loadCams(); await loadDevices(); }
+      catch (e) { toast(e.message); }
+    } }))));
+  if (!cams.length) $("camList").replaceChildren(el("div", { class: "dev", text: "No cameras yet. Add one with its address and login." }));
+}
+async function camMotion(c, on) {
+  if (on && !confirm(`Have "${c.name}" send its motion events to this hub? The camera can tell only one place, ` +
+    "so whatever got them before (such as a Vera controller) stops getting them.")) return;
+  try {
+    const r = await api("POST", `/api/cams/${c.id}/motion`, { enable: on });
+    toast(on ? "Motion on" : "Motion off");
+    if (r && r.previous_address) console.warn(`${c.name} sent motion to ${r.previous_address} before`);
+    await loadCams();
+    await loadDevices();
+  } catch (e) { toast(`Motion: ${e.message}`); }
+}
+function openCam(c) {
+  camEditing = c;
+  $("ceTitle").textContent = c ? `Edit ${c.name}` : "Add camera";
+  $("ceName").value = c ? c.name : "";
+  $("ceHost").value = c ? c.host : "";
+  $("ceUser").value = c ? c.user : "";
+  $("cePass").value = "";
+  $("cePass").setAttribute("placeholder", c && c.has_pass ? "unchanged" : "");
+  $("ceResult").textContent = "";
+  $("camEdit").classList.add("show");
+}
+function camForm() {
+  const b = { name: $("ceName").value.trim(), host: $("ceHost").value.trim(), user: $("ceUser").value.trim() };
+  if ($("cePass").value) b.pass = $("cePass").value;
+  if (camEditing) b.id = camEditing.id;
+  return b;
+}
+$("ceTest").addEventListener("click", async () => {
+  $("ceResult").textContent = "Testing…";
+  try {
+    const r = await api("POST", "/api/cams/test", camForm());
+    $("ceResult").textContent = r.ok ? `Works${r.model ? ": " + r.model : ""}` : `Didn't work: ${r.error}`;
+  } catch (e) { $("ceResult").textContent = e.message; }
+});
+$("ceSave").addEventListener("click", async () => {
+  const b = camForm();
+  if (!b.host) { toast("Enter the camera's address"); return; }
+  if (!b.name) b.name = "Camera";
+  try {
+    await api("POST", "/api/cams", b);
+    $("camEdit").classList.remove("show");
+    camEditing = null;
+    await loadCams();
+    await loadDevices();
+    toast("Saved");
+  } catch (e) { toast(`Not saved: ${e.message}`); }
+});
+$("ceCancel").addEventListener("click", () => { $("camEdit").classList.remove("show"); camEditing = null; });
+$("btnCams").addEventListener("click", async () => { await loadCams(); $("camsDlg").classList.add("show"); });
+$("camsClose").addEventListener("click", () => $("camsDlg").classList.remove("show"));
+$("btnNewCam").addEventListener("click", () => openCam(null));
+
+loadDevices().then(poll, (e) => { setLive(false, e.message); setTimeout(() => loadDevices().then(poll), 3000); });
+</script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+/*
+ * MQTT bridge (optional; off until a broker URI is configured). Topics: see zw_mqtt.h.
+ * Publishes values and Home Assistant discovery, accepts <prefix>/node<id>/<key>/set.
+ */
+#pragma once
+
+#include <stdbool.h>
+
+#include "esp_err.h"
+#include "zw_ctrl.h"
+
+struct cJSON;
+
+esp_err_t mqtt_start(void);
+/* Save settings and (re)start the client. uri NULL or "" disables MQTT. */
+esp_err_t mqtt_configure(const char *uri, const char *user, const char *pass, const char *prefix,
+                         bool discovery);
+/* What is wrong with these settings (for the user), NULL if nothing. mqtt_configure refuses
+ * them with ESP_ERR_INVALID_ARG. */
+const char *mqtt_config_problem(const char *uri, const char *user, const char *pass, const char *prefix);
+void mqtt_status_json(struct cJSON *o);
+/* Controller event hook: runs in the driver task, never blocks. */
+void mqtt_on_event(zw_ctrl_t *c, const zw_event_t *ev);
+/* A node is leaving the registry (driver task): clear its retained discovery configs, states
+ * and availability, so Home Assistant drops the device. */
+void mqtt_on_node_deleting(const zw_ctrl_t *c, const zw_node_t *n);

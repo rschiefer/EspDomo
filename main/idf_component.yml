@@ -1,0 +1,6 @@
+dependencies:
+  idf: ">=5.3"
+  # ZST39 (1a86:55d4) enumerates as a standard CDC-ACM device
+  espressif/usb_host_cdc_acm: "^2"
+  # http://espdomo.local
+  espressif/mdns: "^1"

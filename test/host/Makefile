@@ -1,0 +1,59 @@
+# Host unit tests for components/zwave_core (no ESP-IDF needed).
+#   make -C test/host          build + run
+#   make -C test/host run T=engine   run tests whose name contains "engine"
+
+ROOT     := ../..
+CORE     := $(ROOT)/components/zwave_core
+HUB      := $(ROOT)/components/hub
+CAM      := $(ROOT)/components/cam
+CJSON    := $(or $(IDF_PATH),/opt/esp/idf)/components/json/cJSON
+BUILD    := build
+
+CC       ?= gcc
+CFLAGS   := -std=c11 -g -O1 -Wall -Wextra -Werror -Wno-unused-parameter \
+            -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -D_DEFAULT_SOURCE -DZW_HOST_BUILD \
+            -I$(CORE)/include -I$(CORE)/src -I$(HUB)/include -I$(CAM)/include -I$(CJSON) -I.
+LDFLAGS  := -fsanitize=address,undefined
+
+CORE_SRC := $(wildcard $(CORE)/src/*.c)
+HUB_SRC  := $(wildcard $(HUB)/src/*.c)
+CAM_SRC  := $(wildcard $(CAM)/src/*.c)
+TEST_SRC := $(wildcard *.c)
+OBJS     := $(patsubst $(CORE)/src/%.c,$(BUILD)/core/%.o,$(CORE_SRC)) \
+            $(patsubst $(HUB)/src/%.c,$(BUILD)/hub/%.o,$(HUB_SRC)) \
+            $(patsubst $(CAM)/src/%.c,$(BUILD)/cam/%.o,$(CAM_SRC)) \
+            $(patsubst %.c,$(BUILD)/test/%.o,$(TEST_SRC)) \
+            $(BUILD)/cjson/cJSON.o
+
+.PHONY: all run clean
+all: run
+
+$(BUILD)/core/%.o: $(CORE)/src/%.c $(wildcard $(CORE)/include/*.h $(CORE)/src/*.h $(HUB)/include/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/hub/%.o: $(HUB)/src/%.c $(wildcard $(HUB)/include/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/cam/%.o: $(CAM)/src/%.c $(wildcard $(CAM)/include/*.h $(HUB)/include/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/test/%.o: %.c $(wildcard *.h $(CORE)/include/*.h $(CORE)/src/*.h $(HUB)/include/*.h $(CAM)/include/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/cjson/cJSON.o: $(CJSON)/cJSON.c
+	@mkdir -p $(dir $@)
+	$(CC) -std=c11 -g -O1 -fsanitize=address,undefined -c $< -o $@
+
+$(BUILD)/tests: $(OBJS)
+	$(CC) $(OBJS) $(LDFLAGS) -o $@
+
+run: $(BUILD)/tests
+	./$(BUILD)/tests $(T)
+
+clean:
+	rm -rf $(BUILD)

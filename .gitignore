@@ -1,0 +1,10 @@
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+dependencies.lock
+.vscode/
+test/host/build/
+test/ui/build/
+__pycache__/
+*.pyc

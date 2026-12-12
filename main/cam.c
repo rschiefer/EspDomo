@@ -1,0 +1,646 @@
+#include "cam.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "cJSON.h"
+#include "cam_model.h"
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_log.h"
+#include "esp_netif.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "storage.h"
+#include "zw_driver.h"
+
+static const char *TAG = "cam";
+
+#define SNAPSHOT_PATH "/img/snapshot.cgi?size=3&quality=1" /* 640x480 */
+#define INFO_PATH     "/util/query.cgi"
+#define MAX_JPEG      (512 * 1024)
+#define LIVE_MS       5000   /* a live view asked within this: fetch back to back */
+#define VIEWED_MS     20000  /* a dashboard asked within this: every VIEWED_EVERY_MS */
+#define VIEWED_EVERY_MS 4000
+#define IDLE_EVERY_MS 60000
+
+typedef struct {
+    char id[16];
+    uint8_t *jpg; /* PSRAM */
+    size_t len;
+    uint32_t frame;
+    int64_t tried, viewed, live; /* ms */
+    bool want_info;
+    bool want_motion_check; /* see that the camera still sends motion to our address */
+} slot_t;
+
+static EXT_RAM_BSS_ATTR cam_list_t s_cams;
+static slot_t s_slots[CAM_MAX];
+static SemaphoreHandle_t s_lock;
+static TaskHandle_t s_task;
+
+static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
+static int64_t now_s(void) { return esp_timer_get_time() / 1000000; }
+static void lock(void) { xSemaphoreTake(s_lock, portMAX_DELAY); }
+static void unlock(void) { xSemaphoreGive(s_lock); }
+
+/* the slot of a camera id, made if missing; slots of deleted cameras are freed. Under lock. */
+static slot_t *slot_of(const char *id)
+{
+    slot_t *free_slot = NULL;
+    for (int i = 0; i < CAM_MAX; i++) {
+        slot_t *s = &s_slots[i];
+        if (s->id[0] && !cam_find(&s_cams, s->id)) {
+            free(s->jpg);
+            memset(s, 0, sizeof(*s));
+        }
+        if (s->id[0] && !strcmp(s->id, id)) return s;
+        if (!s->id[0] && !free_slot) free_slot = s;
+    }
+    if (!free_slot || !cam_find(&s_cams, id)) return NULL;
+    snprintf(free_slot->id, sizeof(free_slot->id), "%s", id);
+    free_slot->want_info = true;
+    free_slot->want_motion_check = true;
+    return free_slot;
+}
+
+static void save(void)
+{
+    cJSON *a = cam_list_json(&s_cams, true);
+    char *s = cJSON_PrintUnformatted(a);
+    cJSON_Delete(a);
+    if (s) storage_save_cams(s);
+    cJSON_free(s);
+}
+
+/* ---- provider: called on the driver task ---- */
+
+static int p_count(void *ctx)
+{
+    lock();
+    int n = cam_device_count(&s_cams);
+    unlock();
+    return n;
+}
+static int p_device(void *ctx, int i, hub_device_t *d, hub_entity_t *e, int max)
+{
+    lock();
+    int n = cam_device(&s_cams, i, d, e, max);
+    unlock();
+    return n;
+}
+static bool p_state(void *ctx, const char *id, char *st, size_t len, cJSON *attrs)
+{
+    lock();
+    bool ok = cam_state(&s_cams, id, st, len, attrs);
+    unlock();
+    return ok;
+}
+static hub_result_t p_service(void *ctx, const char *id, const char *svc, const cJSON *data)
+{
+    lock();
+    hub_result_t r = cam_service(&s_cams, id, svc, data);
+    unlock();
+    return r;
+}
+static const hub_provider_t s_provider = {.prefix = "cam_", .device_count = p_count, .device = p_device,
+                                          .state = p_state, .service = p_service};
+
+/* ---- HTTP to the camera ---- */
+
+typedef struct {
+    char host[CAM_HOST_LEN];
+    char auth[160];
+} target_t;
+
+/* GET http://host/path into a malloc'd (PSRAM) buffer, NUL-terminated. Returns "" or an error. */
+static const char *http_get(const target_t *t, const char *path, bool want_jpeg, uint8_t **out, size_t *len)
+{
+    *out = NULL;
+    *len = 0;
+    char url[CAM_HOST_LEN + 360];
+    if (snprintf(url, sizeof(url), "http://%s%s", t->host, path) >= (int)sizeof(url)) return "request too long";
+    esp_http_client_config_t cfg = {.url = url, .timeout_ms = 4000, .disable_auto_redirect = true, .buffer_size = 2048};
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    if (!h) return "out of memory";
+    if (t->auth[0]) esp_http_client_set_header(h, "Authorization", t->auth);
+    const char *err = "";
+    uint8_t *buf = NULL;
+    size_t n = 0;
+    if (esp_http_client_open(h, 0) != ESP_OK) {
+        err = "no answer from the camera";
+        goto done;
+    }
+    int64_t cl = esp_http_client_fetch_headers(h);
+    int status = esp_http_client_get_status_code(h);
+    if (status == 401) {
+        err = "wrong user name or password";
+        goto done;
+    }
+    if (status != 200) {
+        err = "the camera refused the request";
+        goto done;
+    }
+    /* (esp_http_client can't show response headers here: the JPEG's own start marks it) */
+    size_t cap = cl > 0 && cl < MAX_JPEG ? (size_t)cl + 1 : 64 * 1024;
+    buf = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+    while (buf) {
+        if (n + 1 >= cap) {
+            if (cap >= MAX_JPEG) {
+                err = "image too large";
+                break;
+            }
+            size_t ncap = cap * 2 > MAX_JPEG ? MAX_JPEG : cap * 2;
+            uint8_t *b = heap_caps_realloc(buf, ncap, MALLOC_CAP_SPIRAM);
+            if (!b) break;
+            buf = b;
+            cap = ncap;
+        }
+        int r = esp_http_client_read(h, (char *)buf + n, (int)(cap - n - 1));
+        if (r < 0) {
+            err = "the camera stopped answering";
+            break;
+        }
+        if (r == 0) break;
+        n += (size_t)r;
+    }
+    if (!buf) err = "out of memory";
+    else if (!*err && want_jpeg && (n < 4 || buf[0] != 0xFF || buf[1] != 0xD8)) err = "not a camera snapshot";
+done:
+    esp_http_client_cleanup(h);
+    if (*err) {
+        free(buf);
+        return err;
+    }
+    buf[n] = 0;
+    *out = buf;
+    *len = n;
+    return "";
+}
+
+static void target_of(const cam_t *c, target_t *t)
+{
+    snprintf(t->host, sizeof(t->host), "%s", c->host);
+    cam_auth_header(c, t->auth, sizeof(t->auth));
+}
+
+/* ---- motion: the camera's HTTP_NOTIFY points at us ---- */
+
+static void url_encode(const char *in, char *out, size_t len)
+{
+    static const char HEX[] = "0123456789ABCDEF";
+    size_t o = 0;
+    for (; *in && o + 4 < len; in++) {
+        unsigned char ch = (unsigned char)*in;
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || strchr("-_.~", ch)) {
+            out[o++] = (char)ch;
+        } else {
+            out[o++] = '%';
+            out[o++] = HEX[ch >> 4];
+            out[o++] = HEX[ch & 15];
+        }
+    }
+    out[o] = 0;
+}
+
+/* http://<our address>/api/cams/<id>/motion?key=..., false when we have no address */
+static bool motion_url(const cam_t *c, char *out, size_t len)
+{
+    esp_netif_ip_info_t ip;
+    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (!sta || esp_netif_get_ip_info(sta, &ip) != ESP_OK || !ip.ip.addr) return false;
+    char path[96];
+    cam_motion_path(c, path, sizeof(path));
+    snprintf(out, len, "http://" IPSTR "%s", IP2STR(&ip.ip), path);
+    return true;
+}
+
+/* value of key= in a get_group.cgi answer */
+static void group_value(const char *text, const char *key, char *out, size_t len)
+{
+    out[0] = 0;
+    size_t kl = strlen(key);
+    for (const char *p = text; p && *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL) {
+        if (!strncmp(p, key, kl) && p[kl] == '=') {
+            p += kl + 1;
+            size_t n = strcspn(p, "\r\n");
+            if (n >= len) n = len - 1;
+            memcpy(out, p, n);
+            out[n] = 0;
+            return;
+        }
+    }
+}
+
+/* Points the camera's HTTP notification at url. The camera must already have a motion event
+ * that notifies (et=2 with httpn:1: what Vera set up). prev gets the address it had. */
+static const char *point_camera(const target_t *t, const char *url, char *prev, size_t prev_len)
+{
+    uint8_t *text;
+    size_t len;
+    const char *err = http_get(t, "/adm/get_group.cgi?group=EVENT", false, &text, &len);
+    if (*err) return err;
+    bool has_event = false;
+    for (const char *p = (const char *)text; (p = strstr(p, "et=2|")) != NULL; p++) {
+        const char *eol = strchr(p, '\n');
+        const char *h = strstr(p, "httpn:1");
+        if (h && (!eol || h < eol)) has_event = true;
+    }
+    free(text);
+    if (!has_event) return "the camera has no motion event that sends a notification";
+    err = http_get(t, "/adm/get_group.cgi?group=HTTP_NOTIFY", false, &text, &len);
+    if (*err) return err;
+    group_value((const char *)text, "http_url", prev, prev_len);
+    free(text);
+    char enc[256], path[320];
+    url_encode(url, enc, sizeof(enc));
+    snprintf(path, sizeof(path), "/adm/set_group.cgi?group=HTTP_NOTIFY&http_notify=1&http_url=%s", enc);
+    err = http_get(t, path, false, &text, &len);
+    if (*err) return err;
+    free(text);
+    /* read it back */
+    err = http_get(t, "/adm/get_group.cgi?group=HTTP_NOTIFY", false, &text, &len);
+    if (*err) return err;
+    char now[200];
+    group_value((const char *)text, "http_url", now, sizeof(now));
+    free(text);
+    return strcmp(now, url) ? "the camera didn't keep the new address" : "";
+}
+
+/* the motion entity changes for a camera, on any task but the driver's */
+static void motion_changed(const char *id)
+{
+    zw_driver_provider_changed(id, ZW_PROVIDER_STATES);
+}
+
+int cam_motion_event(const char *id, const char *key)
+{
+    bool changed = false, ok = false, found;
+    lock();
+    cam_t *c = cam_find(&s_cams, id);
+    found = c != NULL;
+    if (c) ok = cam_motion(c, key, now_s(), &changed);
+    unlock();
+    if (changed) {
+        ESP_LOGI(TAG, "%s: motion", id);
+        motion_changed(id);
+    }
+    return !found ? 404 : ok ? 200 : 403;
+}
+
+/* ---- the fetch task ---- */
+
+static void cam_task(void *arg)
+{
+    int rr = 0; /* round robin start */
+    for (;;) {
+        char gone[CAM_MAX][16];
+        lock();
+        int ng = cam_motion_expire(&s_cams, now_s(), gone, CAM_MAX);
+        unlock();
+        for (int i = 0; i < ng; i++) motion_changed(gone[i]);
+
+        int64_t now = now_ms();
+        target_t t;
+        char id[16] = "";
+        bool info = false, mcheck = false;
+        char murl[200] = "";
+        lock();
+        for (int k = 0; k < s_cams.count && !id[0]; k++) {
+            cam_t *c = &s_cams.cams[(rr + k) % s_cams.count];
+            slot_t *s = slot_of(c->id);
+            if (!s) continue;
+            int64_t every = now - s->live < LIVE_MS ? 0 : now - s->viewed < VIEWED_MS ? VIEWED_EVERY_MS : IDLE_EVERY_MS;
+            if (s->tried && now - s->tried < every) continue;
+            s->tried = now;
+            snprintf(id, sizeof(id), "%s", c->id);
+            target_of(c, &t);
+            info = s->want_info;
+            mcheck = s->want_motion_check && c->motion_on && motion_url(c, murl, sizeof(murl));
+            rr = (rr + k + 1) % s_cams.count;
+        }
+        unlock();
+        if (!id[0]) {
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(250));
+            continue;
+        }
+
+        uint8_t *jpg, *text = NULL;
+        size_t len, tlen;
+        const char *err = http_get(&t, SNAPSHOT_PATH, true, &jpg, &len);
+        if (!*err && info && *http_get(&t, INFO_PATH, false, &text, &tlen)) text = NULL;
+        bool mdone = false;
+        if (!*err && mcheck) {
+            /* after a restart our address may have changed: fix the camera if it still points
+             * at a hub motion URL (not if the user pointed it somewhere else) */
+            uint8_t *g;
+            size_t gl;
+            if (!*http_get(&t, "/adm/get_group.cgi?group=HTTP_NOTIFY", false, &g, &gl)) {
+                char cur[200];
+                group_value((const char *)g, "http_url", cur, sizeof(cur));
+                free(g);
+                mdone = true;
+                if (strcmp(cur, murl) && strstr(cur, "/motion?key=")) {
+                    char prev[200];
+                    const char *e2 = point_camera(&t, murl, prev, sizeof(prev));
+                    if (*e2) {
+                        ESP_LOGW(TAG, "%s: motion address not updated: %s", id, e2);
+                        mdone = false;
+                    } else {
+                        ESP_LOGI(TAG, "%s: motion address updated to %s", id, murl);
+                    }
+                }
+            }
+        }
+
+        int what = -1;
+        lock();
+        cam_t *c = cam_find(&s_cams, id);
+        slot_t *s = c ? slot_of(id) : NULL;
+        if (c && s && !strcmp(c->host, t.host)) {
+            if (cam_set_result(c, !*err, err, (int64_t)time(NULL))) what = ZW_PROVIDER_STATES;
+            if (!*err) {
+                free(s->jpg);
+                s->jpg = jpg;
+                s->len = len;
+                s->frame++;
+                jpg = NULL;
+            } else {
+                s->want_info = true; /* it may be another camera when it comes back */
+            }
+            if (mdone) s->want_motion_check = false;
+            if (text) {
+                s->want_info = false;
+                if (cam_set_info(c, (const char *)text)) what = ZW_PROVIDER_DEVICE;
+            }
+        }
+        unlock();
+        free(jpg);
+        free(text);
+        if (what >= 0) {
+            if (*err) ESP_LOGW(TAG, "%s: %s", id, err);
+            else ESP_LOGI(TAG, "%s online", id);
+            zw_driver_provider_changed(id, what);
+        }
+    }
+}
+
+/* ---- public ---- */
+
+const hub_provider_t *cam_init(void)
+{
+    s_lock = xSemaphoreCreateMutex();
+    cam_list_init(&s_cams);
+    char *saved = storage_load_cams();
+    cJSON *a = saved ? cJSON_Parse(saved) : NULL;
+    if (saved && !cam_list_load(&s_cams, a, NULL)) ESP_LOGW(TAG, "saved cameras unreadable");
+    cJSON_Delete(a);
+    free(saved);
+    if (s_cams.count) ESP_LOGI(TAG, "%d camera(s)", s_cams.count);
+    return &s_provider;
+}
+
+esp_err_t cam_start(void)
+{
+    if (s_task) return ESP_OK;
+    return xTaskCreate(cam_task, "cam", 6144, NULL, 3, &s_task) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
+static void kick(void)
+{
+    if (s_task) xTaskNotifyGive(s_task);
+}
+
+bool cam_snapshot(const char *id, bool live, uint32_t wait_ms, uint8_t **jpg, size_t *len, uint32_t *frame)
+{
+    *jpg = NULL;
+    for (int64_t until = now_ms() + wait_ms;;) {
+        lock();
+        slot_t *s = slot_of(id);
+        if (!s) {
+            unlock();
+            return false;
+        }
+        int64_t now = now_ms();
+        s->viewed = now;
+        if (live) {
+            if (now - s->live >= LIVE_MS) s->tried = 0; /* starting a live view: fetch now */
+            s->live = now;
+        }
+        if (s->jpg) {
+            *jpg = malloc(s->len);
+            if (*jpg) memcpy(*jpg, s->jpg, s->len);
+            *len = s->len;
+            *frame = s->frame;
+        }
+        unlock();
+        kick();
+        if (*jpg || now_ms() >= until) return *jpg != NULL;
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+}
+
+static int reply(char **out, int code, cJSON *o)
+{
+    *out = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    return code;
+}
+
+static int reply_msg(char **out, int code, const char *key, const char *msg)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, key, msg);
+    return reply(out, code, o);
+}
+
+/* POST /api/cams/test {"host","user","pass"} or {"id"} (stored login): can we reach it? */
+static int test_camera(const cJSON *body, char **out)
+{
+    cam_t c = {0};
+    const cJSON *id = cJSON_GetObjectItemCaseSensitive(body, "id");
+    if (cJSON_IsString(id)) {
+        lock();
+        cam_t *k = cam_find(&s_cams, id->valuestring);
+        if (k) c = *k;
+        unlock();
+    }
+    const cJSON *x;
+    if (cJSON_IsString(x = cJSON_GetObjectItemCaseSensitive(body, "host"))) snprintf(c.host, sizeof(c.host), "%s", x->valuestring);
+    if (cJSON_IsString(x = cJSON_GetObjectItemCaseSensitive(body, "user"))) snprintf(c.user, sizeof(c.user), "%s", x->valuestring);
+    if (cJSON_IsString(x = cJSON_GetObjectItemCaseSensitive(body, "pass"))) snprintf(c.pass, sizeof(c.pass), "%s", x->valuestring);
+    /* the same checks as saving, on a scratch list */
+    cam_list_t *tmp = calloc(1, sizeof(*tmp));
+    if (!tmp) return reply_msg(out, 503, "error", "out of memory");
+    cam_list_init(tmp);
+    cJSON *probe = cJSON_CreateObject();
+    cJSON_AddStringToObject(probe, "host", c.host);
+    const char *bad = cam_put(tmp, probe, NULL, 0);
+    cJSON_Delete(probe);
+    free(tmp);
+    if (bad) return reply_msg(out, 400, "error", bad);
+
+    target_t t;
+    target_of(&c, &t);
+    uint8_t *jpg, *text = NULL;
+    size_t len, tlen;
+    const char *err = http_get(&t, SNAPSHOT_PATH, true, &jpg, &len);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "ok", !*err);
+    if (*err) cJSON_AddStringToObject(o, "error", err);
+    else {
+        cJSON_AddNumberToObject(o, "image_bytes", (double)len);
+        free(jpg);
+        if (!*http_get(&t, INFO_PATH, false, &text, &tlen)) {
+            cam_t info = {0};
+            cam_set_info(&info, (const char *)text);
+            if (info.model[0]) cJSON_AddStringToObject(o, "model", info.model);
+            free(text);
+        }
+    }
+    return reply(out, 200, o);
+}
+
+/* POST /api/cams/<id>/motion {"enable":true}: the camera sends its motion events to us.
+ * Turning it off only stops listening (the camera's setting is left as it is). */
+static int set_motion(const char *id, bool enable, char **out)
+{
+    lock();
+    cam_t *c = cam_find(&s_cams, id);
+    cam_t copy_c = c ? *c : (cam_t){0};
+    unlock();
+    if (!c) return reply_msg(out, 404, "error", "no such camera");
+    char prev[200] = "";
+    if (enable) {
+        if (!copy_c.key[0]) {
+            uint8_t r[8];
+            esp_fill_random(r, sizeof(r));
+            for (int i = 0; i < 8; i++) snprintf(copy_c.key + 2 * i, 3, "%02x", r[i]);
+        }
+        char url[200];
+        if (!motion_url(&copy_c, url, sizeof(url))) return reply_msg(out, 503, "error", "the hub has no network address");
+        target_t t;
+        target_of(&copy_c, &t);
+        const char *err = point_camera(&t, url, prev, sizeof(prev));
+        if (*err) return reply_msg(out, 400, "error", err);
+        ESP_LOGI(TAG, "%s: motion now sent to the hub (was %s)", id, prev);
+    }
+    bool changed = false;
+    lock();
+    c = cam_find(&s_cams, id);
+    if (c) {
+        changed = cam_set_motion(c, enable, copy_c.key);
+        if (changed) save();
+    }
+    unlock();
+    if (changed) zw_driver_provider_changed(id, ZW_PROVIDER_DEVICE);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "result", "ok");
+    if (prev[0]) cJSON_AddStringToObject(o, "previous_address", prev);
+    return reply(out, 200, o);
+}
+
+int cam_api(const char *method, const char *path, const char *body_str, char **out)
+{
+    bool get = !strcmp(method, "GET"), post = !strcmp(method, "POST");
+    const char *rest = path + strlen("/api/cams");
+    if (*rest == '/') rest++;
+    if (!*rest && get) {
+        cJSON *o = cJSON_CreateObject();
+        lock();
+        cJSON_AddItemToObject(o, "cameras", cam_list_json(&s_cams, false));
+        unlock();
+        return reply(out, 200, o);
+    }
+    if (!post) return reply_msg(out, 405, "error", "use POST");
+    cJSON *body = body_str ? cJSON_Parse(body_str) : NULL;
+    int code;
+    if (!strcmp(rest, "test")) {
+        code = test_camera(body, out);
+    } else if (!*rest) {
+        char id[16] = "";
+        lock();
+        const char *err = cam_put(&s_cams, body, id, sizeof(id));
+        if (!err) {
+            slot_t *s = slot_of(id);
+            if (s) s->tried = 0, s->want_info = true;
+            save();
+        }
+        unlock();
+        if (err) code = reply_msg(out, 400, "error", err);
+        else {
+            zw_driver_provider_changed(id, ZW_PROVIDER_DEVICE);
+            kick();
+            cJSON *o = cJSON_CreateObject();
+            cJSON_AddStringToObject(o, "result", "ok");
+            cJSON_AddStringToObject(o, "id", id);
+            code = reply(out, 200, o);
+        }
+    } else {
+        char id[16];
+        const char *slash = strchr(rest, '/');
+        size_t n = slash ? (size_t)(slash - rest) : 0;
+        if (slash && n < sizeof(id) && !strcmp(slash, "/motion")) {
+            memcpy(id, rest, n);
+            id[n] = 0;
+            code = set_motion(id, cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "enable")), out);
+        } else if (!slash || n >= sizeof(id) || strcmp(slash, "/delete")) {
+            code = reply_msg(out, 404, "error", "unknown camera request");
+        } else {
+            memcpy(id, rest, n);
+            id[n] = 0;
+            lock();
+            bool ok = cam_delete(&s_cams, id);
+            if (ok) {
+                slot_of(id); /* frees the deleted camera's slot */
+                save();
+            }
+            unlock();
+            if (ok) zw_driver_provider_changed(id, ZW_PROVIDER_REMOVED);
+            code = ok ? reply_msg(out, 200, "result", "ok") : reply_msg(out, 404, "error", "no such camera");
+        }
+    }
+    cJSON_Delete(body);
+    return code;
+}
+
+cJSON *cam_backup_json(void)
+{
+    /* with passwords, like the MQTT settings in the same file: a restore must work alone */
+    lock();
+    cJSON *a = cam_list_json(&s_cams, true);
+    unlock();
+    return a;
+}
+
+bool cam_restore_json(const cJSON *arr)
+{
+    cam_list_t *n = calloc(1, sizeof(*n));
+    if (!n) return false;
+    char gone[CAM_MAX][16];
+    int ngone = 0;
+    lock();
+    bool ok = cam_list_load(n, arr, &s_cams);
+    if (ok) {
+        for (int i = 0; i < s_cams.count; i++)
+            if (!cam_find(n, s_cams.cams[i].id)) snprintf(gone[ngone++], 16, "%s", s_cams.cams[i].id);
+        s_cams = *n;
+        for (int i = 0; i < CAM_MAX; i++) s_slots[i].tried = 0, s_slots[i].want_info = true;
+        save();
+    }
+    char kept[CAM_MAX][16];
+    int nkept = 0;
+    for (int i = 0; ok && i < s_cams.count; i++) snprintf(kept[nkept++], 16, "%s", s_cams.cams[i].id);
+    unlock();
+    free(n);
+    for (int i = 0; i < ngone; i++) zw_driver_provider_changed(gone[i], ZW_PROVIDER_REMOVED);
+    for (int i = 0; i < nkept; i++) zw_driver_provider_changed(kept[i], ZW_PROVIDER_DEVICE);
+    kick();
+    return ok;
+}

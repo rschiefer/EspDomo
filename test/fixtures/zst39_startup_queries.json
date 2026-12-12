@@ -1,0 +1,50 @@
+[
+ {
+  "cmd": "GetVersion",
+  "tx": "01 03 00 15 e9",
+  "rx": [
+   "ack: 06",
+   "frame: 01 10 01 15 5a 2d 57 61 76 65 20 37 2e 32 33 00 07 96"
+  ]
+ },
+ {
+  "cmd": "GetSerialApiCapabilities",
+  "tx": "01 03 00 07 fb",
+  "rx": [
+   "ack: 06",
+   "frame: 01 2b 01 07 01 3c 02 7a 00 04 06 10 f6 87 3e 88 cf 2b c0 5f e3 d7 fd e0 97 0f 00 80 00 80 86 80 ba 0d 00 70 00 00 ee 7f c0 00 00 00 18"
+  ]
+ },
+ {
+  "cmd": "MemoryGetId",
+  "tx": "01 03 00 20 dc",
+  "rx": [
+   "ack: 06",
+   "frame: 01 09 01 20 e8 92 d5 b2 00 01 cb"
+  ]
+ },
+ {
+  "cmd": "GetControllerCapabilities",
+  "tx": "01 03 00 05 f9",
+  "rx": [
+   "ack: 06",
+   "frame: 01 04 01 05 3c c3"
+  ]
+ },
+ {
+  "cmd": "GetSerialApiInitData",
+  "tx": "01 03 00 02 fe",
+  "rx": [
+   "ack: 06",
+   "frame: 01 25 01 02 0a 08 1d 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 08 00 cf"
+  ]
+ },
+ {
+  "cmd": "SerialApiSetup.GetSupported",
+  "tx": "01 04 00 0b 01 f1",
+  "rx": [
+   "ack: 06",
+   "frame: 01 16 01 0b 01 ff 9f 80 37 80 00 00 00 80 00 00 00 00 00 00 00 80 00 b5"
+  ]
+ }
+]

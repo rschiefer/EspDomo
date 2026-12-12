@@ -1,0 +1,242 @@
+"""Run main/web/home.html's script in V8 against real hub API responses.
+
+    python run_home.py build/api.json ../../main/web/home.html
+
+Same fake DOM as run_ui.py. Checks the rooms, the tiles, the controls' service calls,
+hidden entities, the settings dialog and the live change feed. Exit code 1 on any failed check.
+"""
+import json
+import os
+import re
+import sys
+
+from py_mini_racer import MiniRacer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from run_ui import DOM  # noqa: E402
+
+
+def main():
+    api = json.load(open(sys.argv[1]))
+    html = open(sys.argv[2]).read()
+    script = re.search(r"<script>(.*)</script>", html, re.S).group(1)
+    ids = set(re.findall(r'id="([\w-]+)"', html))
+    home = api["/api/status"]["controller"]["home_id"]
+    seq = api["/api/hub/changes?since=0"]["seq"]
+    # the feed after the first poll: nothing new
+    api[f"/api/hub/changes?since={seq}"] = {"seq": seq, "resync": False, "changes": []}
+    ctx = MiniRacer()
+    ctx.eval(DOM.replace("__API__", json.dumps(api)))
+    ctx.eval(script)
+    for _ in range(6):
+        ctx.eval("0")
+    failures = []
+
+    def check(cond, msg):
+        print(("ok   " if cond else "FAIL ") + msg)
+        if not cond:
+            failures.append(msg)
+
+    def errors():
+        e = json.loads(ctx.eval("JSON.stringify(__errors.splice(0))"))
+        return [x for x in e if not x.startswith("log:")]
+
+    def posts():
+        return json.loads(ctx.eval("JSON.stringify(__posts.splice(0))"))
+
+    def settle():
+        for _ in range(6):
+            ctx.eval("0")
+
+    used = set(json.loads(ctx.eval("JSON.stringify(Object.keys(__ids))")))
+    check(used <= ids, f"all element ids used by the script exist in the HTML {sorted(used - ids)}")
+    print(ctx.eval('__dump(document.getElementById("rooms"))'))
+    check(errors() == [], "no errors while loading")
+
+    rooms = ctx.eval('__find(document.getElementById("rooms"), (e) => e.tagName === "H2").map((e) => e.textContent).join("|")')
+    check(rooms == "Hall|Living room|No room", f"rooms in order, no-room last ({rooms})")
+    text = ctx.eval('document.getElementById("rooms").textContent')
+    check("Desk lamp" not in text, "hidden entity not shown")
+    check("Add device" not in text and "Inclusion" not in text, "controller's own entities stay on the Z-Wave page")
+    check("Node status" not in text and "Signal strength" not in text, "diagnostic entities not on the dashboard")
+
+    def tile(name):
+        return (f'__find(document.getElementById("rooms"), (e) => e.className.split(" ").includes("tile") && '
+                f'__find(e, (x) => x.className === "name" && x.textContent === {json.dumps(name)}).length)[0]')
+
+    # switch tile -> switch.turn_on / turn_off
+    ctx.eval(f'(() => {{ const i = __find({tile("Switch")}, (e) => e.attrs.type === "checkbox")[0]; i.checked = true; i.fire("change"); }})()')
+    settle()
+    p = posts()
+    sw = f"zwave_{home}_2_0_37_0_0"
+    check(p and p[0]["path"] == "/api/hub/services/switch/turn_on" and p[0]["body"] == {"entity_id": sw}
+          and p[0]["ctype"] == "application/json", f"switch on -> {p}")
+
+    # light slider -> light.turn_on brightness_pct
+    ctx.eval(f'(() => {{ const r = __find({tile("Dimmer")}, (e) => e.attrs.type === "range")[0]; r.value = "40"; r.fire("input"); r.fire("change"); }})()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/services/light/turn_on" and p[0]["body"].get("brightness_pct") == 40, f"dimmer 40% -> {p}")
+
+    # thermostat: mode select and setpoint +
+    ctx.eval(f'(() => {{ const s = __find({tile("Thermostat")}, (e) => e.tagName === "SELECT")[0]; s.value = "cool"; s.fire("change"); }})()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/services/climate/set_hvac_mode" and p[0]["body"].get("hvac_mode") == "cool", f"mode -> {p}")
+    ctx.eval(f'(() => {{ const b = __find({tile("Thermostat")}, (e) => e.tagName === "BUTTON" && e.textContent === "+")[0]; b.click(); b.click(); }})()')
+    ctx.eval("__runTimers()")
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/services/climate/set_temperature" and p[0]["body"].get("temperature") == 69,
+          f"setpoint 68 + 2 x 0.5 -> {p}")
+
+    # show hidden: the hidden entity appears with a badge
+    ctx.eval('(() => { const c = document.getElementById("showHidden"); c.checked = true; c.fire("change"); })()')
+    text = ctx.eval('document.getElementById("rooms").textContent')
+    check("Desk lamp" in text and "hidden" in text, "show hidden lists it with a badge")
+    ctx.eval('(() => { const c = document.getElementById("showHidden"); c.checked = false; c.fire("change"); })()')
+
+    # settings: rename the switch, move it, save -> entity + device POSTs
+    ctx.eval(f'{tile("Switch")} && __find({tile("Switch")}, (e) => e.className === "name")[0].click()')
+    check(ctx.eval('document.getElementById("entityDlg").classList.contains("show")'), "clicking a name opens its settings")
+    ctx.eval('document.getElementById("edName").value = "Floor lamp"; document.getElementById("edArea").value = "Hall";'
+             'document.getElementById("edSave").click()')
+    settle()
+    p = posts()
+    check(len(p) == 2 and p[0]["path"] == f"/api/hub/entities/{sw}"
+          and p[0]["body"] == {"name": "Floor lamp", "area": "Hall", "hidden": False}
+          and p[1]["path"] == f"/api/hub/devices/zwave_{home}_2" and p[1]["body"] == {"name": None, "area": None},
+          f"settings saved -> {p}")
+    check(not ctx.eval('document.getElementById("entityDlg").classList.contains("show")'), "dialog closes after saving")
+
+    # binary sensor type choice is offered for binary sensors only
+    ctx.eval(f'__find({tile("Temperature")}, (e) => e.className === "name")[0].click()')
+    check(ctx.eval('document.getElementById("edClassWrap").style.display') == "none", "no type choice for a sensor")
+    ctx.eval('document.getElementById("edCancel").click()')
+
+    # live feed: a state change redraws the tile
+    ctx.eval(f'__api["/api/hub/changes?since={seq}"] = {{seq: {seq + 1}, resync: false, changes: '
+             f'[{{seq: {seq + 1}, type: "state", entity_id: "{sw}", state: "on", attributes: {{}}}}]}};')
+    ctx.eval(f'__api["/api/hub/changes?since={seq + 1}"] = {{seq: {seq + 1}, resync: false, changes: []}};')
+    ctx.eval("__runTimers()")
+    settle()
+    on = ctx.eval(f'(() => {{ const t = {tile("Switch")}; return t.className.includes("on") && t.textContent.includes("On"); }})()')
+    check(on, "a state change from the feed turns the tile on")
+
+    # rooms dialog: add
+    ctx.eval('document.getElementById("btnRooms").click(); document.getElementById("newRoom").value = "Garage";'
+             'document.getElementById("btnAddRoom").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/areas" and p[0]["body"] == {"name": "Garage"}, f"add room -> {p}")
+    check(errors() == [], "no errors")
+
+    # automations: the list describes them in words
+    ctx.eval('document.getElementById("btnAutos").click()')
+    settle()
+    text = ctx.eval('document.getElementById("autoList").textContent')
+    check("Lamp follows" in text and "becomes On" in text and "wait 5s" in text, f"automation listed in words ({text[:120]})")
+    # a new one: when the Lamp switch turns on, set the Dimmer to 30 %
+    ctx.eval('document.getElementById("btnNewAuto").click()')
+    check(ctx.eval('document.getElementById("autoEdit").classList.contains("show")'), "editor opens")
+    sel = lambda root, i: f'__find(document.getElementById("{root}"), (e) => e.tagName === "SELECT")[{i}]'
+    ctx.eval(f'document.getElementById("aeName").value = "Evening";'
+             f'(() => {{ const s = {sel("aeTrigs", 1)}; s.value = "{sw}"; s.fire("change"); }})()')
+    ctx.eval(f'(() => {{ const s = {sel("aeTrigs", 2)}; s.value = "on"; }})()')
+    dim = f"zwave_{home}_8_0_38_0_0"
+    ctx.eval(f'(() => {{ const s = {sel("aeActs", 1)}; s.value = "{dim}"; s.fire("change"); }})()')
+    ctx.eval(f'(() => {{ const s = {sel("aeActs", 2)}; s.value = "light.turn_on"; s.fire("change"); }})()')
+    ctx.eval('(() => { const i = __find(document.getElementById("aeActs"), (e) => e.tagName === "INPUT")[0]; i.value = "30"; })()')
+    ctx.eval('document.getElementById("aeSave").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/automations" and p[0]["body"] == {
+        "name": "Evening", "triggers": [{"type": "state", "entity_id": sw, "to": "on"}], "conditions": [],
+        "actions": [{"service": "light.turn_on", "entity_id": dim, "data": {"brightness_pct": 30}}]}, f"new automation -> {p}")
+    # an incomplete one is refused in the page
+    ctx.eval('document.getElementById("btnNewAuto").click(); document.getElementById("aeSave").click()')
+    settle()
+    check(posts() == [] and "pick" in ctx.eval('document.getElementById("toast").textContent'), "incomplete automation not sent")
+    # time trigger with weekdays
+    ctx.eval(f'(() => {{ const s = {sel("aeTrigs", 0)}; s.value = "time"; s.fire("change"); }})()')
+    ctx.eval('(() => { const r = __find(document.getElementById("aeTrigs"), (e) => e.attrs.type === "time")[0]; r.value = "06:45";'
+             '  const c = __find(document.getElementById("aeTrigs"), (e) => e.attrs.type === "checkbox"); c[0].checked = false; c[6].checked = false; })()')
+    ctx.eval(f'(() => {{ const s = {sel("aeActs", 0)}; s.value = "delay"; s.fire("change"); }})()')
+    ctx.eval('(() => { const i = __find(document.getElementById("aeActs"), (e) => e.tagName === "INPUT")[0]; i.value = "10"; })()')
+    ctx.eval('document.getElementById("aeSave").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["body"]["triggers"] == [{"type": "time", "at": "06:45", "days": [1, 2, 3, 4, 5]}]
+          and p[0]["body"]["actions"] == [{"delay_s": 10}], f"weekday time trigger -> {p}")
+    # enable switch and run
+    ctx.eval('(() => { const i = __find(document.getElementById("autoList"), (e) => e.attrs.type === "checkbox")[0]; i.checked = false; i.fire("change"); })()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/automations/a1/disable", f"disable -> {p}")
+    check(errors() == [], "no errors in automations")
+
+    # cameras: tiles, picture refresh, live view
+    ctx.eval('document.getElementById("autosDlg").classList.remove("show")')
+    ctx.eval('__api["/api/cams/cam_1/snapshot"] = {}; __api["/api/cams/cam_1/snapshot?live=1"] = {};'
+             '__headers["/api/cams/cam_1/snapshot?live=1"] = { "x-frame": "7" };')
+    porch = tile("Porch cam")
+    check(ctx.eval(f'!!{porch} && {porch}.className.includes("cam")'), "camera tile shown, wide")
+    hall = ctx.eval('(() => { const r = document.getElementById("rooms").children; let room = "";'
+                    ' for (const c of r) { if (c.tagName === "H2") room = c.textContent;'
+                    ' else if (__find(c, (x) => x.className === "name" && x.textContent === "Porch cam").length) return room; } })()')
+    check(hall == "Hall", f"camera in its room ({hall})")
+    check("Offline: no answer from the camera" in ctx.eval(f'{tile("Garage cam")}.textContent'), "offline camera says why")
+    ctx.eval("refreshCams()")
+    settle()
+    check(ctx.eval(f'__find({porch}, (e) => e.tagName === "IMG")[0].src') == "blob:fake", "camera picture loaded")
+    # a redraw keeps the same picture element (no flicker)
+    same = ctx.eval(f'(() => {{ const a = __find({porch}, (e) => e.tagName === "IMG")[0]; render();'
+                    f' return a === __find({tile("Porch cam")}, (e) => e.tagName === "IMG")[0]; }})()')
+    check(same, "picture element kept across redraws")
+    ctx.eval(f'__find({tile("Porch cam")}, (e) => e.tagName === "IMG")[0].click()')
+    settle()
+    check(ctx.eval('document.getElementById("liveDlg").classList.contains("show")'), "live view opens")
+    check(ctx.eval('document.getElementById("liveImg").src') == "blob:fake", "live picture shown")
+    check(ctx.eval('document.getElementById("liveTitle").textContent') == "Porch cam", "live view title")
+    ctx.eval('document.getElementById("liveClose").click(); __runTimers()')
+    settle()
+    check(ctx.eval('live === null && !document.getElementById("liveDlg").classList.contains("show")'), "live view closes")
+
+    # the camera list: add, edit without retyping the password, test, delete
+    ctx.eval('document.getElementById("btnCams").click()')
+    settle()
+    lst = ctx.eval('document.getElementById("camList").textContent')
+    check("Online · RC8110" in lst and "Offline: no answer" in lst, f"camera list ({lst})")
+    ctx.eval('document.getElementById("btnNewCam").click();'
+             'document.getElementById("ceName").value = "Den"; document.getElementById("ceHost").value = " 10.0.0.9 ";'
+             'document.getElementById("ceUser").value = "administrator"; document.getElementById("cePass").value = "pw";'
+             'document.getElementById("ceSave").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/cams" and p[0]["body"] == {"name": "Den", "host": "10.0.0.9", "user": "administrator", "pass": "pw"},
+          f"add camera -> {p}")
+    ctx.eval('__find(document.getElementById("camList"), (e) => e.textContent === "Edit")[0].click()')
+    check(ctx.eval('document.getElementById("cePass").getAttribute("placeholder")') == "unchanged", "edit: password kept unless typed")
+    ctx.eval('document.getElementById("ceTest").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/cams/test" and p[0]["body"] == {"name": "Porch cam", "host": "192.168.1.60", "user": "admin", "id": "cam_1"},
+          f"test camera -> {p}")
+    ctx.eval('document.getElementById("ceSave").click()')
+    settle()
+    p = posts()
+    check(p and "pass" not in p[0]["body"] and p[0]["body"].get("id") == "cam_1", f"edit camera -> {p}")
+    ctx.eval('__find(document.getElementById("camList"), (e) => e.textContent === "Motion")[0].click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/cams/cam_1/motion" and p[0]["body"] == {"enable": True}, f"motion on -> {p}")
+    ctx.eval('__find(document.getElementById("camList"), (e) => e.textContent === "Delete")[1].click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/cams/cam_2/delete", f"delete camera -> {p}")
+    check(errors() == [], "no errors with cameras")
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,205 @@
+/* cam_model: the camera list and how cameras show up as hub devices. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "cJSON.h"
+#include "cam_model.h"
+#include "testing.h"
+
+static const char *put(cam_list_t *l, const char *json, char *id)
+{
+    cJSON *b = cJSON_Parse(json);
+    const char *r = cam_put(l, b, id, 16);
+    cJSON_Delete(b);
+    return r;
+}
+
+TEST(cam_put_validates_and_keeps_password)
+{
+    cam_list_t l;
+    cam_list_init(&l);
+    char id[16];
+    CHECK(put(&l, "{\"name\":\"Den\",\"host\":\"192.168.1.10\",\"user\":\"user1\",\"pass\":\"pass1\"}", id) == NULL);
+    CHECK_STR(id, "cam_1");
+    CHECK(put(&l, "{\"host\":\"192.168.1.9:8080\"}", id) == NULL);
+    CHECK_STR(id, "cam_2");
+    CHECK_STR(l.cams[1].name, "Camera");
+    /* bad hosts: they end up in a URL */
+    CHECK(put(&l, "{\"host\":\"1.2.3.4/x\"}", id) != NULL);
+    CHECK(put(&l, "{\"host\":\"a b\"}", id) != NULL);
+    CHECK(put(&l, "{\"host\":\"h:0\"}", id) != NULL);
+    CHECK(put(&l, "{\"host\":\"h:\"}", id) != NULL);
+    CHECK(put(&l, "{\"host\":\"\"}", id) != NULL);
+    CHECK(put(&l, "{\"host\":\"192.168.1.10\"}", id) != NULL); /* already added */
+    CHECK(put(&l, "{\"id\":\"cam_9\",\"host\":\"1.1.1.1\"}", id) != NULL);
+
+    /* changing the name keeps the password */
+    CHECK(put(&l, "{\"id\":\"cam_1\",\"name\":\"Living room\",\"host\":\"192.168.1.10\"}", id) == NULL);
+    CHECK_STR(l.cams[0].pass, "pass1");
+    CHECK_STR(l.cams[0].name, "Living room");
+
+    /* the list never shows passwords unless asked */
+    cJSON *pub = cam_list_json(&l, false);
+    char *s = cJSON_PrintUnformatted(pub);
+    cJSON_Delete(pub);
+    CHECK(!strstr(s, "\"pass\""));
+    CHECK(strstr(s, "\"has_pass\":true") != NULL);
+    cJSON_free(s);
+
+    /* ids are not reused while the list has a higher one */
+    CHECK(cam_delete(&l, "cam_1"));
+    CHECK(!cam_delete(&l, "cam_1"));
+    CHECK(put(&l, "{\"host\":\"10.0.0.5\"}", id) == NULL);
+    CHECK_STR(id, "cam_3");
+    for (int i = 0; i < CAM_MAX; i++) {
+        char b[64];
+        snprintf(b, sizeof(b), "{\"host\":\"10.1.0.%d\"}", i);
+        put(&l, b, id);
+    }
+    CHECK_EQ(l.count, CAM_MAX);
+    CHECK(put(&l, "{\"host\":\"10.9.9.9\"}", id) != NULL);
+}
+
+TEST(cam_load_and_restore_keeps_secrets)
+{
+    cam_list_t l, r;
+    cam_list_init(&l);
+    char id[16];
+    put(&l, "{\"name\":\"Den\",\"host\":\"192.168.1.10\",\"user\":\"u\",\"pass\":\"p1\"}", id);
+    put(&l, "{\"name\":\"Base\",\"host\":\"192.168.1.9\",\"user\":\"u\",\"pass\":\"p2\"}", id);
+    cJSON *full = cam_list_json(&l, true);
+    CHECK(cam_list_load(&r, full, NULL));
+    CHECK_EQ(r.count, 2);
+    CHECK_STR(r.cams[1].pass, "p2");
+    CHECK_EQ(r.next_n, 3);
+    cJSON_Delete(full);
+
+    /* a backup without passwords: the stored ones are kept where id and host match */
+    cJSON *pub = cJSON_Parse("[{\"id\":\"cam_1\",\"name\":\"Den\",\"host\":\"192.168.1.10\",\"user\":\"u\"},"
+                             "{\"id\":\"cam_2\",\"name\":\"Base\",\"host\":\"192.168.1.77\",\"user\":\"u\"},"
+                             "{\"id\":\"bad\",\"host\":\"1.1.1.1\"},{\"id\":\"cam_5\",\"host\":\"x/y\"}]");
+    CHECK(cam_list_load(&r, pub, &l));
+    CHECK_EQ(r.count, 2);
+    CHECK_STR(r.cams[0].pass, "p1");
+    CHECK_STR(r.cams[1].pass, "");
+    cJSON_Delete(pub);
+    CHECK(!cam_list_load(&r, NULL, NULL));
+}
+
+TEST(cam_hub_device_and_state)
+{
+    cam_list_t l;
+    cam_list_init(&l);
+    char id[16];
+    put(&l, "{\"name\":\"Den\",\"host\":\"192.168.1.10\",\"user\":\"user1\",\"pass\":\"pass1\"}", id);
+    cam_t *c = &l.cams[0];
+    CHECK(cam_set_info(c, "hostname=RC8110AABB01\nmodel_number=RC8110\r\nmac=02:00:00:aa:bb:01\nwireless=on\n"));
+    CHECK(!cam_set_info(c, "model_number=RC8110\n"));
+    CHECK_STR(c->model, "RC8110");
+    CHECK_STR(c->mac, "02:00:00:aa:bb:01");
+
+    hub_device_t d;
+    hub_entity_t e[4];
+    CHECK_EQ(cam_device_count(&l), 1);
+    CHECK_EQ(cam_device(&l, 0, &d, e, 4), 1);
+    CHECK_EQ(cam_device(&l, 1, &d, e, 4), -1);
+    CHECK_STR(d.id, "cam_1");
+    CHECK_STR(d.model, "RC8110");
+    CHECK_STR(e[0].unique_id, "cam_1_camera");
+    CHECK_STR(e[0].domain, "camera");
+
+    char st[32];
+    cJSON *a = cJSON_CreateObject();
+    CHECK(cam_state(&l, "cam_1_camera", st, sizeof(st), a));
+    CHECK_STR(st, "unknown");
+    CHECK_STR(cJSON_GetObjectItem(a, "entity_picture")->valuestring, "/api/cams/cam_1/snapshot");
+    cJSON_Delete(a);
+    CHECK(cam_set_result(c, true, NULL, 1000)); /* first result is a change */
+    CHECK(!cam_set_result(c, true, NULL, 1001));
+    CHECK(cam_state(&l, "cam_1_camera", st, sizeof(st), NULL));
+    CHECK_STR(st, "idle");
+    CHECK(cam_set_result(c, false, "timed out", 1002));
+    CHECK(cam_state(&l, "cam_1_camera", st, sizeof(st), NULL));
+    CHECK_STR(st, "unavailable");
+    CHECK_STR(c->error, "timed out");
+    CHECK(!cam_state(&l, "cam_1", st, sizeof(st), NULL));
+    CHECK(!cam_state(&l, "cam_10_camera", st, sizeof(st), NULL));
+    CHECK(cam_of(&l, "cam_10_camera") == NULL);
+    CHECK_EQ(cam_service(&l, "cam_1_camera", "camera.turn_on", NULL), HUB_ERR_NOT_SUPPORTED);
+    CHECK_EQ(cam_service(&l, "cam_2_camera", "camera.turn_on", NULL), HUB_ERR_NOT_FOUND);
+
+    char auth[128];
+    cam_auth_header(c, auth, sizeof(auth));
+    CHECK_STR(auth, "Basic dXNlcjE6cGFzczE=");
+    c->user[0] = 0;
+    cam_auth_header(c, auth, sizeof(auth));
+    CHECK_STR(auth, "");
+}
+
+TEST(cam_motion_sensor)
+{
+    cam_list_t l;
+    cam_list_init(&l);
+    char id[16];
+    put(&l, "{\"name\":\"Den\",\"host\":\"192.168.1.10\",\"user\":\"u\",\"pass\":\"p\"}", id);
+    cam_t *c = &l.cams[0];
+    hub_device_t d;
+    hub_entity_t e[4];
+    bool changed;
+    /* off: no motion entity, events refused */
+    CHECK_EQ(cam_device(&l, 0, &d, e, 4), 1);
+    CHECK(!cam_motion(c, "k", 10, &changed));
+    CHECK(!cam_set_motion(c, true, NULL)); /* needs a key */
+    CHECK(cam_set_motion(c, true, "0123456789abcdef"));
+    CHECK(!cam_set_motion(c, true, "ffff"));
+    CHECK_STR(c->key, "0123456789abcdef");
+    CHECK_EQ(cam_device(&l, 0, &d, e, 4), 2);
+    CHECK_STR(e[1].unique_id, "cam_1_motion");
+    CHECK_STR(e[1].device_class, "motion");
+    char path[96];
+    cam_motion_path(c, path, sizeof(path));
+    CHECK_STR(path, "/api/cams/cam_1/motion?key=0123456789abcdef");
+
+    char st[16];
+    CHECK(cam_state(&l, "cam_1_motion", st, sizeof(st), NULL));
+    CHECK_STR(st, "off");
+    CHECK(!cam_motion(c, "wrong", 100, &changed));
+    CHECK(!cam_motion(c, NULL, 100, &changed));
+    CHECK(cam_motion(c, "0123456789abcdef", 100, &changed) && changed);
+    CHECK(cam_motion(c, "0123456789abcdef", 110, &changed) && !changed);
+    CHECK(cam_state(&l, "cam_1_motion", st, sizeof(st), NULL));
+    CHECK_STR(st, "on");
+    char ids[4][16];
+    CHECK_EQ(cam_motion_expire(&l, 110 + CAM_MOTION_HOLD_S - 1, ids, 4), 0);
+    CHECK_EQ(cam_motion_expire(&l, 110 + CAM_MOTION_HOLD_S, ids, 4), 1);
+    CHECK_STR(ids[0], "cam_1");
+    CHECK(cam_state(&l, "cam_1_motion", st, sizeof(st), NULL));
+    CHECK_STR(st, "off");
+    cam_set_result(c, false, "timed out", 200);
+    CHECK(cam_state(&l, "cam_1_motion", st, sizeof(st), NULL));
+    CHECK_STR(st, "unavailable");
+
+    /* saved with the key; the public list has neither key nor password */
+    cJSON *full = cam_list_json(&l, true), *pub = cam_list_json(&l, false);
+    char *a = cJSON_PrintUnformatted(full), *b = cJSON_PrintUnformatted(pub);
+    CHECK(strstr(a, "\"key\":\"0123456789abcdef\"") && strstr(a, "\"motion\":true"));
+    CHECK(!strstr(b, "0123456789abcdef") && strstr(b, "\"motion\":true"));
+    cam_list_t r;
+    CHECK(cam_list_load(&r, full, NULL));
+    CHECK(r.cams[0].motion_on);
+    CHECK_STR(r.cams[0].key, "0123456789abcdef");
+    /* without a key motion can't stay on */
+    cJSON *nokey = cJSON_Parse("[{\"id\":\"cam_1\",\"host\":\"192.168.1.99\",\"motion\":true}]");
+    CHECK(cam_list_load(&r, nokey, &l));
+    CHECK(!r.cams[0].motion_on);
+    cJSON_Delete(nokey);
+    cJSON_free(a);
+    cJSON_free(b);
+    cJSON_Delete(full);
+    cJSON_Delete(pub);
+
+    CHECK(cam_set_motion(c, false, NULL));
+    CHECK_EQ(cam_device(&l, 0, &d, e, 4), 1);
+    CHECK(!cam_state(&l, "cam_1_motion", st, sizeof(st), NULL));
+}

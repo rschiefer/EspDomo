@@ -1,0 +1,509 @@
+#include "zw_driver.h"
+#include "zw_entity.h"
+#include "hub_registry.h"
+#include "hub_auto.h"
+
+#include "backup.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdatomic.h>
+#include <string.h>
+#include <time.h>
+
+#include "cJSON.h"
+#include "esp_attr.h"
+#include "esp_log.h"
+#include "esp_system.h"
+#include "esp_task_wdt.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "freertos/stream_buffer.h"
+#include "freertos/task.h"
+#include "mqtt.h"
+#include "storage.h"
+#include "usb/cdc_acm_host.h"
+#include "usb/usb_host.h"
+
+static const char *TAG = "zw";
+
+#define ZST39_VID 0x1A86
+#define ZST39_PID 0x55D4
+
+#define USB_EVT_DISCONNECTED (1u << 0)
+#define USB_EVT_REOPEN       (1u << 1)
+
+typedef enum {
+    MSG_RX,
+    MSG_CONNECTED,
+    MSG_DISCONNECTED,
+    MSG_CALL,
+} msg_type_t;
+
+typedef struct {
+    msg_type_t type;
+    cdc_acm_dev_hdl_t dev;
+    zw_driver_fn fn;
+    void *arg;
+    SemaphoreHandle_t done;
+} msg_t;
+
+typedef struct {
+    const char *method, *path, *body;
+    char **out;
+    int status;
+} api_call_t;
+
+static EXT_RAM_BSS_ATTR zw_ctrl_t s_ctrl;
+static EXT_RAM_BSS_ATTR zw_event_log_t s_events;
+static EXT_RAM_BSS_ATTR zw_hub_feed_t s_hub; /* GET /api/hub/changes */
+static hub_registry_t s_reg;                   /* hub settings: names, areas, hidden */
+static EXT_RAM_BSS_ATTR hub_auto_t s_auto;     /* entity automations */
+static zw_api_t s_api;
+static QueueHandle_t s_q;
+static StreamBufferHandle_t s_rx;
+static atomic_bool s_rx_posted;
+static TaskHandle_t s_driver_task, s_usb_task;
+static cdc_acm_dev_hdl_t s_dev; /* only touched by the driver task */
+static volatile bool s_connected;
+static bool s_trace;
+static volatile uint32_t s_rx_dropped; /* bytes lost: RX stream buffer full (USB callback writes) */
+
+static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+/* ------------------------------------------------------------------------- */
+/* controller hooks (run in driver task)                                      */
+
+static int port_write(void *ctx, const uint8_t *data, size_t len)
+{
+    if (!s_dev) return -1;
+    esp_err_t err = cdc_acm_host_data_tx_blocking(s_dev, data, len, 200);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "usb tx failed: %s", esp_err_to_name(err));
+        return -1;
+    }
+    return 0;
+}
+
+static void trace(void *ctx, char dir, const uint8_t *data, size_t len)
+{
+    if (!s_trace) return;
+    char buf[3 * 64 + 8];
+    buf[0] = 0;
+    size_t k = 0;
+    for (size_t i = 0; i < len && k + 4 < sizeof(buf); i++) {
+        k += (size_t)snprintf(buf + k, sizeof(buf) - k, "%02x ", data[i]);
+    }
+    ESP_LOGI(TAG, "%s %s%s", dir == 'T' ? ">>" : "<<", buf, len > 64 ? "..." : "");
+}
+
+static void on_event(void *ctx, const zw_event_t *ev)
+{
+    zw_event_log_push(&s_events, ev, zw_ctrl_uptime_s(&s_ctrl));
+    zw_hub_feed_on_event(&s_ctrl, &s_hub, ev);
+    if (ev->type == ZW_EVT_NODE_REMOVED && s_ctrl.info.home_id) {
+        char dev[HUB_ID_LEN];
+        snprintf(dev, sizeof(dev), "zwave_%08lx_%u", (unsigned long)s_ctrl.info.home_id, ev->node_id);
+        hub_registry_forget_device(&s_reg, dev);
+    }
+    mqtt_on_event(&s_ctrl, ev);
+    if (ev->value) {
+        char lbl[48], num[24];
+        zw_value_format(ev->value, num, sizeof(num));
+        ESP_LOGI(TAG, "node %u ep %u: %s = %s%s", ev->node_id, ev->value->endpoint,
+                 zw_value_label(ev->value, lbl, sizeof(lbl)), num, zw_value_unit(ev->value));
+    } else if (ev->text) {
+        ESP_LOGI(TAG, "%s", ev->text);
+    }
+}
+
+static void flush_fn(zw_ctrl_t *c, void *arg) { zw_ctrl_flush_values(c); }
+
+/* esp_restart() runs this before rebooting (any reboot path: console, API, OTA). */
+static void on_shutdown(void) { zw_driver_call(flush_fn, NULL, 1000); }
+
+static void on_node_deleting(void *ctx, const zw_ctrl_t *c, const zw_node_t *n) { mqtt_on_node_deleting(c, n); }
+
+static void on_recover(void *ctx, int level)
+{
+    ESP_LOGW(TAG, "recovery level %d: reopening USB port", level);
+    if (s_usb_task) xTaskNotify(s_usb_task, USB_EVT_REOPEN, eSetBits);
+}
+
+/* ------------------------------------------------------------------------- */
+/* driver task                                                                */
+
+static void handle_msg(const msg_t *m)
+{
+    switch (m->type) {
+    case MSG_RX:
+        break; /* data is drained below */
+    case MSG_CONNECTED:
+        s_dev = m->dev;
+        s_connected = true;
+        { /* drop bytes left from the previous session (receiving is safe beside the writer) */
+            uint8_t junk[64];
+            while (xStreamBufferReceive(s_rx, junk, sizeof(junk), 0) > 0) {
+            }
+        }
+        ESP_LOGI(TAG, "stick connected, starting controller");
+        zw_ctrl_start(&s_ctrl, now_ms());
+        break;
+    case MSG_DISCONNECTED:
+        s_dev = NULL;
+        s_connected = false;
+        zw_ctrl_stop(&s_ctrl);
+        break;
+    case MSG_CALL:
+        m->fn(&s_ctrl, m->arg);
+        break;
+    }
+    if (m->done) xSemaphoreGive(m->done);
+}
+
+/* Local wall clock for time-of-day automations, once SNTP has set the time. */
+static void feed_clock(void)
+{
+    static time_t last;
+    time_t now = time(NULL);
+    if (now == last) return;
+    last = now;
+    if (now < 1700000000) {
+        hub_auto_tick(&s_auto, now_ms(), 0, 0, -1); /* no clock yet: delays and for_s still run */
+        return;
+    }
+    struct tm tm;
+    localtime_r(&now, &tm);
+    /* days since 1970-01-01 of the local date (days_from_civil) */
+    int y = tm.tm_year + 1900, mo = tm.tm_mon + 1;
+    y -= mo <= 2;
+    int era = y / 400, yoe = y - era * 400;
+    int doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + tm.tm_mday - 1;
+    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    int32_t day = era * 146097 + doe - 719468;
+    zw_ctrl_set_clock(&s_ctrl, day, tm.tm_hour * 60 + tm.tm_min);
+    hub_auto_tick(&s_auto, now_ms(), (int64_t)now, day, tm.tm_hour * 60 + tm.tm_min);
+}
+
+/* ---- automations: hooks into the Z-Wave provider ---- */
+static hub_result_t auto_call(void *ctx, const char *id, const char *svc, const cJSON *data)
+{
+    const hub_provider_t *p = hub_provider_for(s_api.providers, s_api.provider_count, id);
+    if (p) return p->service(p->ctx, id, svc, data);
+    return zw_entity_service(&s_ctrl, id, svc, data);
+}
+static bool auto_state(void *ctx, const char *id, char *st, size_t len, cJSON *attrs)
+{
+    const hub_provider_t *p = hub_provider_for(s_api.providers, s_api.provider_count, id);
+    if (p) return p->state(p->ctx, id, st, len, attrs);
+    return zw_entity_state(&s_ctrl, id, st, len, attrs);
+}
+static void auto_log(void *ctx, const char *text)
+{
+    ESP_LOGI(TAG, "%s", text);
+    zw_event_t ev = {.type = ZW_EVT_LOG, .text = text};
+    zw_event_log_push(&s_events, &ev, zw_ctrl_uptime_s(&s_ctrl));
+}
+static void tap_state(void *ctx, const char *id, const char *st, const cJSON *attrs) { hub_auto_on_state(&s_auto, id, st, attrs); }
+static void tap_event(void *ctx, const char *id, const char *type, const cJSON *data) { hub_auto_on_event(&s_auto, id, type, data); }
+static const hub_sink_t s_tap = {.state = tap_state, .event = tap_event};
+
+static void driver_task(void *arg)
+{
+    uint8_t buf[256];
+    /* The loop wakes at least once a second: a stuck controller reboots via the task WDT. */
+    bool wdt = esp_task_wdt_add(NULL) == ESP_OK;
+    for (;;) {
+        if (wdt) esp_task_wdt_reset();
+        uint32_t t = zw_ctrl_next_timeout(&s_ctrl, now_ms());
+        if (t > 1000) t = 1000;
+        msg_t m;
+        if (xQueueReceive(s_q, &m, pdMS_TO_TICKS(t) + 1) == pdTRUE) {
+            handle_msg(&m);
+        }
+        size_t n;
+        atomic_store(&s_rx_posted, false); /* data sent after this posts a new MSG_RX */
+        while ((n = xStreamBufferReceive(s_rx, buf, sizeof(buf), 0)) > 0) {
+            if (s_dev) zw_ctrl_on_rx(&s_ctrl, buf, n, now_ms());
+        }
+        feed_clock();
+        static uint32_t last_tick;
+        if ((uint32_t)(now_ms() - last_tick) >= 1000) {
+            last_tick = now_ms();
+            backup_tick(&s_ctrl, last_tick);
+            /* lost bytes break Serial API frames (bad checksums, missing callbacks): say so */
+            static uint32_t logged_drops, last_drop_log;
+            uint32_t drops = s_rx_dropped;
+            if (drops != logged_drops && (!last_drop_log || last_tick - last_drop_log >= 10000)) {
+                ESP_LOGW(TAG, "USB receive buffer overflowed: %lu byte(s) from the stick lost so far",
+                         (unsigned long)drops);
+                logged_drops = drops;
+                last_drop_log = last_tick;
+            }
+        }
+        zw_ctrl_poll(&s_ctrl, now_ms());
+    }
+}
+
+esp_err_t zw_driver_call(zw_driver_fn fn, void *arg, uint32_t timeout_ms)
+{
+    if (xTaskGetCurrentTaskHandle() == s_driver_task) {
+        fn(&s_ctrl, arg);
+        return ESP_OK;
+    }
+    SemaphoreHandle_t done = xSemaphoreCreateBinary();
+    if (!done) return ESP_ERR_NO_MEM;
+    msg_t m = {.type = MSG_CALL, .fn = fn, .arg = arg, .done = done};
+    if (xQueueSend(s_q, &m, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
+        vSemaphoreDelete(done);
+        return ESP_ERR_TIMEOUT;
+    }
+    /* The driver gives `done` after fn returns; wait for it even past the timeout so the
+     * semaphore and arg stay valid while fn may still run. */
+    if (xSemaphoreTake(done, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
+        ESP_LOGW(TAG, "driver call slow");
+        xSemaphoreTake(done, portMAX_DELAY);
+    }
+    vSemaphoreDelete(done);
+    return ESP_OK;
+}
+
+esp_err_t zw_driver_post(zw_driver_fn fn, void *arg)
+{
+    return zw_driver_post_wait(fn, arg, 0);
+}
+
+esp_err_t zw_driver_post_wait(zw_driver_fn fn, void *arg, uint32_t timeout_ms)
+{
+    msg_t m = {.type = MSG_CALL, .fn = fn, .arg = arg};
+    /* the driver task must never wait on its own queue */
+    TickType_t wait = xTaskGetCurrentTaskHandle() == s_driver_task ? 0 : pdMS_TO_TICKS(timeout_ms);
+    return xQueueSend(s_q, &m, wait) == pdTRUE ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
+static void api_fn(zw_ctrl_t *c, void *arg)
+{
+    api_call_t *a = arg;
+    a->status = zw_api_handle(c, &s_api, a->method, a->path, a->body, a->out);
+}
+
+int zw_driver_api(const char *method, const char *path, const char *body, char **out)
+{
+    api_call_t a = {.method = method, .path = path, .body = body, .out = out, .status = 500};
+    *out = NULL;
+    if (zw_driver_call(api_fn, &a, 5000) != ESP_OK) {
+        *out = strdup("{\"error\":\"driver busy\"}");
+        return 503;
+    }
+    return a.status;
+}
+
+void zw_driver_set_trace(bool on) { s_trace = on; }
+bool zw_driver_connected(void) { return s_connected; }
+uint32_t zw_driver_rx_dropped(void) { return s_rx_dropped; }
+
+/* ------------------------------------------------------------------------- */
+/* USB                                                                        */
+
+static bool usb_rx(const uint8_t *data, size_t len, void *arg)
+{
+    size_t sent = xStreamBufferSend(s_rx, data, len, 0);
+    if (sent < len) s_rx_dropped += len - sent;
+    /* one MSG_RX in flight at most: a burst of packets must not fill the queue */
+    if (!atomic_exchange(&s_rx_posted, true)) {
+        msg_t m = {.type = MSG_RX};
+        if (xQueueSend(s_q, &m, 0) != pdTRUE) atomic_store(&s_rx_posted, false);
+    }
+    return true;
+}
+
+static void usb_event(const cdc_acm_host_dev_event_data_t *event, void *ctx)
+{
+    switch (event->type) {
+    case CDC_ACM_HOST_ERROR:
+        ESP_LOGE(TAG, "CDC-ACM error %d", event->data.error);
+        break;
+    case CDC_ACM_HOST_DEVICE_DISCONNECTED:
+        ESP_LOGW(TAG, "stick disconnected");
+        xTaskNotify(s_usb_task, USB_EVT_DISCONNECTED, eSetBits);
+        break;
+    default:
+        break;
+    }
+}
+
+static void usb_lib_task(void *arg)
+{
+    for (;;) {
+        uint32_t flags;
+        usb_host_lib_handle_events(portMAX_DELAY, &flags);
+        if (flags & USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS) usb_host_device_free_all();
+    }
+}
+
+static void send_sync(msg_t *m)
+{
+    m->done = xSemaphoreCreateBinary();
+    xQueueSend(s_q, m, portMAX_DELAY);
+    xSemaphoreTake(m->done, portMAX_DELAY);
+    vSemaphoreDelete(m->done);
+}
+
+static void usb_task(void *arg)
+{
+    const usb_host_config_t host_config = {
+        .skip_phy_setup = false,
+        .intr_flags = ESP_INTR_FLAG_LEVEL1,
+    };
+    ESP_ERROR_CHECK(usb_host_install(&host_config));
+    xTaskCreate(usb_lib_task, "usb_lib", 4096, NULL, 10, NULL);
+    ESP_ERROR_CHECK(cdc_acm_host_install(NULL));
+
+    const cdc_acm_host_device_config_t cfg = {
+        .connection_timeout_ms = 3000,
+        .out_buffer_size = 512,
+        .in_buffer_size = 512,
+        .event_cb = usb_event,
+        .data_cb = usb_rx,
+        .user_arg = NULL,
+    };
+
+    bool announced = false;
+    for (;;) {
+        cdc_acm_dev_hdl_t dev = NULL;
+        /* Clear before opening, so a disconnect that happens right after the open isn't lost. */
+        xTaskNotifyStateClear(NULL);
+        ulTaskNotifyValueClear(NULL, UINT32_MAX);
+        esp_err_t err = cdc_acm_host_open(ZST39_VID, ZST39_PID, 0, &cfg, &dev);
+        if (err != ESP_OK) {
+            /* other 700/800-series sticks: any CDC-ACM device */
+            err = cdc_acm_host_open(CDC_HOST_ANY_VID, CDC_HOST_ANY_PID, 0, &cfg, &dev);
+        }
+        if (err != ESP_OK) {
+            if (!announced) {
+                ESP_LOGW(TAG, "waiting for Z-Wave stick on the USB port...");
+                announced = true;
+            }
+            vTaskDelay(pdMS_TO_TICKS(500));
+            continue;
+        }
+        announced = false;
+        const cdc_acm_line_coding_t lc = {.dwDTERate = 115200, .bCharFormat = 0, .bParityType = 0, .bDataBits = 8};
+        if (cdc_acm_host_line_coding_set(dev, &lc) != ESP_OK) ESP_LOGW(TAG, "line coding not accepted");
+        cdc_acm_host_set_control_line_state(dev, true, true);
+
+        msg_t m = {.type = MSG_CONNECTED, .dev = dev};
+        send_sync(&m);
+
+        uint32_t bits = 0;
+        xTaskNotifyWait(0, UINT32_MAX, &bits, portMAX_DELAY);
+        msg_t d = {.type = MSG_DISCONNECTED};
+        send_sync(&d); /* driver stops using dev before we close it */
+        cdc_acm_host_close(dev);
+        if (bits & USB_EVT_REOPEN) vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+
+esp_err_t zw_driver_start(const zw_driver_app_hooks_t *app)
+{
+    s_q = xQueueCreate(64, sizeof(msg_t));
+    s_rx = xStreamBufferCreate(4096, 1);
+    if (!s_q || !s_rx) return ESP_ERR_NO_MEM;
+
+    zw_event_log_init(&s_events);
+    s_api.events = &s_events;
+    zw_hub_feed_init(&s_hub);
+    s_api.hub = &s_hub;
+    hub_registry_init(&s_reg, storage_save_registry, NULL);
+    char *saved = storage_load_registry();
+    if (saved && !hub_registry_load(&s_reg, saved)) ESP_LOGW(TAG, "hub settings unreadable, starting empty");
+    free(saved);
+    s_api.registry = &s_reg;
+    const hub_auto_hooks_t ah = {.call = auto_call, .state = auto_state, .save = storage_save_autos, .log = auto_log};
+    hub_auto_init(&s_auto, &ah);
+    saved = storage_load_autos();
+    if (saved && !hub_auto_load(&s_auto, saved)) ESP_LOGW(TAG, "automations unreadable, starting empty");
+    free(saved);
+    s_hub.tap = &s_tap;
+    s_api.autos = &s_auto;
+    if (app) {
+        s_api.sys_status = app->sys_status;
+        s_api.sys_request = app->sys_request;
+    }
+
+    zw_port_t port = {.write = port_write};
+    zw_ctrl_hooks_t hooks = {
+        .event = on_event,
+        .load_nodes = storage_load_nodes,
+        .save_node = storage_save_node,
+        .delete_node = storage_delete_node,
+        .save_values = storage_save_values,
+        .save_rules = storage_save_rules,
+        .recover = on_recover,
+        .node_deleting = on_node_deleting,
+    };
+    zw_ctrl_init(&s_ctrl, &port, &hooks);
+    s_ctrl.engine.trace = trace;
+
+    esp_register_shutdown_handler(on_shutdown);
+    xTaskCreatePinnedToCore(driver_task, "zw_driver", 8192, NULL, 6, &s_driver_task, 1);
+    xTaskCreate(usb_task, "zw_usb", 4096, NULL, 7, &s_usb_task);
+    return ESP_OK;
+}
+
+hub_registry_t *zw_driver_registry(void) { return &s_reg; }
+
+void zw_driver_set_providers(const hub_provider_t *const *list, int n)
+{
+    s_api.providers = list;
+    s_api.provider_count = n;
+}
+
+typedef struct {
+    int what;
+    char id[HUB_ID_LEN];
+} hub_change_msg_t;
+
+/* on the driver task: tell the feed (and so the dashboard and automations) */
+static void hub_changed_fn(zw_ctrl_t *c, void *arg)
+{
+    hub_change_msg_t *m = arg;
+    const hub_provider_t *p = hub_provider_for(s_api.providers, s_api.provider_count, m->id);
+    if (m->what == ZW_PROVIDER_REMOVED) {
+        zw_hub_feed_device(&s_hub, m->id, true);
+        hub_registry_forget_device(&s_reg, m->id);
+    } else if (p) {
+        if (m->what == ZW_PROVIDER_DEVICE) zw_hub_feed_device(&s_hub, m->id, false);
+        hub_entity_t *list = malloc(sizeof(hub_entity_t) * 16);
+        hub_device_t d;
+        for (int i = 0, n = list ? p->device_count(p->ctx) : 0; i < n; i++) {
+            int k = p->device(p->ctx, i, &d, list, 16);
+            if (k < 0 || strcmp(d.id, m->id)) continue;
+            for (int j = 0; j < k; j++) {
+                char st[48];
+                cJSON *attrs = cJSON_CreateObject();
+                if (p->state(p->ctx, list[j].unique_id, st, sizeof(st), attrs))
+                    zw_hub_feed_state(&s_hub, list[j].unique_id, st, attrs);
+                cJSON_Delete(attrs);
+            }
+        }
+        free(list);
+    }
+    free(m);
+}
+
+esp_err_t zw_driver_provider_changed(const char *device_id, int what)
+{
+    hub_change_msg_t *m = calloc(1, sizeof(*m));
+    if (!m) return ESP_ERR_NO_MEM;
+    m->what = what;
+    snprintf(m->id, sizeof(m->id), "%s", device_id);
+    esp_err_t err = zw_driver_post_wait(hub_changed_fn, m, 200);
+    if (err != ESP_OK) free(m);
+    return err;
+}
+hub_auto_t *zw_driver_autos(void) { return &s_auto; }

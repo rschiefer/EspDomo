@@ -1,0 +1,35 @@
+CONFIG_IDF_TARGET="esp32s3"
+
+# ESP32-S3-DevKitC-1 N16R8: 16 MB quad flash, 8 MB octal PSRAM
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+
+# Dual OTA slots + coredump + storage, reserved from day 1 (see partitions.csv)
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+
+# Logs over the UART bridge (CH343); native USB port is reserved for host mode
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+
+# 1 ms tick so Serial API timers (1600 ms ACK, retransmit backoff) are precise
+CONFIG_FREERTOS_HZ=1000
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+
+# ZST39 is powered through an external USB hub on the native USB port
+CONFIG_USB_HOST_HUBS_SUPPORTED=y
+
+# Large static buffers (controller, event log) may live in PSRAM
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+
+# OTA: roll back to the previous image if a new one doesn't boot properly
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Web server: room for Authorization header
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
+# A stuck driver task (or starved idle task) reboots the board; the core dump is kept.
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10

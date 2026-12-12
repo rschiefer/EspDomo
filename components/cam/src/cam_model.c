@@ -1,0 +1,336 @@
+#include "cam_model.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "cJSON.h"
+
+static void copy(char *dst, size_t len, const char *src)
+{
+    snprintf(dst, len, "%s", src ? src : "");
+}
+
+void cam_list_init(cam_list_t *l)
+{
+    memset(l, 0, sizeof(*l));
+    l->next_n = 1;
+}
+
+cam_t *cam_find(cam_list_t *l, const char *id)
+{
+    for (int i = 0; id && i < l->count; i++)
+        if (!strcmp(l->cams[i].id, id)) return &l->cams[i];
+    return NULL;
+}
+
+/* host or host:port, letters/digits/dots/dashes only: it goes into a URL */
+static bool host_ok(const char *h)
+{
+    size_t n = strlen(h);
+    if (!n || n >= CAM_HOST_LEN) return false;
+    const char *colon = strchr(h, ':');
+    for (const char *p = h; *p; p++) {
+        if (p == colon) continue;
+        if (colon && p > colon) {
+            if (!isdigit((unsigned char)*p)) return false;
+        } else if (!isalnum((unsigned char)*p) && *p != '.' && *p != '-') return false;
+    }
+    if (colon && (colon == h || !colon[1] || atoi(colon + 1) < 1 || atoi(colon + 1) > 65535)) return false;
+    return true;
+}
+
+static const char *str_of(const cJSON *o, const char *k)
+{
+    const cJSON *x = cJSON_GetObjectItemCaseSensitive(o, k);
+    return cJSON_IsString(x) ? x->valuestring : NULL;
+}
+
+static int id_number(const char *id)
+{
+    return strncmp(id, "cam_", 4) ? 0 : atoi(id + 4);
+}
+
+const char *cam_put(cam_list_t *l, const cJSON *body, char *id_out, size_t id_len)
+{
+    if (!cJSON_IsObject(body)) return "expected an object";
+    const char *id = str_of(body, "id"), *name = str_of(body, "name"), *host = str_of(body, "host");
+    const char *user = str_of(body, "user"), *pass = str_of(body, "pass");
+    cam_t *c = id ? cam_find(l, id) : NULL;
+    if (id && !c) return "no such camera";
+    if (!host || !host_ok(host)) return "host must be an address like 192.168.1.20 (or with :port)";
+    if (!name || !*name) name = c && c->name[0] ? c->name : "Camera";
+    if (strlen(name) >= HUB_NAME_LEN) return "name too long";
+    if (user && strlen(user) >= CAM_USER_LEN) return "user too long";
+    if (pass && strlen(pass) >= CAM_PASS_LEN) return "password too long";
+    for (int i = 0; i < l->count; i++)
+        if (&l->cams[i] != c && !strcmp(l->cams[i].host, host)) return "that camera is already added";
+    if (!c) {
+        if (l->count >= CAM_MAX) return "camera list is full";
+        c = &l->cams[l->count++];
+        memset(c, 0, sizeof(*c));
+        snprintf(c->id, sizeof(c->id), "cam_%d", l->next_n++);
+    } else if (strcmp(c->host, host)) {
+        /* another camera at this entry: forget what was learnt about the old one */
+        cam_t keep = *c;
+        memset(c, 0, sizeof(*c));
+        memcpy(c->id, keep.id, sizeof(c->id));
+        if (!pass) copy(c->pass, sizeof(c->pass), keep.pass);
+    }
+    copy(c->name, sizeof(c->name), name);
+    copy(c->host, sizeof(c->host), host);
+    if (user) copy(c->user, sizeof(c->user), user);
+    if (pass) copy(c->pass, sizeof(c->pass), pass);
+    if (id_out) copy(id_out, id_len, c->id);
+    return NULL;
+}
+
+bool cam_delete(cam_list_t *l, const char *id)
+{
+    cam_t *c = cam_find(l, id);
+    if (!c) return false;
+    int i = (int)(c - l->cams);
+    memmove(&l->cams[i], &l->cams[i + 1], sizeof(cam_t) * (size_t)(l->count - i - 1));
+    l->count--;
+    return true;
+}
+
+static void add_opt(cJSON *o, const char *k, const char *v)
+{
+    if (v && *v) cJSON_AddStringToObject(o, k, v);
+}
+
+cJSON *cam_list_json(const cam_list_t *l, bool secrets)
+{
+    cJSON *arr = cJSON_CreateArray();
+    for (int i = 0; i < l->count; i++) {
+        const cam_t *c = &l->cams[i];
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "id", c->id);
+        cJSON_AddStringToObject(o, "name", c->name);
+        cJSON_AddStringToObject(o, "host", c->host);
+        cJSON_AddStringToObject(o, "user", c->user);
+        cJSON_AddBoolToObject(o, "motion", c->motion_on);
+        if (secrets) {
+            cJSON_AddStringToObject(o, "pass", c->pass);
+            if (c->key[0]) cJSON_AddStringToObject(o, "key", c->key);
+        } else {
+            cJSON_AddBoolToObject(o, "has_pass", c->pass[0] != 0);
+            cJSON_AddBoolToObject(o, "online", c->online);
+            add_opt(o, "model", c->model);
+            add_opt(o, "firmware", c->firmware);
+            add_opt(o, "mac", c->mac);
+            add_opt(o, "error", c->error);
+        }
+        cJSON_AddItemToArray(arr, o);
+    }
+    return arr;
+}
+
+bool cam_list_load(cam_list_t *l, const cJSON *arr, const cam_list_t *keep)
+{
+    if (!cJSON_IsArray(arr)) return false;
+    cam_list_t *n = calloc(1, sizeof(*n));
+    if (!n) return false;
+    cam_list_init(n);
+    const cJSON *x;
+    cJSON_ArrayForEach(x, arr)
+    {
+        const char *id = str_of(x, "id"), *host = str_of(x, "host");
+        int num = id ? id_number(id) : 0;
+        if (num <= 0 || !host || !host_ok(host) || n->count >= CAM_MAX || cam_find(n, id)) continue;
+        cam_t *c = &n->cams[n->count++];
+        copy(c->id, sizeof(c->id), id);
+        copy(c->name, sizeof(c->name), str_of(x, "name") ? str_of(x, "name") : "Camera");
+        copy(c->host, sizeof(c->host), host);
+        copy(c->user, sizeof(c->user), str_of(x, "user"));
+        const char *pass = str_of(x, "pass");
+        if (pass) copy(c->pass, sizeof(c->pass), pass);
+        else if (keep) {
+            cam_t *k = cam_find((cam_list_t *)keep, id);
+            if (k && !strcmp(k->host, host)) copy(c->pass, sizeof(c->pass), k->pass);
+        }
+        const char *key = str_of(x, "key");
+        c->motion_on = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(x, "motion"));
+        if (key && strlen(key) < CAM_KEY_LEN) copy(c->key, sizeof(c->key), key);
+        else if (keep) {
+            cam_t *k = cam_find((cam_list_t *)keep, id);
+            if (k && !strcmp(k->host, host)) copy(c->key, sizeof(c->key), k->key);
+        }
+        if (!c->key[0]) c->motion_on = false;
+        if (num >= n->next_n) n->next_n = num + 1;
+    }
+    *l = *n;
+    free(n);
+    return true;
+}
+
+/* value of "key=" at the start of a line of query.cgi output */
+static void query_value(const char *text, const char *key, char *out, size_t len)
+{
+    size_t kl = strlen(key);
+    for (const char *p = text; p && *p;) {
+        if (!strncmp(p, key, kl) && p[kl] == '=') {
+            p += kl + 1;
+            size_t n = strcspn(p, "\r\n");
+            if (n >= len) n = len - 1;
+            memcpy(out, p, n);
+            out[n] = 0;
+            return;
+        }
+        p = strchr(p, '\n');
+        if (p) p++;
+    }
+}
+
+bool cam_set_info(cam_t *c, const char *text)
+{
+    char model[32] = "", fw[32] = "", mac[18] = "";
+    query_value(text, "model_number", model, sizeof(model));
+    query_value(text, "fw_ver", fw, sizeof(fw));
+    if (!fw[0]) query_value(text, "firmware_version", fw, sizeof(fw));
+    query_value(text, "mac", mac, sizeof(mac));
+    bool changed = false;
+    if (model[0] && strcmp(model, c->model)) copy(c->model, sizeof(c->model), model), changed = true;
+    if (fw[0] && strcmp(fw, c->firmware)) copy(c->firmware, sizeof(c->firmware), fw), changed = true;
+    if (mac[0] && strcmp(mac, c->mac)) copy(c->mac, sizeof(c->mac), mac), changed = true;
+    return changed;
+}
+
+bool cam_set_result(cam_t *c, bool ok, const char *error, int64_t now)
+{
+    bool was = c->online, first = !c->checked;
+    c->checked = true;
+    c->online = ok;
+    copy(c->error, sizeof(c->error), ok ? "" : error);
+    if (ok) c->last_image = now;
+    return first || was != ok;
+}
+
+cam_t *cam_of(cam_list_t *l, const char *uid)
+{
+    for (int i = 0; uid && i < l->count; i++) {
+        size_t n = strlen(l->cams[i].id);
+        if (!strncmp(uid, l->cams[i].id, n) && (!uid[n] || uid[n] == '_')) return &l->cams[i];
+    }
+    return NULL;
+}
+
+int cam_device_count(void *list) { return ((cam_list_t *)list)->count; }
+
+int cam_device(void *list, int i, hub_device_t *dev, hub_entity_t *ents, int max)
+{
+    cam_list_t *l = list;
+    if (i < 0 || i >= l->count) return -1;
+    const cam_t *c = &l->cams[i];
+    memset(dev, 0, sizeof(*dev));
+    copy(dev->id, sizeof(dev->id), c->id);
+    copy(dev->name, sizeof(dev->name), c->name);
+    copy(dev->manufacturer, sizeof(dev->manufacturer), c->model[0] ? "Sercomm" : "");
+    copy(dev->model, sizeof(dev->model), c->model);
+    copy(dev->sw_version, sizeof(dev->sw_version), c->firmware);
+    if (max < 1) return 0;
+    hub_entity_t *e = &ents[0];
+    memset(e, 0, sizeof(*e));
+    snprintf(e->unique_id, sizeof(e->unique_id), "%s_camera", c->id);
+    copy(e->device_id, sizeof(e->device_id), c->id);
+    copy(e->name, sizeof(e->name), c->name);
+    e->domain = "camera";
+    if (!c->motion_on || max < 2) return 1;
+    e = &ents[1];
+    memset(e, 0, sizeof(*e));
+    snprintf(e->unique_id, sizeof(e->unique_id), "%s_motion", c->id);
+    copy(e->device_id, sizeof(e->device_id), c->id);
+    copy(e->name, sizeof(e->name), "Motion");
+    e->domain = "binary_sensor";
+    e->device_class = "motion";
+    return 2;
+}
+
+bool cam_state(void *list, const char *uid, char *state, size_t len, cJSON *attrs)
+{
+    cam_t *c = cam_of(list, uid);
+    if (c && c->motion_on && !strcmp(uid + strlen(c->id), "_motion")) {
+        copy(state, len, c->checked && !c->online ? "unavailable" : c->motion ? "on" : "off");
+        return true;
+    }
+    if (!c || strcmp(uid + strlen(c->id), "_camera")) return false;
+    copy(state, len, !c->checked ? "unknown" : c->online ? "idle" : "unavailable");
+    if (attrs) {
+        char pic[64];
+        snprintf(pic, sizeof(pic), "/api/cams/%s/snapshot", c->id);
+        cJSON_AddStringToObject(attrs, "entity_picture", pic);
+        if (c->last_image) cJSON_AddNumberToObject(attrs, "last_image", (double)c->last_image);
+        add_opt(attrs, "error", c->error);
+    }
+    return true;
+}
+
+hub_result_t cam_service(void *list, const char *uid, const char *service, const cJSON *data)
+{
+    cam_t *c = cam_of(list, uid);
+    if (c && c->motion_on && !strcmp(uid + strlen(c->id), "_motion")) return HUB_ERR_NOT_SUPPORTED;
+    if (!c || strcmp(uid + strlen(c->id), "_camera")) return HUB_ERR_NOT_FOUND;
+    return HUB_ERR_NOT_SUPPORTED;
+}
+
+void cam_auth_header(const cam_t *c, char *out, size_t len)
+{
+    static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    out[0] = 0;
+    if (!c->user[0] || len < 8) return;
+    char plain[CAM_USER_LEN + CAM_PASS_LEN + 2];
+    snprintf(plain, sizeof(plain), "%s:%s", c->user, c->pass);
+    size_t n = strlen(plain), o = 0;
+    o += (size_t)snprintf(out, len, "Basic ");
+    for (size_t i = 0; i < n && o + 5 < len; i += 3) {
+        uint32_t v = (uint32_t)(unsigned char)plain[i] << 16;
+        if (i + 1 < n) v |= (uint32_t)(unsigned char)plain[i + 1] << 8;
+        if (i + 2 < n) v |= (unsigned char)plain[i + 2];
+        out[o++] = B64[(v >> 18) & 63];
+        out[o++] = B64[(v >> 12) & 63];
+        out[o++] = i + 1 < n ? B64[(v >> 6) & 63] : '=';
+        out[o++] = i + 2 < n ? B64[v & 63] : '=';
+    }
+    out[o] = 0;
+}
+
+bool cam_motion(cam_t *c, const char *key, int64_t now, bool *changed)
+{
+    *changed = false;
+    if (!c->motion_on || !c->key[0] || !key || strcmp(key, c->key)) return false;
+    *changed = !c->motion;
+    c->motion = true;
+    c->motion_at = now;
+    return true;
+}
+
+int cam_motion_expire(cam_list_t *l, int64_t now, char ids[][16], int max)
+{
+    int n = 0;
+    for (int i = 0; i < l->count; i++) {
+        cam_t *c = &l->cams[i];
+        if (!c->motion || now - c->motion_at < CAM_MOTION_HOLD_S) continue;
+        c->motion = false;
+        if (n < max) copy(ids[n++], 16, c->id);
+    }
+    return n;
+}
+
+bool cam_set_motion(cam_t *c, bool on, const char *new_key)
+{
+    if (on && !c->key[0]) {
+        if (!new_key || !*new_key) return false;
+        copy(c->key, sizeof(c->key), new_key);
+    }
+    if (c->motion_on == on) return false;
+    c->motion_on = on;
+    if (!on) c->motion = false;
+    return true;
+}
+
+void cam_motion_path(const cam_t *c, char *out, size_t len)
+{
+    snprintf(out, len, "/api/cams/%s/motion?key=%s", c->id, c->key);
+}

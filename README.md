@@ -1,0 +1,609 @@
+# EspDomo
+
+A small, self-contained smart-home hub on an ESP32-S3, shaped like Home
+Assistant (devices, entities, rooms, automations, MQTT discovery) and built to
+take several radios. Today: Z-Wave through a USB stick, and IP cameras.
+
+Standalone Z-Wave smart-home controller: ESP32-S3-DevKitC-1 acting as USB host
+for a Zooz ZST39 (800-series Z-Wave LR stick in Serial API mode). The stick
+handles radio/MAC/routing; this firmware implements the host side — everything
+Z-Wave JS normally does.
+
+```
+Z-Wave devices ⇆ ZST39 (1a86:55d4, CDC-ACM) ⇆ USB-OTG ⇆ ESP32-S3 (this firmware) ⇆ WiFi (UI/API)
+```
+
+## Scope (v1)
+
+Supported-device targets: one mains-powered switch, one sleeping (battery)
+sensor, one multi-endpoint device, one S2 device. Explicitly out of scope for
+v1: secondary-controller mode, controller replication, secure multicast,
+device firmware updates, full CC coverage.
+
+## Status
+
+Working today (v0.3.0), verified on the real ZST39 unless noted:
+
+- USB host link to the stick through a hub, with automatic reconnect on replug
+- Serial API engine: framing, ACK/NAK/CAN, retransmits, callback correlation,
+  stick lock-up recovery (soft reset, then port reopen)
+- Controller startup: capabilities, 16-bit node IDs, region, Long Range node
+  list, node registry restored from flash and reconciled with the stick
+- Non-secure inclusion and exclusion, remove failed node, dead-node detection
+- Node interview: node info, manufacturer, versions, Z-Wave Plus, Multi
+  Channel endpoints, wake-up interval, lifeline association
+- Sleeping devices: commands are queued until the device wakes up
+- Command classes: Basic, Binary/Multilevel Switch, Binary/Multilevel Sensor,
+  Meter, Notification, Battery, Central Scene, Configuration, Thermostat
+  Mode / Setpoint / Operating State, Color Switch, Indicator, Association /
+  Multi Channel Association / Association Group Info, Supervision, CRC-16,
+  Multi Command
+- Network heal (neighbor rediscovery) for one device or the whole network.
+  A whole-network heal pauses while a device is added or removed or a
+  controller backup runs, then carries on
+- Controller NVM backup: Settings → Back up controller, then Download (40 KB,
+  about 6 s, read-only; verified on the ZST39)
+- Settings export/import: device names, rooms and automations as a JSON file
+  (these live on the ESP32, not in the stick backup); verified on the board
+- Saved backups: every controller backup is also kept on the ESP32's own
+  flash (newest 5 per network), and one is made automatically 5 minutes after
+  devices are added or removed (held off for 2 minutes after any action in the
+  web UI; a save that fails is retried after 30 minutes and shown under
+  Settings → Backup). Listed under Settings → Backup with
+  Download / Restore / Delete, this network's backups first, newest first
+  (saving, pruning and download verified on the board). Restoring another
+  network's backup also drops the old network's automations.
+  A backup turns the stick's radio off for a few seconds: Add/Remove device
+  are greyed out meanwhile, and the header shows *Backing up controller…*
+  If the ESP32 restarts in the middle, the controller start-up turns the
+  stick's radio back on (and closes its memory).
+- One-file backup: Settings → Backup → Download full backup gives one JSON file
+  with the newest saved stick backup, every device record (so devices need no
+  new interview after a restore), names, rooms, automations, the time zone and
+  the MQTT settings (including the MQTT password: keep the file private).
+  Restore full backup… writes it to the stick (same Z-Wave firmware version
+  needed) and brings the rest back when the controller restarts, so it also
+  rebuilds the hub on a spare ESP32. The download refuses while devices were
+  added or removed since the last controller backup. Download and the checks
+  that refuse a wrong file were verified on the board; the restore itself is
+  tested against the simulator only. WiFi settings are not in the file.
+- NVM restore: Settings → Restore backup… writes a backup back to the stick and
+  restarts the controller. Tested against the simulator only (it uses the same
+  open/close sequence as the verified backup). The backup must come from a
+  stick with the same firmware version.
+- Automations: "when <device value> is/above/below/changes [for N s], set
+  <device value> (up to 4 devices)", or "at hh:mm on <days>, set ...", optionally only between
+  two times of day, edited in the web UI and run on the ESP32 itself (time
+  rules and windows verified on the board)
+- Associations: read groups (with names), add/remove direct device-to-device
+  links, in a node's details
+- Identify (Indicator v3 devices blink), configuration parameter get/set
+- MQTT with Home Assistant discovery (switches, dimmers, sensors, meters,
+  binary/notification sensors, thermostat setpoint/mode, scene buttons as
+  events), per-device
+  availability, and a controller device with pairing/heal/backup buttons. The topic mapping is host-tested. On the board, the client was
+  run against a loopback test broker (`selftest-mqtt`): it connects, publishes
+  its status, subscribes, and a `/set` reaches the controller. It hasn't yet
+  talked to a real broker over WiFi.
+- Clock: internet time (SNTP) with a time zone setting, or the browser's
+  clock on networks without internet
+- Web UI and JSON REST API, serial console, WiFi setup access point,
+  `espdomo.local` (mDNS), optional web password, OTA firmware upload. The web
+  server, password check and OTA were verified on the board over loopback
+  (`selftest`, `selftest-ota`).
+
+Inclusion, device control and the interview have been tested against
+simulated devices in the host test suite only. When this was written, no
+real Z-Wave device had been paired.
+
+Not done yet: S0/S2 security (devices are included without encryption),
+SmartStart and Long Range inclusion, NVM conversion between firmware versions.
+After a reboot, listening devices are re-read. Sleeping devices show their
+last known values, dimmed, until they report again. Those values are saved
+to flash at most once a minute per device, and before any deliberate reboot.
+
+## Roadmap
+
+| Phase | Deliverable |
+|---|---|
+| 0 | Dev container builds + flashes via usbipd ✅ |
+| 1 | ZST39 enumerates over USB host (via powered hub, `CONFIG_USB_HOST_HUBS_SUPPORTED`), descriptors + raw traffic captured in `test/fixtures/` ✅ |
+| 2 | Serial API transaction engine: framing codec, ACK/NAK/CAN timers (1600 ms, ≤3 retx), response vs callback correlation, callback-ID wrap, controller-lockup recovery (soft reset → port reopen); host-testable with mock transport + virtual time ✅ |
+| 2.5 | **S2 feasibility spike**: Curve25519 + AES-CCM + CTR_DRBG on mbedTLS against published test vectors; settle libs2-vs-reimplement (license!) |
+| 3 | Startup sequence (region → LR query → 16-bit node IDs); SendData + Binary Switch CC, non-secure inclusion ✅ |
+| 4 | Management UI (inclusion/exclusion, node status) ✅ — DSK/PIN entry waits for S2 |
+| 5 | Node lifecycle, resumable interviews, sleeping nodes (Wake Up CC, per-node queues), lifeline associations, Supervision CC ✅ — S2 bootstrap pending |
+| 6 | Backup/restore: controller NVM + host registry/keys, bound to Home ID — NVM backup ✅ (manual + automatic, kept on flash), restore ✅ (simulator-tested), names/rules export ✅ |
+| 7 | App layer: web UI ✅, authenticated admin ✅ (basic auth), automation rules (value + time of day) ✅, associations ✅, MQTT + HA discovery ✅ |
+| 8 | SmartStart + Z-Wave Long Range (16-bit node IDs already in place) |
+| 9 | Hardening: OTA ✅, task watchdog ✅, network heal ✅, metrics ✅ (serial counters, heap, per-device radio stats) |
+
+Cross-cutting from the start: `uint16_t` node IDs everywhere, deterministic
+unit tests (injected transport/clock/RNG, frame fuzzing), memory budgets
+(internal SRAM vs PSRAM), observability.
+
+## Reference code
+
+- **Serial API host logic**: ZPC `components/zwave_api` (C, small POSIX shim)
+  — github.com/SiliconLabsSoftware/z-wave-protocol-controller. ⚠ MSLA license:
+  use as reference, verify before vendoring.
+- **Behavioral reference** (startup, LR, lockup recovery, S2): Z-Wave JS (MIT)
+  — `packages/serial/src/serialapi/**`, `lib/driver/Driver.ts`,
+  `packages/core/src/security/Manager2.ts`.
+- **S2 crypto**: Silicon Labs `libs2` (in SiliconLabs/zipgateway) — same MSLA
+  caveat; AES core is public domain.
+- **Spec**: Z-Wave Alliance public spec (z-wavealliance.org) + Silicon Labs
+  Serial API Host App Programming Guide (docs.silabs.com); PDF mirror at
+  github.com/zwave-js/specs.
+
+## Hardware setup
+
+The devkit has two USB-C ports:
+
+- **UART port** (labelled UART, CH343 chip): plug this into the PC. It powers
+  the board and is used for flashing, logs and the console. It appears as
+  `/dev/ttyACM0` in the container.
+- **Native USB port** (labelled USB): the board acts as a USB *host* here.
+  Connect a **powered USB hub** to it with an OTG adapter, and plug the ZST39
+  into the hub. The hub supplies the stick's 5 V. The devkit's own port can't
+  supply it, because a diode blocks power from flowing out of that port.
+
+The firmware supports a hub (`CONFIG_USB_HOST_HUBS_SUPPORTED`) and finds the
+stick by USB ID 1a86:55d4, or failing that, any CDC serial device.
+
+## Dev workflow (Windows + WSL2 + Docker-in-WSL)
+
+1. Open in VS Code → “Reopen in Container” (uses `espressif/idf:release-v5.5`).
+2. Attach the board's serial port to WSL (elevated PowerShell on the host):
+
+   ```powershell
+   usbipd bind --busid <BUSID>     # once per device
+   usbipd attach --wsl --busid <BUSID>   # after every replug
+   ```
+
+   Find `<BUSID>` with `usbipd list` (COMx = the devkit's CH343 bridge;
+   appears as `/dev/ttyACM0` in WSL/container).
+3. Inside the container:
+
+   ```bash
+   idf.py build flash monitor
+   ```
+
+## Using it
+
+### 1. Get it on your WiFi
+
+When no WiFi is configured, or when it can't join new WiFi settings for 30 s,
+the board opens a setup access point named `EspDomo-XXXX` (password
+`zwavesetup`). Once your WiFi has worked, a WiFi outage (power cut, router
+reboot) opens the setup access point only after 15 minutes without your
+network; until then it just keeps retrying (the serial console can change
+WiFi at any time). Either:
+
+- join that network, open http://192.168.4.1, then Settings → WiFi, **or**
+- on the serial console (`idf.py -p /dev/ttyACM0 monitor`), type
+  `wifi MySSID MyPassword`.
+
+While the setup access point is on, the board retries your WiFi only every
+30 s (every 2 min while a phone or laptop is connected to it), so the setup
+page stays reachable.
+
+The board reboots and joins your network. Then open **http://espdomo.local**
+(or the IP that `status` prints on the console).
+
+### 2. Add a device
+
+Click **Add device** (or type `include` on the console), then press the
+device's pairing button, which is usually a triple-press. The banner counts
+down for 60 s. The device then shows up and is interviewed. Battery devices
+finish their interview the next time they wake: press their button again to
+wake them now.
+
+To remove a device, or to reset one that was paired elsewhere, use
+**Remove device** (`exclude`) and press its button.
+
+If no device answers within 60 s, or the add fails, the banner stays up with
+what to try. The most common cause is a device that is still paired with
+another hub or controller (a previous system, or a test at the factory or
+shop): it ignores **Add device** until it has been excluded. Click **Remove
+device first**, press the device's button, then **Try again**. Also keep the
+device within a few metres of the stick, and check its manual for the
+inclusion button sequence. Only Z-Wave devices made for the stick's region
+(shown in the header, e.g. USA) can be added: Wi-Fi or IP cameras and other
+non-Z-Wave devices never answer. The activity log says *inclusion: device
+found* when the stick heard the device; if that line never appears, the
+device wasn't in inclusion mode, is still paired elsewhere, or isn't a
+Z-Wave device for this region.
+
+A **Remove device** that nobody answers, or that fails, also leaves a hint
+with **Try again** (which removes again).
+
+The 60 s start when the stick is actually ready to add (if other radio traffic
+was queued, a little later than the click). Add device is refused, with the
+reason, while a controller backup has the radio off: wait a few seconds.
+
+**Stop** is hidden once the stick has found a device: stopping then would
+leave the device half added. If the device takes longer than a minute to
+finish, it is added anyway and interviewed. If the device's button is
+pressed just as Stop is clicked (or the minute runs out), the stick may
+already be adding or removing it: that is finished and the device is added
+(or removed) all the same. The countdown in the banner is the controller's
+own; Add and Remove device are greyed out while one of them runs.
+
+A device that's broken or gone shows as *dead*. Open its details and use
+**Remove failed**.
+
+### 3. Web UI
+
+- Device cards with switches, dimmer sliders, thermostat mode and setpoint,
+  and sensor readings
+- Details (⋯): rename, all values, command classes, configuration
+  parameters, raw commands, refresh, ping, re-interview
+- Settings (⚙): controller info, RF region, stick restart, WiFi, web
+  password (user `admin`), firmware upload (OTA), reboot. A new firmware is
+  kept once it has run for 60 s, or when you reboot or change WiFi yourself;
+  a crash before then boots the previous firmware again.
+- Activity log at the bottom
+
+### Dashboard (`/home`)
+
+`http://espdomo.local/home` (or **Home** at the top of the Z-Wave page) shows
+every device's entities by room, the way Home Assistant does: switches and
+sirens with a toggle, lights and fans with a slider, covers with open / close /
+position, thermostats with mode and setpoint, sensors with their value, door
+and motion sensors as Open / Closed, Detected / Clear. It follows changes live.
+
+Click an entity's name to change it: name, room, what a binary sensor shows as
+(door, window, motion…), hide it from the dashboard. The device's name and room
+are there too, with its model and diagnostics. **Rooms** adds, renames and
+deletes rooms. A device's Z-Wave location is used as its room until you pick
+one. These settings belong to the hub, not to Z-Wave, and are kept in the
+one-file backup.
+
+### Entity automations (`/home` → Automations)
+
+Automations on the hub's entities work for any radio: "when **Front door ·
+Door** becomes **Open**, between 22:00 and 06:00 → **Alarm · Siren**: turn on,
+wait 30 s, turn off". Triggers: a device changes (optionally held for a while),
+a number goes above / below, a button press (Central Scene / Scene
+Activation), a time on chosen weekdays. Conditions: a device's state, a number,
+a time window / weekdays. Actions: control an entity (on / off / toggle,
+brightness, position, mode, temperature, value, press) or wait. They are kept
+on the device and in the one-file backup. The older Z-Wave rules below still
+run alongside.
+
+```
+GET  /api/hub/automations             {"clock":bool,"automations":[{id,name,enabled,triggers,conditions,
+                                       actions,last_triggered?,running}]}
+POST /api/hub/automations             a definition (see components/hub/include/hub_auto.h); with "id" replaces it
+POST /api/hub/automations/{id}/run|enable|disable|delete
+```
+
+### Cameras (`/home` → Cameras)
+
+IP cameras that speak the Sercomm / VistaCam HTTP API (VistaCam 700 = Sercomm
+RC8110) are a second provider next to Z-Wave. Add one with its address and
+login (**Test** checks it first). Each shows as a tile with a picture
+refreshed every few seconds; click it for a live view (about 1.5 pictures a
+second). The hub fetches the pictures itself (task `cam`, kept in PSRAM), so
+the browser never needs the camera's password and a slow camera never holds
+up the web server. A camera nobody is looking at is checked once a minute; it
+goes `unavailable` when it stops answering. Cameras get names and rooms like
+any other device, and are in the one-file backup (with their logins, like the
+MQTT settings). The ESP can't record or decode H.264, so only JPEG snapshots
+are used.
+
+```
+GET  /api/cams                        {"cameras":[{id,name,host,user,has_pass,online,model,mac,error?}]}
+POST /api/cams                        {"name","host","user","pass"} adds; with "id" changes (no "pass" = keep it)
+POST /api/cams/test                   the same body (or {"id"}): {"ok":true,"model"} or {"ok":false,"error"}
+POST /api/cams/{id}/delete
+GET  /api/cams/{id}/snapshot[?live=1] the newest JPEG (header X-Frame counts pictures); live=1 fetches back to back
+POST /api/cams/{id}/motion            {"enable":true}: point the camera's motion notification at the hub
+                                      ({"previous_address"} says where it went before); false stops listening
+GET  /api/cams/{id}/motion?key=K      called by the camera on motion (no web password; K is per camera)
+```
+
+**Motion.** The camera pushes motion events to one web address (its
+HTTP_NOTIFY setting; a Vera points it at itself). **Motion** in the camera
+list points it at the hub instead, which adds a `cam_N_motion` motion sensor
+that turns off 30 s after the last event. The camera must already have a
+motion event that notifies (Vera sets one up). After a restart the hub checks
+the address and fixes it if its own IP changed.
+
+### 4. Automations
+
+Under **Automations**, click **+ Add**. Pick a device and one of its values,
+a condition, and what to set. Examples:
+
+- When *Front door · Access Control* is *22* (open) → set *Hall light* to *1*
+- When *Bedroom sensor · Temperature* is above *25* for *300* s → set *Fan* to *1*
+- When *Remote · Scene 1* is *0* (pressed) → set *Lamp · Dimmer* to *99*
+
+Conditions compare numbers. For values shown as words, the hint next to the
+value gives the numbers, e.g. *now: door closed (23) · 22 = door open,
+23 = door closed, 0 = idle*.
+
+A condition fires once, when it becomes true; it fires again only after it
+has been false. A new, edited or re-enabled automation starts from the
+current reading: one whose condition already holds waits for it to become
+false and then true again. After a reboot, the first readings only tell the
+rules the current state: an automation doesn't fire again just because the
+ESP32 restarted. Editing a disabled automation keeps it disabled. "For N seconds" means the condition must stay true that
+long (at most 7 days). A meter's readings (W, V, A, kWh) are separate
+values: a rule on *Power W* ignores the voltage reports. Rules run on the ESP32, so they keep working without the browser,
+and they're saved per Z-Wave network.
+
+Choose **Trigger: a time of day** for schedules (e.g. *At 07:00 on weekdays
+→ set Kitchen light to 1*). Set your time zone under **Settings → Time
+zone** (a preset, or a POSIX TZ string such as `CET-1CEST,M3.5.0,M10.5.0/3`;
+names like `Europe/Berlin` are turned into that for the common zones, others
+are refused because the ESP32 would silently stay on UTC). The clock comes from internet time (pool.ntp.org). If the network
+has no internet, opening the web UI lends the device the browser's clock.
+A reboot loses that, so open the UI once afterwards. If the Z-Wave stick is
+restarting at a rule's time (automatic recovery, a region change), the rule
+runs as soon as the stick is ready again (up to 90 minutes late).
+
+**+ Also set another device** adds up to three more devices to the same
+automation (e.g. *At 23:00 → turn off the porch, hall and kitchen lights*).
+
+Tick **Only between** to limit any rule to a time window, e.g. *When Hall
+motion is 255 → set Hall light to 30, only between 22:00 and 06:00*. A
+window may cross midnight. If the device doesn't know the time yet, it
+ignores the window and the rule fires. **Run** ignores the window.
+
+### 5. MQTT / Home Assistant
+
+Settings → MQTT, or on the console: `mqtt mqtt://192.168.1.10:1883 user password`.
+Devices then appear in Home Assistant automatically, through MQTT discovery.
+`mqtts://` works with brokers whose certificate is signed by a public CA (it
+is checked against the built-in CA bundle); a self-signed broker certificate
+is refused. If the client can't connect, Settings → MQTT shows why.
+Turning MQTT off or changing the topic prefix publishes `offline` on the old
+`<prefix>/status`, so Home Assistant marks the old entities unavailable.
+Binary sensors get their Home Assistant class (door, motion, moisture, smoke…).
+Notification sensors turn on only for the matching events: a motion sensor's
+tamper (cover opened) event is not motion, and a smoke alarm's test is not smoke.
+
+How devices appear in Home Assistant:
+
+| Z-Wave | Home Assistant |
+|---|---|
+| Binary Switch | switch; siren for devices whose class is Siren (e.g. Aeotec Siren Gen5) |
+| Multilevel Switch | light (dimmer); cover for shade/blind motors; fan for fan controllers (from the device class) |
+| Thermostat Mode + Setpoint + Operating State | one climate entity (mode, target temperature, heat/cool range, current temperature, heating/cooling) plus a number per setpoint |
+| Multilevel Sensor, Meter, Battery | sensor (energy as total_increasing) |
+| Binary Sensor, Notification | binary_sensor with its class (from the sensor type, or a table of known models such as the Aeotec Recessed Door Sensor Gen5) |
+| Basic Set from a sensor with Binary Sensor | updates that binary sensor (many door sensors report only this way) |
+| Basic Set from older sensors | binary_sensor (only for sensor devices with no Notification / Binary Sensor) |
+| Central Scene, Scene Activation | event (button presses / "scene N activated") |
+| every device | diagnostics: node status (alive / asleep / dead) and signal strength; Refresh values button |
+| devices with Indicator | Identify button (the device blinks) |
+| battery devices | Battery low binary sensor |
+
+```
+zwave/status                          online / offline
+zwave/node5/status                    online / offline (offline = dead device)
+zwave/node5/0_37_0_0                  value of node 5, endpoint 0, CC 0x25 (decimal), prop 0
+zwave/node5/0_37_0_0/set              ON / OFF / number   (setpoints in degrees, modes by name or number)
+zwave/node5/diag                      {"status":"alive","rssi":-62}
+zwave/node5/identify/set              identify / refresh (any payload)
+homeassistant/<type>/espdomo_<home>_<node>/<key>/config
+zwave/gateway/state                   {"nodes","inclusion","healing","uptime_s","heap_kb","rssi"} every minute
+zwave/gateway/<cmd>/set               include / exclude / stop / heal / backup (any payload)
+```
+
+Publish `/set` commands without the retain flag: a retained command would be
+replayed by the broker on every reconnect, so the controller ignores it (and
+logs a warning). A command that can't be handed to the controller within
+250 ms is dropped with a warning and counted as `sets_dropped` in
+`/api/status`.
+
+Home Assistant also gets an **EspDomo controller** device. It has buttons for
+Add device, Remove device, Stop add/remove, Heal network and Back up
+controller, and diagnostic sensors (uptime, free memory, WiFi signal, device
+count, inclusion state). Z-Wave devices are listed as connected through it.
+
+When a device is removed (excluded, removed as failed), its entities are
+removed from Home Assistant too. This only happens if MQTT is connected at
+the time.
+
+### 6. Serial console
+
+Type `help` at the `zwave>` prompt for the full list. Useful commands:
+
+| Command | What it does |
+|---|---|
+| `status`, `nodes`, `node 5` | Overview, node table, node details |
+| `include` / `exclude` / `stop` | Pairing |
+| `on 5`, `off 5`, `dim 5 40` | Control a switch or dimmer (add an endpoint: `on 5 2`) |
+| `set <node> <cc> <value> [ep] [prop] [size]` | Generic set, e.g. thermostat heating setpoint 70.5°: `set 7 0x43 705 0 1` |
+| `config 5 3 1 1` | Configuration parameter 3 = 1 (1 byte) |
+| `raw 5 2501FF` | Send raw command bytes |
+| `api GET /api/nodes` | Call the REST API. Escape quotes in JSON bodies: `api POST /api/nodes/5/name {\"name\":\"Lamp\"}` |
+| `heal [node]` | Rediscover neighbors (after moving devices) |
+| `selftest-ota [web password]` | Reinstall the running firmware through the OTA endpoint (reboots into the other slot) |
+| `selftest-mqtt` | Run the MQTT client against a throwaway broker on the board (settings are restored) |
+| `selftest [web password]` | Request the web UI and API over loopback (checks the web server without WiFi) |
+| `trace on` | Log every Serial API frame |
+| `mqtt [uri user pass]` / `mqtt off` | MQTT broker |
+| `backup` | Read the stick's NVM (then download it from the web UI; also saved on flash) |
+| `backups` | List the backups saved on the ESP32 flash, with hashes |
+| `webpass secret` | Password-protect the web UI |
+| `region 9` | RF region (0 EU, 1 US, 9 US Long Range…) |
+
+### REST API
+
+Everything the UI does goes through JSON endpoints:
+
+```
+GET  /api/status                      controller + system
+GET  /api/nodes                       all nodes with values
+GET  /api/nodes/{id}                  details
+POST /api/nodes/{id}/set              {"cc":37,"value":1,"ep":0,"prop":0}
+POST /api/nodes/{id}/refresh|interview|ping|remove-failed|heal|identify
+GET  /api/nodes/{id}/associations    groups (after a refresh), names, members
+POST /api/nodes/{id}/associations/refresh
+POST /api/nodes/{id}/associations/add|remove  {"group":2,"node":4,"ep":0}
+GET  /api/export                      names, rooms, automations (JSON file)
+POST /api/import                      that file back {"force":true} for another network
+POST /api/controller/nvm-restore     raw backup file (application/octet-stream)
+POST /api/system/time                {"tz":"EST5EDT,M3.2.0,M11.1.0"} or {"epoch":...}
+POST /api/network/heal
+POST /api/nodes/{id}/name             {"name":"Lamp","location":"Den"}
+POST /api/nodes/{id}/raw              {"data":"2501FF","ep":0}
+POST /api/inclusion/start|stop        POST /api/exclusion/start|stop
+POST /api/controller/soft-reset       POST /api/controller/region {"region":9}
+POST /api/controller/nvm-backup       then GET /api/controller/nvm-backup.bin
+GET  /api/backups                     backups saved on the ESP32 flash
+GET  /api/backups/{name}              download one; POST .../{name}/restore | .../{name}/delete
+GET  /api/backup/full                 everything in one JSON file (see "One-file backup")
+POST /api/backup/full/restore         that file back (application/json): stick + records + settings
+GET  /api/events?since=N              activity log
+GET  /api/rules                       automations
+POST /api/rules                       {"name","trigger":{"node","ep","cc","prop","prop2","op","value","for_s"},
+                                       "action":{"node","ep","cc","prop","value"} or "actions":[up to 4 of them],
+                                       "only_between":["22:00","06:00"]}  (optional window)
+                                       (op: eq ne gt lt ge le changes, or time: {"op":"time","at":"07:30","days":[1..5]})
+                                       (prop2: e.g. the meter scale; left out = any; for_s up to 604800)
+                                       409 until the stick has reported its Home ID (rules are saved per network)
+POST /api/rules/{id}/run|enable|disable|delete
+POST /api/system/reboot|wifi|password POST /api/system/ota (raw .bin body)
+                                      (reboot and wifi: 409 while a controller backup/restore runs)
+```
+
+`GET /api/status` has `controller.inclusion_left_s` while adding or removing.
+
+#### Hub model (for the hub app, any radio)
+
+The same network as devices and entities in Home Assistant's terms, so a hub
+app does not need to know Z-Wave. A Thread/Zigbee co-processor would answer
+the same calls with `"provider"` set to its own name.
+
+```
+GET  /api/hub/devices                 {"provider":"zwave","devices":[{id,name,manufacturer,model,
+                                       sw_version,area,via_device,entities:[{entity_id,domain,name,
+                                       device_class,state_class,unit,entity_category,
+                                       supported_features,state,attributes}]}]}
+GET  /api/hub/states/{entity_id}      {"entity_id","state","attributes"}
+GET  /api/hub/changes?since=N         {"seq","resync","changes":[{seq,type:"state",entity_id,state,attributes} |
+                                       {seq,type:"event",entity_id,event_type,data} |
+                                       {seq,type:"device"|"device_removed",device_id}]}
+                                       keeps the last 128; resync = some were missed or the
+                                       hub restarted: read /api/hub/devices again
+POST /api/hub/services/{domain}/{service}  {"entity_id":"...", ...service data}
+                                       switch, siren: turn_on turn_off toggle
+                                       light: turn_on {brightness 0-255 | brightness_pct} turn_off toggle
+                                       cover: open_cover close_cover set_cover_position {position} toggle
+                                       fan: turn_on|set_percentage {percentage} turn_off toggle
+                                       climate: set_hvac_mode {hvac_mode} set_temperature {temperature |
+                                                target_temp_low + target_temp_high} turn_on turn_off
+                                       number: set_value {value}    button: press
+                                       homeassistant.turn_on etc. go to the entity's own domain
+                                       404 unknown entity, 400 wrong service or data, 409 busy
+```
+
+Settings (names, rooms, hidden; kept on the device and in the one-file backup):
+
+```
+GET  /api/hub/areas                   {"areas":["Kitchen",...]}  (yours, then devices' own locations)
+POST /api/hub/areas                   {"name":"Kitchen"}
+POST /api/hub/areas/rename            {"from":"Kitchen","to":"Cook room"}   (merges into an existing one)
+POST /api/hub/areas/delete            {"name":"Kitchen"}   (its devices / entities lose the room)
+POST /api/hub/entities/{entity_id}    {"name","area","device_class","hidden"}  null or "" = back to the device's own
+POST /api/hub/devices/{device_id}     {"name","area"}
+```
+
+`/api/hub/devices` then gives `name`, `area`, `device_class`, `hidden` with the
+settings applied, and `original_name`, `original_device_class`,
+`suggested_area` as the device reports them (`own_area` = the entity's own room).
+
+Ids: device `zwave_<home>_<node>` (the controller is `zwave_<home>`),
+entity `zwave_<home>_<node>_<ep>_<cc>_<prop>_<prop2>`, node extras
+`..._<node>_x_status|rssi|battery_low|identify|refresh`, controller
+buttons and sensors `zwave_<home>_gw_include|exclude|stop|heal|backup|nodes|inclusion`.
+States are HA's: `on`/`off`, `open`/`closed`, hvac modes, sensor values,
+`unavailable` while the node is dead. For changes, poll `/api/hub/changes`
+with the last `seq` you saw. A state that didn't change is not listed again. Central Scene and Scene Activation are
+`event` entities (no state). The C contract is
+`components/hub/include/hub_provider.h`. The Z-Wave side is `zw_entity.c`.
+
+Every POST must have `Content-Type: application/json` (even with no body).
+The two uploads (`/api/system/ota`, `/api/controller/nvm-restore`) need
+`application/octet-stream`. Other POSTs get 415. This stops other web pages
+open in your browser from sending commands to the device.
+
+Thermostat setpoints are set in tenths (`705` = 70.5). The device's own
+unit (°C or °F) is kept.
+
+Firmware update from the PC:
+`curl -H 'Content-Type: application/octet-stream' --data-binary @build/espdomo.bin http://espdomo.local/api/system/ota`.
+A new image is kept once it has run for a minute with the web UI up. If it
+crashes or reboots before then, the previous firmware comes back
+automatically.
+
+## Architecture
+
+```
+components/zwave_core/   portable C, no ESP-IDF dependency (builds on Linux)
+  zw_frame      Serial API framing + parser
+  zw_serialapi  request engine: ACK/retransmit/response/callback, timeouts
+  zw_ctrl       controller: startup, inclusion/exclusion, recovery, registry
+  zw_node       per-node command queues, sleeping nodes, dead detection
+  zw_interview  interview stage machine, lifeline, value reads
+  zw_cc         command class encode/decode, encapsulation, user operations
+  zw_entity     hub model: Z-Wave nodes as provider-neutral devices/entities/services
+  zw_mqtt       Home Assistant MQTT discovery (uses zw_entity's mapping)
+  zw_api        JSON REST API + event log
+components/hub/          hub_provider.h: the contract every radio provider implements;
+                         hub_registry: user settings (names, rooms, hidden) for any provider
+                         hub_auto: entity automations (triggers / conditions / actions) for any provider
+main/
+  zw_driver     owns the controller on one task; USB CDC host; reconnects
+  storage       node registry, values, rules in its own NVS partition "zwreg", bound to the Home ID
+  wifi, web, console, main
+test/host/       gcc + ASan/UBSan tests with a simulated stick and devices
+```
+
+The controller is single-threaded. The web server and the console never
+touch it directly: they call `zw_driver_api()`, which runs the request on
+the driver task. Large buffers are in PSRAM.
+
+## Tests
+
+```bash
+make -C test/host            # builds and runs everything
+test/host/build/tests ctrl_  # only tests whose name starts with ctrl_
+```
+
+The simulated stick reproduces the real ZST39's capability replies (see
+`test/fixtures/`). The simulated devices are a switch, a dimmer, a sleeping
+sensor, a two-endpoint power strip and a thermostat.
+
+The web UI has its own check. It runs the page's JavaScript in V8, with a
+minimal DOM, against API responses from the simulator, and clicks the main
+controls:
+
+```bash
+pip install mini-racer
+make -C test/ui
+```
+
+## License and credits
+
+EspDomo is released under the [MIT License](LICENSE).
+
+It builds on, without including their source in this repository:
+
+- [ESP-IDF](https://github.com/espressif/esp-idf) (Apache-2.0), with its
+  bundled [cJSON](https://github.com/DaveGamble/cJSON) (MIT).
+- Espressif components `usb_host_cdc_acm` and `mdns` (Apache-2.0), fetched by
+  the IDF component manager at build time.
+
+All code here was written for this project. [Z-Wave JS](https://github.com/zwave-js/zwave-js)
+(MIT) and the public Z-Wave specifications were used as behavioural references
+only; no Silicon Labs SDK code (MSLA) is included.
+
+Z-Wave is a trademark of Silicon Labs. Zooz, Aeotec, VistaCam, Vera, Sercomm
+and Home Assistant are trademarks of their owners; they are named only to say
+what this works with. This project is not affiliated with any of them.

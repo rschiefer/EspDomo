@@ -1,0 +1,1377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EspDomo</title>
+<style>
+:root {
+  --bg: #f4f5f7; --card: #fff; --text: #1d2330; --muted: #6b7280; --line: #e3e6eb;
+  --accent: #2563eb; --ok: #16a34a; --warn: #d97706; --bad: #dc2626; --sleep: #7c3aed;
+  --shadow: 0 1px 2px rgba(0,0,0,.06), 0 1px 8px rgba(0,0,0,.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #9aa3b2; --line: #2a313d;
+          --accent: #60a5fa; --shadow: none; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+       background: var(--bg); color: var(--text); }
+header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: var(--card);
+         border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
+header h1 { font-size: 18px; margin: 0; font-weight: 650; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px;
+        font-size: 13px; background: var(--bg); color: var(--muted); white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); }
+.dot.bad { background: var(--bad); } .dot.sleep { background: var(--sleep); }
+.spacer { flex: 1; }
+button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text);
+         padding: 6px 12px; border-radius: 8px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { color: var(--bad); }
+button:disabled { opacity: .5; cursor: default; }
+main { max-width: 1200px; margin: 0 auto; padding: 20px; }
+.banner { background: var(--card); border: 1px solid var(--accent); border-radius: 12px; padding: 14px 18px;
+          margin-bottom: 18px; display: none; align-items: center; gap: 14px; box-shadow: var(--shadow); }
+.banner.show { display: flex; }
+.banner.warn { border-color: var(--warn); }
+.banner .big { font-size: 16px; font-weight: 600; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 14px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px;
+        box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 8px; }
+.card .top { display: flex; align-items: flex-start; gap: 8px; }
+.card .title { font-weight: 600; font-size: 16px; cursor: pointer; }
+.card .title:hover { color: var(--accent); }
+.card .sub { color: var(--muted); font-size: 13px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; }
+.row .label { color: var(--muted); font-size: 14px; }
+.row .val { font-weight: 600; font-variant-numeric: tabular-nums; }
+.empty { text-align: center; color: var(--muted); padding: 50px 20px; background: var(--card);
+         border: 1px dashed var(--line); border-radius: 12px; }
+.badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--bg); color: var(--muted); }
+.badge.warn { color: var(--warn); } .badge.bad { color: var(--bad); }
+/* toggle */
+.switch { position: relative; width: 46px; height: 26px; flex: none; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch span { position: absolute; inset: 0; background: var(--line); border-radius: 26px; transition: .15s; cursor: pointer; }
+.switch span:before { content: ""; position: absolute; width: 20px; height: 20px; left: 3px; top: 3px;
+                      background: #fff; border-radius: 50%; transition: .15s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+.switch input:checked + span { background: var(--ok); }
+.switch input:checked + span:before { transform: translateX(20px); }
+input[type=range] { width: 130px; accent-color: var(--accent); }
+section.panel { margin-top: 26px; }
+section.panel h2 { font-size: 15px; margin: 0 0 8px; color: var(--muted); font-weight: 600; }
+.log { background: var(--card); border: 1px solid var(--line); border-radius: 12px; max-height: 280px; overflow: auto;
+       font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 8px 12px; }
+.log div { white-space: pre-wrap; } .log .t { color: var(--muted); }
+/* modal */
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: flex-start;
+         justify-content: center; padding: 40px 12px; z-index: 10; overflow: auto; }
+.modal.show { display: flex; }
+.dialog { background: var(--card); border-radius: 14px; width: min(680px, 100%); padding: 20px 22px; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
+.dialog h3 { margin: 0 0 4px; font-size: 18px; }
+.dialog h4 { margin: 18px 0 6px; font-size: 14px; color: var(--muted); }
+.dialog .close { float: right; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+td, th { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 500; }
+.form { display: grid; grid-template-columns: 120px 1fr; gap: 8px 12px; align-items: center; }
+input[type=text], input[type=password], input[type=number], select {
+  font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); width: 100%; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.muted { color: var(--muted); }
+.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg);
+         padding: 8px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
+.toast.show { opacity: .95; }
+.stale .val { opacity: .55; }
+.room { grid-column: 1 / -1; margin: 10px 0 -4px; font-size: 14px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+</style>
+</head>
+<body>
+<header>
+  <h1>EspDomo</h1>
+  <span class="pill" id="ctrlPill"><span class="dot"></span><span>connecting…</span></span>
+  <span class="pill" id="netPill" title="Z-Wave network"></span>
+  <span class="spacer"></span>
+  <a href="/home" style="font:inherit;border:1px solid var(--line);background:var(--card);color:var(--text);padding:6px 12px;border-radius:8px;text-decoration:none">Home</a>
+  <button class="primary" id="btnInclude">+ Add device</button>
+  <button id="btnExclude">Remove device</button>
+  <button id="btnSettings" title="Settings">⚙</button>
+</header>
+<main>
+  <div class="banner" id="banner">
+    <div style="font-size:28px" id="bannerIcon">📡</div>
+    <div style="flex:1">
+      <div class="big" id="bannerTitle"></div>
+      <div class="muted" id="bannerText"></div>
+    </div>
+    <button id="bannerExclude" class="primary">Remove device first</button>
+    <button id="bannerRetry">Try again</button>
+    <button id="bannerStop">Stop</button>
+  </div>
+  <div class="grid" id="nodes"></div>
+  <section class="panel">
+    <h2 style="display:flex;align-items:center;gap:10px">Automations <button id="btnAddRule">+ Add</button></h2>
+    <div id="rules"></div>
+  </section>
+  <section class="panel">
+    <h2>Activity</h2>
+    <div class="log" id="log"></div>
+  </section>
+</main>
+
+<div class="modal" id="ruleModal"><div class="dialog">
+  <button class="close" data-close>✕</button>
+  <h3 id="ruleTitle">New automation</h3>
+  <h4>When</h4>
+  <div class="form">
+    <label for="rtType">Trigger</label>
+    <select id="rtType"><option value="value">a device value</option><option value="time">a time of day</option></select>
+    <div id="rtTimeRows" style="display:none">
+      <label for="rtAt">At</label><input type="time" id="rtAt" value="07:00" style="width:auto">
+      <label>On</label><span id="rtDays" style="display:flex;gap:10px;flex-wrap:wrap"></span>
+    </div>
+    <div id="rtValueRows" style="display:contents">
+    <label for="rtNode">Device</label><select id="rtNode"></select>
+    <label for="rtValue">Value</label><select id="rtValue"></select>
+    <label for="rtOp">Condition</label>
+    <span style="display:flex;gap:8px">
+      <select id="rtOp" style="width:auto">
+        <option value="eq">is</option><option value="ne">is not</option><option value="gt">is above</option>
+        <option value="lt">is below</option><option value="ge">is at least</option><option value="le">is at most</option>
+        <option value="changes">changes</option>
+      </select>
+      <input type="number" id="rtThreshold" step="any" style="width:120px">
+      <span class="muted" id="rtHint"></span>
+    </span>
+    </div>
+    <label for="rtFor" id="rtForLabel">For (seconds)</label><input type="number" id="rtFor" min="0" max="604800" value="0">
+    <label for="rwOn">Only between</label>
+    <span style="display:flex;gap:8px;align-items:center">
+      <input type="checkbox" id="rwOn" style="width:auto">
+      <input type="time" id="rwFrom" value="20:00" style="width:auto"> and <input type="time" id="rwTo" value="06:00" style="width:auto">
+    </span>
+  </div>
+  <h4>Then set</h4>
+  <div class="form">
+    <label for="raNode">Device</label><select id="raNode"></select>
+    <label for="raValue">Value</label><select id="raValue"></select>
+    <label for="raTo">To</label><span style="display:flex;gap:8px"><input type="number" id="raTo" step="any" style="width:120px"><span class="muted" id="raHint"></span></span>
+    <div id="raExtra" style="display:contents"></div>
+    <span></span><span><button id="btnAddAction">+ Also set another device</button></span>
+    <label for="ruleName">Name</label><input type="text" id="ruleName" placeholder="optional">
+  </div>
+  <div class="actions"><button class="primary" id="btnSaveRule">Save</button></div>
+</div></div>
+
+<div class="modal" id="nodeModal"><div class="dialog" id="nodeDialog"></div></div>
+
+<div class="modal" id="settingsModal"><div class="dialog">
+  <button class="close" data-close>✕</button>
+  <h3>Settings</h3>
+  <div class="muted" id="sysInfo"></div>
+  <h4>Z-Wave controller</h4>
+  <table id="ctrlTable"></table>
+  <div class="actions">
+    <select id="region" style="width:auto"></select>
+    <button id="btnRegion">Set region</button>
+    <button id="btnSoftReset">Restart stick</button>
+    <button id="btnHeal" title="Rediscover neighbors of every mains-powered device, one at a time">Heal network</button>
+    <span class="muted" id="healState"></span>
+  </div>
+  <h4>Backup <span class="muted">(stick network memory; radio pauses for a few seconds)</span></h4>
+  <div class="actions">
+    <button id="btnBackup">Back up controller</button>
+    <a id="backupLink" href="/api/controller/nvm-backup.bin" style="display:none">Download backup</a>
+    <span class="muted" id="backupState"></span>
+  </div>
+  <div class="muted" id="savedHead">Saved on this device (made automatically when devices are added or removed):</div>
+  <div id="savedBackups"></div>
+  <div class="actions">
+    <input type="file" id="restoreFile" accept=".bin">
+    <button class="danger" id="btnRestore">Restore backup…</button>
+  </div>
+  <h4>Names &amp; automations <span class="muted">(kept on the ESP32, not in the stick backup)</span></h4>
+  <div class="actions">
+    <a href="/api/export" download="espdomo-settings.json">Export</a>
+    <input type="file" id="importFile" accept=".json,application/json">
+    <button id="btnImport">Import</button>
+  </div>
+  <h4>Everything in one file <span class="muted">(newest saved stick backup + device records, names, rooms, automations, time zone, MQTT settings including its password)</span></h4>
+  <div class="actions">
+    <button id="btnFullDownload">Download full backup</button>
+    <input type="file" id="fullFile" accept=".json,application/json">
+    <button class="danger" id="btnFullRestore">Restore full backup…</button>
+  </div>
+  <h4>WiFi</h4>
+  <div class="form">
+    <label for="wifiSsid">Network</label><input type="text" id="wifiSsid" autocomplete="off">
+    <label for="wifiPass">Password</label><input type="password" id="wifiPass" autocomplete="new-password">
+  </div>
+  <div class="actions"><button class="primary" id="btnWifi">Save &amp; reboot</button></div>
+  <h4>MQTT <span class="muted" id="mqttState"></span></h4>
+  <div class="form">
+    <label for="mqttUri">Broker</label><input type="text" id="mqttUri" placeholder="mqtt://192.168.1.10:1883 (empty = off)" autocomplete="off">
+    <label for="mqttUser">User</label><input type="text" id="mqttUser" autocomplete="off">
+    <label for="mqttPass">Password</label><input type="password" id="mqttPass" placeholder="unchanged" autocomplete="new-password">
+    <label for="mqttPrefix">Topic prefix</label><input type="text" id="mqttPrefix" placeholder="zwave">
+    <label for="mqttDisc">Home Assistant</label><label><input type="checkbox" id="mqttDisc" checked> publish discovery</label>
+  </div>
+  <div class="actions"><button class="primary" id="btnMqtt">Save MQTT</button></div>
+  <h4>Time zone <span class="muted" id="timeState"></span></h4>
+  <div class="form">
+    <label for="tzSel">Zone</label><select id="tzSel"></select>
+    <label for="tzCustom">POSIX TZ</label><input type="text" id="tzCustom" placeholder="e.g. EST5EDT,M3.2.0,M11.1.0" autocomplete="off">
+  </div>
+  <div class="actions"><button class="primary" id="btnTz">Save time zone</button></div>
+  <h4>Web password <span class="muted">(user "admin"; empty = no password)</span></h4>
+  <div class="form"><label for="webPass">Password</label><input type="password" id="webPass" maxlength="63" autocomplete="new-password"></div>
+  <div class="actions"><button id="btnWebPass">Save</button></div>
+  <h4>Firmware update</h4>
+  <div class="actions">
+    <input type="file" id="otaFile" accept=".bin">
+    <button id="btnOta">Upload &amp; install</button>
+    <span class="muted" id="otaStatus"></span>
+  </div>
+  <h4>System</h4>
+  <div class="actions"><button id="btnReboot">Reboot ESP32</button></div>
+</div></div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const CC = { BASIC: 0x20, SWITCH_BINARY: 0x25, SWITCH_MULTILEVEL: 0x26, SENSOR_BINARY: 0x30,
+             SENSOR_MULTILEVEL: 0x31, METER: 0x32, NOTIFICATION: 0x71, BATTERY: 0x80,
+             CENTRAL_SCENE: 0x5B, CONFIGURATION: 0x70, THERMOSTAT_MODE: 0x40,
+             THERMOSTAT_SETPOINT: 0x43, COLOR: 0x33 };
+const TMODES = [[0, "off"], [1, "heat"], [2, "cool"], [3, "auto"], [6, "fan only"], [11, "eco heat"], [12, "eco cool"], [13, "away"]];
+let nodes = [];
+let status = null;
+let statusAt = 0; // Date.now() when status was fetched
+let eventSeq = 0;
+let busySlider = null;      // "node:ep" while the user drags a slider
+let openNodeId = null;      // node shown in the details dialog
+let detailInputs = null;    // its form fields, carried over when the dialog re-renders
+let inclusionDeadline = 0;  // local countdown end, synced from the controller's inclusion_left_s
+let bannerRetryMode = "include";
+let inclusionSeen = null;   // "include" / "exclude" while one runs (to notice how it ended)
+let inclusionHint = null;   // why the last add failed, kept on screen until dismissed
+let retryAfterExclude = false;
+let refreshTimer = null;
+
+function el(tag, attrs, ...children) {
+  const e = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === "class") e.className = v;
+      else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+      else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? "" : v);
+    }
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return e;
+}
+
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove("show"), 2500);
+}
+
+async function api(method, path, body) {
+  const opts = { method, headers: {} };
+  // the device only accepts POSTs typed as JSON (so other web pages can't send them)
+  if (method !== "GET") opts.headers["Content-Type"] = "application/json";
+  if (body !== undefined) opts.body = JSON.stringify(body);
+  const r = await fetch(path, opts);
+  let j = null;
+  try { j = await r.json(); } catch (e) { j = null; }
+  if (!r.ok) throw Object.assign(new Error((j && j.error) || ("HTTP " + r.status)), { status: r.status });
+  return j;
+}
+
+async function action(method, path, body, okMsg) {
+  try {
+    const r = await api(method, path, body);
+    if (okMsg) toast(okMsg);
+    scheduleRefresh(300);
+    return r;
+  } catch (e) {
+    toast("Failed: " + e.message);
+    return null;
+  }
+}
+
+/* ---------- rendering ---------- */
+
+function statusDot(n) {
+  if (n.status === "dead") return "bad";
+  if (n.status === "asleep") return "sleep";
+  if (n.status === "alive" || n.status === "awake") return "ok";
+  return "";
+}
+
+function nodeTitle(n) { return n.name || ("Node " + n.id); }
+
+function epSuffix(v, n) { return n.endpoints > 0 && v.ep > 0 ? " " + v.ep : ""; }
+
+// A range input fires "change" only when the value moved: one dragged back to where it started
+// (or a touch scroll that began on it) ends without it. Release on pointer up / blur as well, or
+// busySlider would stay set and the cards would stop updating.
+function holdWhileDragging(range, key) {
+  const release = () => { if (busySlider === key) busySlider = null; };
+  for (const t of ["pointerup", "pointercancel", "blur"]) range.addEventListener(t, release);
+}
+
+function valueControl(n, v) {
+  const key = n.id + ":" + v.ep + ":" + v.cc;
+  // Basic: a switch only for on/off devices, never chosen from the current reading (a toggle
+  // that turns into a slider when the level changes)
+  const basicToggle = v.cc === CC.BASIC && v.writable && v.ep === 0 && /^(Binary|Toggle|Remote) Switch$/.test(n.device_class || "");
+  if (v.cc === CC.SWITCH_BINARY || basicToggle) {
+    const input = el("input", { type: "checkbox" });
+    input.checked = v.value > 0;
+    input.addEventListener("change", () =>
+      action("POST", `/api/nodes/${n.id}/set`, { ep: v.ep, cc: v.cc, value: input.checked ? (v.cc === CC.BASIC ? 255 : 1) : 0 }));
+    return el("label", { class: "switch" }, input, el("span"));
+  }
+  if (v.cc === CC.SWITCH_MULTILEVEL || (v.cc === CC.BASIC && v.writable)) {
+    const out = el("span", { class: "val" }, v.value + "%");
+    const range = el("input", { type: "range", min: 0, max: 99, value: v.value });
+    range.addEventListener("input", () => { busySlider = key; out.textContent = range.value + "%"; });
+    holdWhileDragging(range, key);
+    range.addEventListener("change", () => {
+      busySlider = null;
+      action("POST", `/api/nodes/${n.id}/set`, { ep: v.ep, cc: v.cc, value: Number(range.value) });
+    });
+    return el("span", { style: "display:flex;align-items:center;gap:8px" }, range, out);
+  }
+  if (v.cc === CC.COLOR && v.prop === 255) {
+    // synthetic row: v.value is 0xRRGGBB built from the red/green/blue components
+    const input = el("input", { type: "color", value: "#" + v.value.toString(16).padStart(6, "0") });
+    input.addEventListener("focus", () => { busySlider = key; });
+    input.addEventListener("blur", () => { busySlider = null; });
+    input.addEventListener("change", () => {
+      busySlider = null;
+      action("POST", `/api/nodes/${n.id}/set`, { ep: v.ep, cc: v.cc, prop: 255, value: parseInt(input.value.slice(1), 16) });
+    });
+    return input;
+  }
+  if (v.cc === CC.COLOR) {
+    const out = el("span", { class: "val" }, String(v.value));
+    const range = el("input", { type: "range", min: 0, max: 255, value: v.value });
+    range.addEventListener("input", () => { busySlider = key; out.textContent = range.value; });
+    holdWhileDragging(range, key);
+    range.addEventListener("change", () => {
+      busySlider = null;
+      action("POST", `/api/nodes/${n.id}/set`, { ep: v.ep, cc: v.cc, prop: v.prop, value: Number(range.value) });
+    });
+    return el("span", { style: "display:flex;align-items:center;gap:8px" }, range, out);
+  }
+  if (v.cc === CC.THERMOSTAT_MODE) {
+    const sel = el("select", { style: "width:auto" });
+    const modes = TMODES.some(([m]) => m === v.value) ? TMODES : TMODES.concat([[v.value, v.display]]);
+    for (const [m, name] of modes) {
+      const o = el("option", { value: m }, name);
+      if (m === v.value) o.selected = true;
+      sel.append(o);
+    }
+    sel.addEventListener("focus", () => { busySlider = key; });
+    sel.addEventListener("blur", () => { busySlider = null; });
+    sel.addEventListener("change", () => {
+      busySlider = null;
+      action("POST", `/api/nodes/${n.id}/set`, { ep: v.ep, cc: v.cc, value: Number(sel.value) });
+    });
+    return sel;
+  }
+  if (v.cc === CC.THERMOSTAT_SETPOINT) {
+    const div = Math.pow(10, v.precision || 0);
+    const cur = v.value / div;
+    const out = el("span", { class: "val", style: "min-width:64px;text-align:center" }, cur.toFixed(1) + " " + v.unit);
+    let target = cur;
+    let timer = null;
+    const bump = (d) => {
+      busySlider = key;
+      target = Math.round((target + d) * 2) / 2;
+      out.textContent = target.toFixed(1) + " " + v.unit;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        busySlider = null;
+        // The API takes tenths; the controller keeps the device's scale.
+        action("POST", `/api/nodes/${n.id}/set`, { ep: v.ep, cc: v.cc, prop: v.prop, value: Math.round(target * 10) });
+      }, 900);
+    };
+    return el("span", { style: "display:flex;align-items:center;gap:6px" },
+      el("button", { onclick: () => bump(-0.5) }, "−"), out, el("button", { onclick: () => bump(0.5) }, "+"));
+  }
+  return el("span", { class: "val" }, v.display);
+}
+
+// Replace the red/green/blue component values of each endpoint by one color-picker row.
+function withColorRows(vals) {
+  const out = [];
+  for (const v of vals) {
+    if (v.cc !== CC.COLOR || v.prop < 2 || v.prop > 4) { out.push(v); continue; }
+    if (out.some((x) => x.cc === CC.COLOR && x.prop === 255 && x.ep === v.ep)) continue;
+    const comp = (p) => (vals.find((x) => x.cc === CC.COLOR && x.ep === v.ep && x.prop === p) || { value: 0 }).value;
+    out.push({ ep: v.ep, cc: CC.COLOR, prop: 255, label: "Color", writable: true, restored: v.restored,
+               value: (comp(2) << 16) | (comp(3) << 8) | comp(4) });
+  }
+  return out;
+}
+
+function renderCard(n) {
+  const card = el("div", { class: "card" });
+  const badges = [];
+  if (n.state !== "ready") badges.push(el("span", { class: "badge warn" }, "interviewing: " + (n.interview_stage || n.state)));
+  if (n.status === "dead") badges.push(el("span", { class: "badge bad" }, "dead"));
+  const batt = n.values.find((v) => v.cc === CC.BATTERY);
+  if (batt && typeof batt.value === "number" && batt.value <= 15) {
+    badges.push(el("span", { class: "badge bad", title: "Replace the batteries soon" }, `battery low (${batt.value}%)`));
+  }
+  if (n.queued > 0 && n.sleeping) badges.push(el("span", { class: "badge" }, n.queued + " queued until wake-up"));
+  card.append(
+    el("div", { class: "top" },
+      el("span", { class: "dot " + statusDot(n), style: "margin-top:8px", title: n.status }),
+      el("div", { style: "flex:1" },
+        el("div", { class: "title", onclick: () => openNode(n.id) }, nodeTitle(n)),
+        el("div", { class: "sub" }, [n.location, n.device_class, "#" + n.id].filter(Boolean).join(" · "))),
+      el("button", { onclick: () => openNode(n.id), title: "Details" }, "⋯")),
+    badges.length ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, badges) : "");
+
+  const shown = n.values.filter((v) => v.cc !== CC.CONFIGURATION);
+  // Basic is redundant next to a real switch on the same endpoint
+  let vis = shown.filter((v) => !(v.cc === CC.BASIC && !v.writable));
+  vis = withColorRows(vis);
+  for (const v of vis) {
+    card.append(el("div", { class: v.restored ? "row stale" : "row", title: v.restored ? "Last known value (from before a reboot)" : null },
+      el("span", { class: "label" }, v.label + epSuffix(v, n)),
+      valueControl(n, v)));
+  }
+  if (!vis.length && n.state === "ready") card.append(el("div", { class: "sub" }, n.sleeping ? "Waiting for reports…" : "No values"));
+  return card;
+}
+
+function renderNodes() {
+  if (busySlider) return;
+  const grid = $("nodes");
+  grid.replaceChildren();
+  if (!nodes.length) {
+    grid.append(el("div", { class: "empty", style: "grid-column:1/-1" },
+      el("div", { style: "font-size:34px" }, "🏠"),
+      el("p", null, "No devices yet."),
+      el("p", { class: "muted" }, "Click “Add device”, then put your Z-Wave device into inclusion mode (usually by pressing its button).")));
+    return;
+  }
+  // grouped by room once any device has a location; unassigned ones last, under "Other"
+  const rooms = [...new Set(nodes.map((n) => n.location || ""))].sort((a, b) => (!a) - (!b) || a.localeCompare(b));
+  if (rooms.length === 1 && !rooms[0]) {
+    for (const n of nodes) grid.append(renderCard(n));
+    return;
+  }
+  for (const room of rooms) {
+    grid.append(el("h3", { class: "room" }, room || "Other"));
+    for (const n of nodes.filter((x) => (x.location || "") === room)) grid.append(renderCard(n));
+  }
+}
+
+function renderStatus() {
+  if (!status) return;
+  const c = status.controller;
+  const pill = $("ctrlPill");
+  const cls = c.state === "ready" ? "ok" : c.state === "starting" ? "warn" : "bad";
+  // a controller backup turns the radio off for a few seconds: adding or removing must wait
+  const nvmBusy = (c.nvm_backup || {}).state === "running";
+  pill.replaceChildren(el("span", { class: "dot " + (cls === "ok" && nvmBusy ? "warn" : cls) }),
+    el("span", null, c.state === "ready" ? (nvmBusy ? `${c.nvm_backup.op === "restore" ? "Restoring" : "Backing up"} controller…` : "Stick ready")
+      : c.state === "disconnected" ? "Stick disconnected" : "Stick " + c.state));
+  $("netPill").textContent = c.home_id ? `Home ${c.home_id} · ${c.region_name}` : "";
+  const inclBusy = ["including", "adding", "stopping", "excluding"].includes(c.inclusion);
+  for (const id of ["btnInclude", "btnExclude"]) {
+    $(id).disabled = c.state !== "ready" || nvmBusy || inclBusy;
+    $(id).title = nvmBusy ? "Backing up the controller (radio off): try again in a few seconds"
+      : inclBusy ? "Adding or removing a device: finish or stop that first" : "";
+  }
+  if (nvmBusy && !renderStatus.timer) {
+    renderStatus.timer = setTimeout(() => { renderStatus.timer = null; refreshStatus(); }, 2000);
+  }
+
+  const incl = c.inclusion;
+  const banner = $("banner");
+  const active = ["including", "adding", "stopping", "excluding"].includes(incl);
+  if (active) {
+    inclusionSeen = incl === "excluding" ? "exclude" : "include";
+    inclusionHint = null;
+  } else if (inclusionSeen) {
+    const res = c.inclusion_result;
+    if (inclusionSeen === "include" && INCLUSION_HINTS[res]) inclusionHint = res;
+    else if (inclusionSeen === "exclude" && res === "removed" && retryAfterExclude) inclusionHint = "removed";
+    else if (inclusionSeen === "exclude" && INCLUSION_HINTS["exclude_" + res]) inclusionHint = "exclude_" + res;
+    // a "Remove device first" that failed and is retried still leads back to adding
+    if (!(inclusionSeen === "exclude" && inclusionHint && inclusionHint.startsWith("exclude_"))) retryAfterExclude = false;
+    inclusionSeen = null;
+  }
+  banner.classList.toggle("warn", !active && !!inclusionHint && inclusionHint !== "removed");
+  $("bannerExclude").style.display = "none";
+  $("bannerRetry").style.display = "none";
+  $("bannerStop").style.display = "";
+  $("bannerStop").textContent = "Stop";
+  if (active) {
+    // the controller's deadline (it restarts when the stick is ready or finds a device)
+    if (typeof c.inclusion_left_s === "number" && c.inclusion_left_s !== renderStatus.lastLeft) {
+      renderStatus.lastLeft = c.inclusion_left_s;
+      inclusionDeadline = Date.now() + c.inclusion_left_s * 1000;
+    }
+    if (!inclusionDeadline) inclusionDeadline = Date.now() + 60000;
+    banner.classList.add("show");
+    const left = Math.max(0, Math.round((inclusionDeadline - Date.now()) / 1000));
+    if (incl === "excluding") {
+      $("bannerIcon").textContent = "🗑";
+      $("bannerTitle").textContent = "Remove device: press the button on the device now";
+      $("bannerText").textContent = `Exclusion mode · ${left}s left. Also resets devices from another network.`;
+    } else if (incl === "adding" || incl === "stopping") {
+      // stopping now would leave the device half added: no Stop button
+      $("bannerIcon").textContent = "⏳";
+      $("bannerTitle").textContent = incl === "adding" ? "Device found, adding it…" : "Finishing adding the device…";
+      $("bannerText").textContent = "Keep the device close and powered.";
+      $("bannerStop").style.display = "none";
+    } else {
+      $("bannerIcon").textContent = "📡";
+      $("bannerTitle").textContent = "Add device: put it in inclusion mode now";
+      $("bannerText").textContent = `Usually by pressing its button (check the manual). Only Z-Wave devices work: ` +
+        `Wi-Fi cameras and plugs can't be added here · ${left}s left`;
+    }
+  } else if (inclusionHint) {
+    const h = INCLUSION_HINTS[inclusionHint];
+    banner.classList.add("show");
+    $("bannerIcon").textContent = h.icon;
+    $("bannerTitle").textContent = h.title;
+    $("bannerText").textContent = h.text;
+    $("bannerExclude").style.display = h.exclude ? "" : "none";
+    $("bannerRetry").style.display = h.retry ? "" : "none";
+    bannerRetryMode = h.retry || "include";
+    $("bannerStop").textContent = "Dismiss";
+    inclusionDeadline = 0;
+    renderStatus.lastLeft = undefined;
+  } else {
+    banner.classList.remove("show");
+    inclusionDeadline = 0;
+    renderStatus.lastLeft = undefined;
+  }
+}
+
+// retry: which mode “Try again” starts
+const NOT_PRIMARY = { icon: "⛔", title: "This stick can't add or remove devices", exclude: false, retry: false,
+  text: "It is not the primary controller of its Z-Wave network (it was added to another network as a " +
+        "secondary controller). Restore a backup of its own network or reset the stick to use it here." };
+const INCLUSION_HINTS = {
+  timeout: { icon: "⚠️", title: "No device answered", exclude: true, retry: "include",
+    text: "If it was paired with another hub or controller before, it ignores Add device: use “Remove device first” " +
+          "(it also resets devices from another network), then try again. Keep it within a few metres of the stick, " +
+          "and check its manual for the inclusion button sequence (often 3 quick presses). Only Z-Wave devices " +
+          "for this stick's region can be added: Wi-Fi or IP cameras and other non-Z-Wave devices never answer." },
+  failed: { icon: "⚠️", title: "Adding the device failed", exclude: true, retry: "include",
+    text: "Try again with the device close to the stick. If it was paired with another controller before, use " +
+          "“Remove device first”, then add it again." },
+  not_primary: NOT_PRIMARY,
+  removed: { icon: "✅", title: "Device removed: now add it again", exclude: false, retry: "include",
+    text: "Press “Try again”, then put the device in inclusion mode." },
+  exclude_timeout: { icon: "⚠️", title: "No device answered the remove request", exclude: false, retry: "exclude",
+    text: "Put the device in exclusion (or reset) mode as its manual says, often the same button sequence as for " +
+          "adding, with it close to the stick, then try again. Only Z-Wave devices answer." },
+  exclude_failed: { icon: "⚠️", title: "Removing the device failed", exclude: false, retry: "exclude",
+    text: "Try again with the device close to the stick, and press its button as soon as removal starts." },
+  exclude_not_primary: NOT_PRIMARY,
+};
+
+function fmtAge(s) {
+  if (s < 90) return s + "s ago";
+  if (s < 5400) return Math.round(s / 60) + " min ago";
+  if (s < 129600) return Math.round(s / 3600) + " h ago";
+  return Math.round(s / 86400) + " d ago";
+}
+
+function fmtUptime(s) {
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return (d ? d + "d " : "") + (h ? h + "h " : "") + m + "m";
+}
+
+const REGIONS = [[0, "Europe"], [1, "USA"], [9, "USA (Long Range)"], [11, "Europe (Long Range)"], [2, "Australia/NZ"],
+  [3, "Hong Kong"], [5, "India"], [6, "Israel"], [7, "Russia"], [8, "China"], [32, "Japan"], [33, "Korea"]];
+// A region the stick didn't report (255) or that isn't listed shows as such: never as the first entry,
+// which "Set region" would then send.
+function renderRegion(cur) {
+  const known = REGIONS.some(([v]) => v === cur);
+  const unknown = known ? [] : [el("option", { value: "", disabled: true }, cur === 255 ? "Region unknown" : `Unknown region (${cur})`)];
+  $("region").replaceChildren(...unknown, ...REGIONS.map(([v, n]) => el("option", { value: v }, n)));
+  $("region").value = known ? String(cur) : "";
+}
+
+function renderSettings() {
+  if (!status) return;
+  const c = status.controller, s = status.system || {};
+  const w = s.wifi || {};
+  $("sysInfo").textContent = `Firmware ${s.firmware || "?"} · up ${fmtUptime(s.uptime_s || 0)} · ` +
+    `heap ${Math.round((s.heap_internal || 0) / 1024)} KB · ` +
+    (w.connected ? `WiFi “${w.ssid}” ${w.ip} (${w.rssi} dBm)` : w.setup_ap ? `setup AP ${w.setup_ap_ssid}` : "WiFi offline");
+  const rows = [["State", c.state], ["Stick", `${c.version} (fw ${c.firmware}, mfr ${c.manufacturer_id})`],
+                ["Home ID", c.home_id], ["Controller node", c.node_id], ["Region", c.region_name],
+                ["Node IDs", c.node_id_bits + "-bit"], ["Devices", c.nodes],
+                ["Serial", `${c.serial_stats.tx_frames} tx / ${c.serial_stats.rx_frames} rx, ` +
+                           `${c.serial_stats.retransmits} retries, ${c.serial_stats.ack_timeouts + c.serial_stats.response_timeouts} timeouts`]];
+  $("ctrlTable").replaceChildren(...rows.map(([k, v]) => el("tr", null, el("th", null, k), el("td", null, v))));
+  const hl = c.heal || {};
+  $("healState").textContent = hl.paused ? `heal paused while adding/removing a device or backing up (${hl.done} done)` :
+    hl.running ? `healing node ${hl.node}… (${hl.done} done, ${hl.failed} failed)` :
+    (hl.done || hl.failed) ? `last heal: ${hl.done} updated, ${hl.failed} failed` : "";
+  $("btnHeal").disabled = !!hl.running;
+  const nb = c.nvm_backup || { state: "idle" };
+  const restoring = nb.op === "restore";
+  $("backupState").textContent =
+    nb.state === "running" ? `${restoring ? "writing" : "reading"}… ${nb.size ? Math.round(100 * nb.read / nb.size) : 0}%` :
+    nb.state === "done" ? (restoring ? "restored: controller restarted" : `${Math.round(nb.size / 1024)} KB ready`) :
+    nb.state === "failed" ? `${restoring ? "restore" : "backup"} failed: ` + (nb.error || "?") : "";
+  $("backupLink").style.display = nb.state === "done" && !restoring ? "" : "none";
+  $("btnBackup").disabled = $("btnRestore").disabled = nb.state === "running";
+  if (!renderSettings.savedLoaded || (renderSettings.nvmPrev === "running" && nb.state !== "running")) {
+    renderSettings.savedLoaded = true;
+    setTimeout(refreshSavedBackups, renderSettings.nvmPrev ? 2500 : 0); /* the device writes the file just after */
+  }
+  renderSettings.nvmPrev = nb.state;
+  if ((nb.state === "running" || hl.running) && !renderSettings.timer) {
+    renderSettings.timer = setTimeout(() => { renderSettings.timer = null; refreshStatus(); }, 700);
+  }
+  if (document.activeElement !== $("region")) renderRegion(c.region);
+  if (!$("wifiSsid").value && w.ssid) $("wifiSsid").value = w.ssid;
+  const tm = s.time || {};
+  $("timeState").textContent = tm.synced ? `(now ${tm.local})` : "(clock not synced yet: needs WiFi internet access)";
+  if (!renderSettings.tzLoaded && tm.tz) {
+    renderSettings.tzLoaded = true;
+    let tz = tm.tz, hint = "";
+    if (tz === "UTC0") {
+      const guess = TZ_BY_IANA[Intl.DateTimeFormat().resolvedOptions().timeZone || ""];
+      if (guess) { tz = guess; hint = " (suggested from this browser: save to use it)"; }
+    }
+    $("tzSel").value = TZ_PRESETS.some((z) => z[1] === tz) ? tz : "custom";
+    $("tzCustom").value = tz;
+    if (hint) $("timeState").textContent += hint;
+  }
+  const m = s.mqtt || {};
+  $("mqttState").textContent = !m.configured ? "(off)" : m.connected ? `(connected · ${m.published} sent)` :
+    m.error ? `(not connected: ${m.error})` : "(not connected)";
+  if (!renderSettings.mqttLoaded && s.mqtt) {
+    renderSettings.mqttLoaded = true;
+    $("mqttUri").value = m.uri || ""; $("mqttUser").value = m.user || "";
+    $("mqttPrefix").value = m.prefix || "zwave"; $("mqttDisc").checked = m.discovery !== false;
+  }
+}
+
+/* ---------- node details ---------- */
+
+function openNode(id) {
+  openNodeId = id;
+  $("nodeModal").classList.add("show");
+  loadNodeDetail();
+}
+
+async function loadNodeDetail() {
+  if (openNodeId === null) return;
+  let n;
+  // only a removed node closes the dialog: a network hiccup must not lose what was typed
+  try { n = await api("GET", "/api/nodes/" + openNodeId); } catch (e) { if (e.status === 404) closeModals(); return; }
+  if (openNodeId === null) return;
+  const hasAssoc = (n.command_classes || []).some((x) => x.id === 0x85 || x.id === 0x8e);
+  let assoc = null;
+  if (hasAssoc) { try { assoc = await api("GET", `/api/nodes/${n.id}/associations`); } catch (e) { assoc = null; } }
+  if (openNodeId === null) return;
+  const dlg = $("nodeDialog");
+  // Don't re-render under a field being typed in. A clicked button keeps the focus too: that must
+  // not stop the refresh (the report a "Get" asked for has to show up under Values).
+  const ae = document.activeElement;
+  if (ae && dlg.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return;
+  const nameIn = el("input", { type: "text", value: n.name, placeholder: "Node " + n.id, maxlength: 31 });
+  const locIn = el("input", { type: "text", value: n.location, placeholder: "e.g. Kitchen", maxlength: 31 });
+  const values = n.values.map((v) => el("tr", null,
+    el("td", null, v.label + epSuffix(v, n)), el("td", null, v.display),
+    el("td", { class: "muted" }, v.cc_name), el("td", { class: "muted" }, v.restored ? "before reboot" : fmtAge(v.age_s))));
+  const ccs = (n.command_classes || []).map((c) => el("span", { class: "badge", title: "0x" + c.id.toString(16) },
+    `${c.name} v${c.version || "?"}`));
+  const pNum = el("input", { type: "number", min: 1, max: 255, placeholder: "param #" });
+  const pSize = el("select", null, el("option", { value: 1 }, "1 byte"), el("option", { value: 2 }, "2 bytes"), el("option", { value: 4 }, "4 bytes"));
+  const pVal = el("input", { type: "number", placeholder: "value" });
+  const rawIn = el("input", { type: "text", placeholder: "hex, e.g. 2502" });
+  const rawEp = el("input", { type: "number", min: 0, max: 8, value: 0, style: "width:70px" });
+  // Typed-in fields survive the re-render (same node): the parameter number after "Get", a name
+  // edited but not saved yet.
+  const prev = detailInputs && detailInputs.id === n.id ? detailInputs : null;
+  if (prev) {
+    for (const k of ["pNum", "pSize", "pVal", "rawIn", "rawEp"]) ({ pNum, pSize, pVal, rawIn, rawEp })[k].value = prev[k].value;
+    if (prev.nameIn.value !== prev.name) nameIn.value = prev.nameIn.value;
+    if (prev.locIn.value !== prev.location) locIn.value = prev.locIn.value;
+  }
+  detailInputs = { id: n.id, name: n.name, location: n.location, nameIn, locIn, pNum, pSize, pVal, rawIn, rawEp };
+
+  dlg.replaceChildren(
+    el("button", { class: "close", onclick: closeModals }, "✕"),
+    el("h3", null, nodeTitle(n)),
+    el("div", { class: "muted" }, `Node ${n.id} · ${n.device_class} · ${n.status} · ${n.state}` +
+      (n.interview_stage ? ` (${n.interview_stage})` : "") + (n.sleeping ? ` · battery device, wakes every ${n.wakeup_interval}s` : "")),
+    el("h4", null, "Name"),
+    el("div", { class: "form" }, el("label", null, "Name"), nameIn, el("label", null, "Location"), locIn),
+    el("div", { class: "actions" }, el("button", { class: "primary", onclick: () =>
+      action("POST", `/api/nodes/${n.id}/name`, { name: nameIn.value, location: locIn.value }, "Saved").then(() => nameIn.blur()) }, "Save name")),
+    el("h4", null, "Values"),
+    values.length ? el("table", null, values) : el("div", { class: "muted" }, "No values reported yet."),
+    el("h4", null, "Device"),
+    el("table", null,
+      el("tr", null, el("th", null, "Manufacturer / product"), el("td", null, `${n.manufacturer && n.manufacturer !== n.manufacturer_id ? n.manufacturer + " (" + n.manufacturer_id + ")" : n.manufacturer_id} / ${n.product_type} / ${n.product_id}`)),
+      el("tr", null, el("th", null, "Firmware / protocol"), el("td", null, `${n.firmware} / ${n.protocol}`)),
+      el("tr", null, el("th", null, "Endpoints"), el("td", null, n.endpoints || "none")),
+      el("tr", null, el("th", null, "Last seen"), el("td", null, n.last_seen_s >= 0 ? n.last_seen_s + "s ago" : "never")),
+      n.radio ? el("tr", null, el("th", null, "Radio"), el("td", null,
+        `sent ${n.radio.tx_ok}` + (n.radio.tx_failed ? ` (${n.radio.tx_failed} failed)` : "") + ` · received ${n.radio.rx}` +
+        (n.radio.last_tx_ms !== undefined ? ` · last send ${n.radio.last_tx_ms} ms` : "") +
+        (n.radio.rssi_dbm !== undefined ? ` · signal ${n.radio.rssi_dbm} dBm` : ""))) : ""),
+    el("div", { style: "display:flex;flex-wrap:wrap;gap:4px;margin-top:8px" }, ccs),
+    hasAssoc ? el("h4", null, "Associations") : "",
+    hasAssoc ? assocSection(n, assoc) : "",
+    el("h4", null, "Configuration parameter"),
+    el("div", { class: "actions" }, pNum, pSize, pVal, el("button", { onclick: () => {
+      if (!pNum.value || pVal.value === "") return toast("Enter parameter and value");
+      action("POST", `/api/nodes/${n.id}/set`, { cc: CC.CONFIGURATION, prop: Number(pNum.value), size: Number(pSize.value), value: Number(pVal.value) }, "Sent");
+    } }, "Set"), el("button", { title: "Read the parameter: it appears under Values", onclick: () => {
+      const num = Number(pNum.value);
+      if (!(num >= 1 && num <= 255)) return toast("Enter a parameter number");
+      action("POST", `/api/nodes/${n.id}/raw`, { data: "7005" + num.toString(16).padStart(2, "0"), ep: 0 },
+             n.sleeping ? "Will read when the device wakes up" : "Reading…");
+    } }, "Get")),
+    el("h4", null, "Raw command"),
+    el("div", { class: "actions" }, rawIn, el("span", { class: "muted" }, "ep"), rawEp, el("button", { onclick: () =>
+      action("POST", `/api/nodes/${n.id}/raw`, { data: rawIn.value, ep: Number(rawEp.value) }, "Sent") }, "Send")),
+    el("h4", null, "Maintenance"),
+    el("div", { class: "actions" },
+      el("button", { onclick: () => action("POST", `/api/nodes/${n.id}/refresh`, undefined, "Refreshing values") }, "Refresh values"),
+      el("button", { onclick: () => action("POST", `/api/nodes/${n.id}/ping`, undefined, "Ping sent") }, "Ping"),
+      el("button", { onclick: () => action("POST", `/api/nodes/${n.id}/interview`, undefined, "Re-interview started") }, "Re-interview"),
+      (n.command_classes || []).some((x) => x.id === 0x87 && x.version >= 3)
+        ? el("button", { onclick: () => action("POST", `/api/nodes/${n.id}/identify`, undefined, "Look for the blinking device") }, "Identify") : "",
+      n.sleeping ? "" : el("button", { title: "Rediscover this device's neighbors (fixes routes after moving it)",
+                                       onclick: () => action("POST", `/api/nodes/${n.id}/heal`, undefined, "Updating neighbors…") }, "Heal"),
+      el("button", { class: "danger", onclick: () => {
+        if (confirm(`Remove node ${n.id} as failed? Only works if the device is dead/unreachable. ` +
+                    `To remove a working device use “Remove device” and press its button.`)) {
+          action("POST", `/api/nodes/${n.id}/remove-failed`, undefined, "Removal requested");
+        }
+      } }, "Remove failed node")));
+}
+
+function ctrlNodeId() { return (status && status.controller && status.controller.node_id) || 1; }
+function assocTarget(m, n) {
+  if (m.node === ctrlNodeId() && !m.ep) return "Controller";
+  const t = nodes.find((x) => x.id === m.node);
+  return (t ? nodeTitle(t) : "Node " + m.node) + (m.ep ? " · ep " + m.ep : "");
+}
+
+// Which devices this node controls directly (group 1, Lifeline, reports to the controller).
+function assocSection(n, a) {
+  const read = el("button", { onclick: () => action("POST", `/api/nodes/${n.id}/associations/refresh`, undefined,
+    n.sleeping ? "Will read when the device wakes up" : "Reading associations…") }, a && a.items.some((g) => g.valid) ? "Re-read" : "Read associations");
+  if (!a || !a.items.length || !a.items.some((g) => g.valid)) {
+    return el("div", null, el("div", { class: "muted" }, "Not read yet."), el("div", { class: "actions" }, read));
+  }
+  const rows = a.items.map((g) => el("tr", null,
+    el("td", null, `${g.group}${g.name ? " · " + g.name : ""}`),
+    el("td", null, g.valid ? (g.members.length ? g.members.map((m) => el("span", { class: "badge" }, assocTarget(m, n), " ",
+      el("a", { href: "#", title: "Remove", onclick: (ev) => {
+        ev.preventDefault();
+        if (g.group === 1 && m.node === ctrlNodeId() && !confirm("Removing the controller from the Lifeline stops this device's status reports. Remove?")) return;
+        action("POST", `/api/nodes/${n.id}/associations/remove`, { group: g.group, node: m.node, ep: m.ep, mc: m.mc }, "Removing…");
+      } }, "✕"))) : el("span", { class: "muted" }, "empty")) : el("span", { class: "muted" }, "…")),
+    el("td", { class: "muted" }, g.valid ? `${g.members.length}/${g.max}` : "")));
+  const grp = el("select", null, a.items.map((g) => el("option", { value: g.group }, `Group ${g.group}${g.name ? " · " + g.name : ""}`)));
+  const tgt = el("select", null, el("option", { value: ctrlNodeId() }, "Controller"),
+    nodes.filter((x) => x.id !== n.id && x.id !== ctrlNodeId() && x.id <= 232).map((x) => el("option", { value: x.id }, nodeTitle(x))));
+  const ep = el("input", { type: "number", min: 0, max: 127, value: 0, style: "width:70px", title: "endpoint (0 = whole device)" });
+  return el("div", null,
+    el("table", null, rows),
+    el("div", { class: "actions" }, grp, tgt, a.multi_channel ? el("span", { class: "muted" }, "ep") : "", a.multi_channel ? ep : "",
+      el("button", { class: "primary", onclick: () => action("POST", `/api/nodes/${n.id}/associations/add`,
+        { group: Number(grp.value), node: Number(tgt.value), ep: a.multi_channel ? Number(ep.value) : 0 }, "Adding…") }, "Add"),
+      read),
+    n.sleeping ? el("div", { class: "muted" }, "Battery device: changes apply when it wakes up.") : "");
+}
+
+function closeModals() {
+  openNodeId = null;
+  detailInputs = null;
+  document.querySelectorAll(".modal").forEach((m) => m.classList.remove("show"));
+}
+
+/* ---------- events ---------- */
+
+// Events carry the controller's uptime (t): show them at their own time, not when this page
+// happened to load them (the first poll brings older events too).
+function eventTime(e) {
+  const up = status && status.system && status.system.uptime_s;
+  const now = Date.now();
+  if (typeof e.t !== "number" || typeof up !== "number" || !statusAt) return now;
+  return Math.min(now, statusAt - (up - e.t) * 1000);
+}
+
+function appendEvents(evts) {
+  const log = $("log");
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 30;
+  for (const e of evts) {
+    const who = e.node ? `node ${e.node}: ` : "";
+    const text = e.text.startsWith("node " + e.node) ? e.text : who + e.text;
+    log.append(el("div", null, el("span", { class: "t" }, new Date(eventTime(e)).toLocaleTimeString() + "  "), text));
+  }
+  while (log.childNodes.length > 300) log.removeChild(log.firstChild);
+  if (atBottom) log.scrollTop = log.scrollHeight;
+}
+
+/* ---------- polling ---------- */
+
+async function refreshNodes() {
+  try {
+    nodes = await api("GET", "/api/nodes");
+    renderNodes();
+  } catch (e) { /* offline: keep last view */ }
+}
+
+async function refreshStatus() {
+  try {
+    status = await api("GET", "/api/status");
+    statusAt = Date.now();
+    const tm = (status.system || {}).time;
+    if (tm && !tm.synced && !refreshStatus.sentTime) {
+      // no internet time (yet): lend the device this browser's clock for timed automations
+      refreshStatus.sentTime = true;
+      api("POST", "/api/system/time", { epoch: Math.floor(Date.now() / 1000) }).catch(() => {});
+    }
+    renderStatus();
+    if ($("settingsModal").classList.contains("show")) renderSettings();
+  } catch (e) {
+    $("ctrlPill").replaceChildren(el("span", { class: "dot bad" }), el("span", null, "ESP32 offline"));
+  }
+}
+
+async function pollEvents() {
+  try {
+    const r = await api("GET", "/api/events?since=" + eventSeq);
+    if (r.events.length) {
+      const first = eventSeq === 0;
+      eventSeq = r.next;
+      appendEvents(first ? r.events.slice(-60) : r.events);
+      if (!first) {
+        scheduleRefresh(150);
+        if (r.events.some((e) => e.type === "inclusion" || e.type === "controller")) refreshStatus();
+      }
+    } else {
+      eventSeq = r.next;
+    }
+  } catch (e) { /* ignore */ }
+}
+
+function scheduleRefresh(ms) {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    refreshNodes();
+    refreshStatus();
+    if (openNodeId !== null) loadNodeDetail();
+  }, ms);
+}
+
+/* ---------- wiring ---------- */
+
+async function startInclusion(kind) {
+  inclusionDeadline = Date.now() + 60000;
+  renderStatus.lastLeft = undefined;
+  inclusionHint = null;
+  if (await action("POST", kind === "include" ? "/api/inclusion/start" : "/api/exclusion/start")) inclusionSeen = kind;
+  refreshStatus();
+}
+$("btnInclude").addEventListener("click", () => startInclusion("include"));
+$("btnExclude").addEventListener("click", () => { retryAfterExclude = false; startInclusion("exclude"); });
+$("bannerRetry").addEventListener("click", () => startInclusion(bannerRetryMode));
+$("bannerExclude").addEventListener("click", () => { retryAfterExclude = true; startInclusion("exclude"); });
+$("bannerStop").addEventListener("click", async () => {
+  if (inclusionHint && !["including", "adding", "stopping", "excluding"].includes(status && status.controller.inclusion)) {
+    inclusionHint = null; // dismiss
+    renderStatus();
+    return;
+  }
+  await action("POST", "/api/inclusion/stop");
+  refreshStatus();
+});
+$("btnSettings").addEventListener("click", () => {
+  $("settingsModal").classList.add("show");
+  renderSettings();
+});
+document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", closeModals));
+document.querySelectorAll(".modal").forEach((m) => m.addEventListener("click", (e) => { if (e.target === m) closeModals(); }));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModals(); });
+
+$("btnRegion").addEventListener("click", () => {
+  const r = REGIONS.find(([v]) => String(v) === String($("region").value));
+  if (!r) return toast("Choose a region first");
+  if (confirm(`Change the RF region to ${r[1]}? Devices only work in the region they were made for: ` +
+              "devices made for another region stop responding.")) {
+    action("POST", "/api/controller/region", { region: r[0] }, "Region set, stick restarting");
+  }
+});
+$("btnMqtt").addEventListener("click", async () => {
+  const body = { uri: $("mqttUri").value.trim(), user: $("mqttUser").value.trim(),
+                 prefix: $("mqttPrefix").value.trim() || "zwave", discovery: $("mqttDisc").checked };
+  if ($("mqttPass").value) body.password = $("mqttPass").value;
+  if (await action("POST", "/api/system/mqtt", body, body.uri ? "MQTT saved, connecting…" : "MQTT turned off")) {
+    $("mqttPass").value = "";
+    setTimeout(refreshStatus, 1500);
+  }
+});
+const TZ_PRESETS = [
+  ["US Eastern", "EST5EDT,M3.2.0,M11.1.0"], ["US Central", "CST6CDT,M3.2.0,M11.1.0"],
+  ["US Mountain", "MST7MDT,M3.2.0,M11.1.0"], ["Arizona", "MST7"], ["US Pacific", "PST8PDT,M3.2.0,M11.1.0"],
+  ["Alaska", "AKST9AKDT,M3.2.0,M11.1.0"], ["Hawaii", "HST10"], ["UK / Ireland", "GMT0BST,M3.5.0/1,M10.5.0"],
+  ["Central Europe", "CET-1CEST,M3.5.0,M10.5.0/3"], ["Eastern Europe", "EET-2EEST,M3.5.0/3,M10.5.0/4"],
+  ["Australia East", "AEST-10AEDT,M10.1.0,M4.1.0/3"], ["UTC", "UTC0"]];
+const TZ_BY_IANA = {
+  "America/New_York": TZ_PRESETS[0][1], "America/Detroit": TZ_PRESETS[0][1], "America/Toronto": TZ_PRESETS[0][1],
+  "America/Indiana/Indianapolis": TZ_PRESETS[0][1], "America/Kentucky/Louisville": TZ_PRESETS[0][1],
+  "America/Chicago": TZ_PRESETS[1][1], "America/Winnipeg": TZ_PRESETS[1][1], "America/Denver": TZ_PRESETS[2][1],
+  "America/Edmonton": TZ_PRESETS[2][1], "America/Boise": TZ_PRESETS[2][1], "America/Phoenix": TZ_PRESETS[3][1],
+  "America/Los_Angeles": TZ_PRESETS[4][1], "America/Vancouver": TZ_PRESETS[4][1], "America/Anchorage": TZ_PRESETS[5][1],
+  "Pacific/Honolulu": TZ_PRESETS[6][1], "Europe/London": TZ_PRESETS[7][1], "Europe/Dublin": TZ_PRESETS[7][1],
+  "Europe/Berlin": TZ_PRESETS[8][1], "Europe/Paris": TZ_PRESETS[8][1], "Europe/Amsterdam": TZ_PRESETS[8][1],
+  "Europe/Madrid": TZ_PRESETS[8][1], "Europe/Rome": TZ_PRESETS[8][1], "Europe/Vienna": TZ_PRESETS[8][1],
+  "Europe/Stockholm": TZ_PRESETS[8][1], "Europe/Warsaw": TZ_PRESETS[8][1], "Europe/Zurich": TZ_PRESETS[8][1],
+  "Europe/Helsinki": TZ_PRESETS[9][1], "Europe/Athens": TZ_PRESETS[9][1], "Australia/Sydney": TZ_PRESETS[10][1],
+  "Australia/Melbourne": TZ_PRESETS[10][1], "UTC": "UTC0" };
+$("tzSel").replaceChildren(...TZ_PRESETS.map(([n, v]) => el("option", { value: v }, n)), el("option", { value: "custom" }, "Other (POSIX TZ)"));
+$("tzSel").addEventListener("change", () => { if ($("tzSel").value !== "custom") $("tzCustom").value = $("tzSel").value; });
+$("btnTz").addEventListener("click", async () => {
+  let tz = $("tzCustom").value.trim();
+  if (!tz) return toast("Enter a time zone");
+  if (TZ_BY_IANA[tz]) tz = TZ_BY_IANA[tz]; // "Europe/Berlin" -> its POSIX rule (the ESP only understands those)
+  else if (tz.includes("/") && !/[0-9]/.test(tz)) return toast("Use a POSIX TZ string (e.g. CET-1CEST,M3.5.0,M10.5.0/3) or pick a preset");
+  if (await action("POST", "/api/system/time", { tz }, "Time zone saved")) refreshStatus();
+});
+$("btnHeal").addEventListener("click", async () => {
+  if (await action("POST", "/api/network/heal", undefined, "Network heal started")) refreshStatus();
+});
+$("btnBackup").addEventListener("click", async () => {
+  if (await action("POST", "/api/controller/nvm-backup", undefined, "Backup started")) refreshStatus();
+});
+$("btnSoftReset").addEventListener("click", () => action("POST", "/api/controller/soft-reset", undefined, "Stick restarting"));
+$("btnWifi").addEventListener("click", () => {
+  const ssid = $("wifiSsid").value.trim(), password = $("wifiPass").value;
+  if (!ssid) return toast("Enter the WiFi network name");
+  // a wrong password reboots the ESP32 off the network, onto its setup AP
+  if (password.length > 0 && password.length < 8) return toast("WiFi password must be 8–63 characters");
+  if (!password && !confirm(`Save “${ssid}” with no password (an open network)? If the network has a password, ` +
+                            "the ESP32 can't join it after the reboot and opens its setup AP instead.")) return;
+  if (confirm(`Save WiFi “${ssid}” and reboot? Afterwards open http://espdomo.local or the address shown on the serial console.`)) {
+    action("POST", "/api/system/wifi", { ssid, password }, "Saved, rebooting…");
+  }
+});
+$("btnWebPass").addEventListener("click", () =>
+  action("POST", "/api/system/password", { password: $("webPass").value }, $("webPass").value ? "Password set (user: admin)" : "Password removed"));
+$("btnReboot").addEventListener("click", () => {
+  if (confirm("Reboot the ESP32?")) action("POST", "/api/system/reboot", undefined, "Rebooting…");
+});
+$("btnImport").addEventListener("click", async () => {
+  const f = $("importFile").files[0];
+  if (!f) return toast("Choose an export file (.json) first");
+  let data;
+  try { data = JSON.parse(await f.text()); } catch (e) { return toast("That isn't an export file"); }
+  if (!confirm(`Import ${(data.nodes || []).length} name(s) and ${(data.rules || []).length} automation(s)? ` +
+               "The automations replace the current ones.")) return;
+  let r = null;
+  try { r = await api("POST", "/api/import", data); } catch (e) {
+    if (!/another Z-Wave network/.test(e.message)) return toast("Import failed: " + e.message);
+    if (!confirm("This file is from another Z-Wave network: node numbers may mean other devices. Import anyway?")) return;
+    try { r = await api("POST", "/api/import", Object.assign({}, data, { force: true })); } catch (e2) { return toast("Import failed: " + e2.message); }
+  }
+  toast(`Imported ${r.names} name(s), ${r.rules} automation(s)` + (r.skipped_nodes ? `, ${r.skipped_nodes} unknown node(s) skipped` : ""));
+  refreshNodes().then(refreshRules);
+});
+async function refreshSavedBackups() {
+  let r;
+  try { r = await api("GET", "/api/backups"); } catch (e) { return; }
+  $("savedHead").style.display = r.available ? "" : "none";
+  const home = status && status.controller.home_id;
+  // this network's backups first (newest first, as the device lists them), then other networks
+  const list = (r.backups || []).slice().sort((a, b) => (b.home_id === home) - (a.home_id === home));
+  const warn = r.last_error ? [el("div", { class: "muted" }, "⚠️ " + r.last_error + ": it is tried again later")] : [];
+  $("savedBackups").replaceChildren(...warn, ...list.map((b) => el("div", { class: "actions saved" },
+    el("span", null, (b.time ? new Date(b.time * 1000).toLocaleString() : `#${b.seq}`) +
+      ` · ${Math.round(b.size / 1024)} KB` + (b.home_id !== home ? ` · network ${b.home_id}` : "")),
+    el("a", { href: "/api/backups/" + b.name, download: b.name }, "Download"),
+    el("button", { class: "danger", onclick: () => restoreSaved(b) }, "Restore…"),
+    el("button", { onclick: () => deleteSaved(b) }, "Delete"))));
+  if (!list.length && r.available) $("savedBackups").replaceChildren(...warn, el("div", { class: "muted" }, "none yet"));
+}
+async function restoreSaved(b) {
+  if (!confirm(`Write saved backup ${b.name} (${Math.round(b.size / 1024)} KB) to the Z-Wave stick?\n\n` +
+               "This REPLACES the stick's network (devices, home ID) with the backup's. " +
+               "The controller restarts afterwards.")) return;
+  if (await action("POST", `/api/backups/${b.name}/restore`, undefined, "Restoring…")) refreshStatus();
+}
+async function deleteSaved(b) {
+  if (!confirm(`Delete saved backup ${b.name}?`)) return;
+  if (await action("POST", `/api/backups/${b.name}/delete`, undefined, "Deleted")) refreshSavedBackups();
+}
+$("btnRestore").addEventListener("click", async () => {
+  const f = $("restoreFile").files[0];
+  if (!f) return toast("Choose a backup file (.bin) first");
+  if (!confirm(`Write ${f.name} (${Math.round(f.size / 1024)} KB) to the Z-Wave stick?\n\n` +
+               "This REPLACES the stick's network (devices, home ID) with the backup's. Only use a backup " +
+               "made from a stick with the same firmware version. The controller restarts afterwards.")) return;
+  $("btnRestore").disabled = true;
+  try {
+    const r = await fetch("/api/controller/nvm-restore", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "HTTP " + r.status);
+    toast("Restoring…");
+    refreshStatus();
+  } catch (e) {
+    toast("Restore failed: " + e.message);
+    $("btnRestore").disabled = false;
+  }
+});
+$("btnFullDownload").addEventListener("click", async () => {
+  try {
+    const r = await fetch("/api/backup/full");
+    if (!r.ok) throw new Error(((await r.json().catch(() => null)) || {}).error || "HTTP " + r.status);
+    const blob = await r.blob();
+    const m = (r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+    const a = el("a", { href: URL.createObjectURL(blob), download: m ? m[1] : "espdomo-full.json" });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  } catch (e) {
+    toast("Full backup failed: " + e.message);
+  }
+});
+$("btnFullRestore").addEventListener("click", async () => {
+  const f = $("fullFile").files[0];
+  if (!f) return toast("Choose a full backup file (.json) first");
+  if (!confirm(`Restore everything from ${f.name}?\n\n` +
+               "This REPLACES the stick's network (devices, home ID) with the backup's, and the device names, " +
+               "rooms, automations, time zone and MQTT settings with the file's. The stick must run the same " +
+               "Z-Wave firmware version as the one the backup was taken from. The controller restarts afterwards.")) return;
+  $("btnFullRestore").disabled = true;
+  try {
+    const r = await fetch("/api/backup/full/restore", { method: "POST", headers: { "Content-Type": "application/json" }, body: await f.text() });
+    if (!r.ok) throw new Error(((await r.json().catch(() => null)) || {}).error || "HTTP " + r.status);
+    toast("Restoring…");
+    refreshStatus();
+  } catch (e) {
+    toast("Restore failed: " + e.message);
+  } finally {
+    $("btnFullRestore").disabled = false;
+  }
+});
+$("btnOta").addEventListener("click", async () => {
+  const f = $("otaFile").files[0];
+  if (!f) return toast("Choose espdomo.bin first");
+  if (!confirm(`Install ${f.name} (${Math.round(f.size / 1024)} KB)? The ESP32 reboots afterwards.`)) return;
+  $("otaStatus").textContent = "Uploading…";
+  $("btnOta").disabled = true;
+  try {
+    const r = await fetch("/api/system/ota", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f });
+    if (!r.ok) throw new Error(await r.text());
+    $("otaStatus").textContent = "Installed. Rebooting…";
+    setTimeout(() => location.reload(), 15000);
+  } catch (e) {
+    $("otaStatus").textContent = "Failed: " + e.message;
+  } finally {
+    $("btnOta").disabled = false;
+  }
+});
+
+
+/* ---------- automations ---------- */
+
+let rules = [];
+let editRuleId = 0, editRuleEnabled = true;
+const OPS = { eq: "is", ne: "is not", gt: "is above", lt: "is below", ge: "is at least", le: "is at most", changes: "changes" };
+
+function nodeById(id) { return nodes.find((n) => n.id === id); }
+// prop2 tells apart values of one prop: a meter's W, V and kWh, a v1 alarm's types
+function valueKey(v) { return `${v.ep}:${v.cc}:${v.prop}:${v.prop2 || 0}`; }
+// prop2 undefined: any (rules from before prop2, actions)
+function findValue(n, ep, cc, prop, prop2) {
+  return n && n.values.find((v) => v.ep === ep && v.cc === cc && v.prop === prop && (prop2 === undefined || (v.prop2 || 0) === prop2));
+}
+function valueName(n, ep, cc, prop, prop2) {
+  const v = findValue(n, ep, cc, prop, prop2);
+  return v ? v.label + epSuffix(v, n) : `CC 0x${cc.toString(16)} prop ${prop}` + (prop2 ? `/${prop2}` : "") + (ep ? ` ep ${ep}` : "");
+}
+// the select key for a rule's trigger or action
+function ruleValueKey(n, x) {
+  const v = x.prop2 === undefined ? findValue(n, x.ep, x.cc, x.prop) : null;
+  return `${x.ep}:${x.cc}:${x.prop}:${x.prop2 !== undefined ? x.prop2 : v ? v.prop2 || 0 : 0}`;
+}
+// Action values the API takes in raw form: thermostat setpoints in tenths, RGB as 0xRRGGBB.
+function actionScale(cc) { return cc === CC.THERMOSTAT_SETPOINT ? 10 : 1; }
+// Triggers compare the raw number: say which number means what for values shown as words.
+function triggerHint(v) {
+  if (!v) return "";
+  if (v.cc === CC.NOTIFICATION) {
+    if (v.prop === 6) return "22 = door open, 23 = door closed, 0 = idle";
+    if (v.prop === 7) return "8 (or 7) = motion, 3 = tampered, 0 = idle";
+    if (v.prop === 5) return "2 (or 1) = leak detected, 0 = idle";
+    if (v.prop === 1) return "2 (or 1) = smoke detected, 0 = idle";
+    return "0 = idle, other numbers = the device's event code";
+  }
+  if (v.cc === CC.SENSOR_BINARY) return "1 = triggered, 0 = idle";
+  if (v.cc === CC.SWITCH_BINARY) return "1 = on, 0 = off";
+  return "";
+}
+// Words for a trigger number (as the device list shows them), "" when there are none.
+function triggerWord(cc, prop, value) {
+  if (cc === CC.SENSOR_BINARY) return value ? "triggered" : "idle";
+  if (cc !== CC.NOTIFICATION) return "";
+  if (value === 0) return "idle";
+  if (prop === 6 && value === 22) return "door open";
+  if (prop === 6 && value === 23) return "door closed";
+  if (prop === 7 && (value === 7 || value === 8)) return "motion";
+  if (prop === 7 && (value === 3 || value === 9)) return "tampered";
+  if (prop === 5 && (value === 1 || value === 2)) return "leak detected";
+  if (prop === 1 && (value === 1 || value === 2)) return "smoke detected";
+  return "";
+}
+
+function actionHint(v) {
+  if (!v) return "";
+  if (v.cc === CC.SWITCH_BINARY) return "1 = on, 0 = off";
+  if (v.cc === CC.SWITCH_MULTILEVEL || v.cc === CC.BASIC) return "0–99 %, 255 = last level";
+  if (v.cc === CC.THERMOSTAT_MODE) return "0 off, 1 heat, 2 cool, 3 auto";
+  if (v.cc === CC.THERMOSTAT_SETPOINT) return v.unit;
+  if (v.cc === CC.COLOR) return v.prop === 255 ? "0xRRGGBB as a number, e.g. 16711680 = red" : "0–255";
+  return "";
+}
+
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+function daysText(days) {
+  const k = [...days].sort().join(",");
+  if (k === "0,1,2,3,4,5,6") return "every day";
+  if (k === "1,2,3,4,5") return "weekdays";
+  if (k === "0,6") return "weekends";
+  return "on " + days.map((d) => DAY_NAMES[d]).join(", ");
+}
+
+function winText(r) {
+  const w = r.only_between;
+  return w && w.length === 2 ? ` (only ${w[0]}–${w[1]})` : "";
+}
+
+function ruleText(r) {
+  const tn = nodeById(r.trigger.node), t = r.trigger;
+  const then = "set " + ruleActions(r).map((a) => {
+    const an = nodeById(a.node);
+    return `${an ? nodeTitle(an) : "node " + a.node} · ${valueName(an, a.ep, a.cc, a.prop)} to ${a.value / actionScale(a.cc)}`;
+  }).join(", ");
+  if (t.op === "time") return `At ${t.at} ${daysText(t.days)}${t.for_s ? ` +${t.for_s}s` : ""} → ${then}${winText(r)}`;
+  let when = `${tn ? nodeTitle(tn) : "node " + t.node} · ${valueName(tn, t.ep, t.cc, t.prop, t.prop2)} ${OPS[t.op] || t.op}`;
+  if (t.op !== "changes") {
+    const w = triggerWord(t.cc, t.prop, t.value);
+    when += " " + t.value + (w ? ` (${w})` : "");
+  }
+  if (t.for_s) when += ` for ${t.for_s}s`;
+  return `When ${when} → ${then}${winText(r)}`;
+}
+
+function renderRules() {
+  const box = $("rules");
+  if (!rules.length) {
+    box.replaceChildren(el("div", { class: "muted" }, "No automations yet. Example: when a motion sensor reports motion, turn on a light."));
+    return;
+  }
+  box.replaceChildren(...rules.map((r) => el("div", { class: "row", style: "gap:10px;padding:6px 0;border-bottom:1px solid var(--line)" },
+    el("input", { type: "checkbox", title: "Enabled", checked: r.enabled,
+                  onchange: (e) => action("POST", `/api/rules/${r.id}/${e.target.checked ? "enable" : "disable"}`).then(refreshRules) }),
+    el("span", { style: "flex:1" + (r.enabled ? "" : ";opacity:.5") }, r.name ? el("b", null, r.name + ": ") : "", ruleText(r),
+       el("span", { class: "muted" }, r.pending ? "  (waiting…)" : r.fired ? `  · ran ${r.fired}×` : "")),
+    el("button", { onclick: () => action("POST", `/api/rules/${r.id}/run`, undefined, "Ran") }, "Run"),
+    el("button", { onclick: () => openRule(r) }, "Edit"),
+    el("button", { onclick: () => { if (confirm("Delete this automation?")) action("POST", `/api/rules/${r.id}/delete`, undefined, "Deleted").then(refreshRules); } }, "Delete"))));
+}
+
+async function refreshRules() {
+  try { rules = await api("GET", "/api/rules"); renderRules(); } catch (e) { /* keep */ }
+}
+
+// A saved target that is not in the list (device removed, value not reported yet) stays selected
+// as a placeholder: saving an edit must never quietly move a rule to another device or value.
+function fillNodes(sel, cur) {
+  const missing = cur !== undefined && !nodeById(cur) ? [el("option", { value: cur, selected: true }, `Node ${cur} (missing)`)] : [];
+  sel.replaceChildren(...missing, ...nodes.map((n) => el("option", { value: n.id, selected: n.id === cur }, `${nodeTitle(n)} (#${n.id})`)));
+  if (cur === undefined && nodes.length) sel.value = String(nodes[0].id);
+  else if (cur !== undefined) sel.value = String(cur);
+}
+function fillValues(sel, n, writable, cur) {
+  // the combined color row is a Set target only: the device reports red/green/blue, so triggers use those
+  const src = n ? (writable ? withColorRows(n.values) : n.values) : [];
+  const vals = src.filter((v) => (writable ? v.writable && v.cc !== CC.CONFIGURATION : true));
+  const keep = cur && !vals.some((v) => valueKey(v) === cur);
+  const [ep, cc, prop, prop2] = keep ? cur.split(":").map(Number) : [];
+  sel.replaceChildren(...(keep ? [el("option", { value: cur, selected: true }, valueName(n, ep, cc, prop, prop2) + (n ? " (not reported yet)" : ""))] : []),
+    ...vals.map((v) => el("option", { value: valueKey(v), selected: valueKey(v) === cur }, v.label + epSuffix(v, n))));
+  if (keep) sel.value = cur;
+  else if (!vals.some((v) => valueKey(v) === cur) && vals.length) sel.value = valueKey(vals[0]);
+}
+function selectedValue(nodeSel, valSel) {
+  const id = Number(nodeSel.value), n = nodeById(id);
+  const [ep, cc, prop, prop2 = 0] = (valSel.value || "0:0:0:0").split(":").map(Number);
+  return { id, n, ep, cc, prop, prop2,
+           v: n && n.values.concat(withColorRows(n.values)).find((x) => x.ep === ep && x.cc === cc && x.prop === prop && (x.prop2 || 0) === prop2) };
+}
+let extraActs = [];
+function addActionRow(a) {
+  if (extraActs.length >= 3) return;
+  const node = el("select"), val = el("select");
+  const to = el("input", { type: "number", step: "any", style: "width:120px" }), hint = el("span", { class: "muted" });
+  const row = { node, val, to, hint };
+  const rm = el("button", { onclick: () => { row.wrap.remove(); extraActs = extraActs.filter((x) => x !== row); updateAddAction(); } }, "Remove");
+  row.wrap = el("div", { style: "display:contents" },
+    el("label", null, "And device"), node, el("label", null, "Value"), val,
+    el("label", null, "To"), el("span", { style: "display:flex;gap:8px" }, to, hint, rm));
+  fillNodes(node, a ? a.node : undefined);
+  fillValues(val, nodeById(Number(node.value)), true, a ? ruleValueKey(nodeById(Number(node.value)), a) : "");
+  to.value = a ? a.value / actionScale(a.cc) : "";
+  node.addEventListener("change", () => { fillValues(val, nodeById(Number(node.value)), true, ""); updateRuleHints(); });
+  val.addEventListener("change", updateRuleHints);
+  extraActs.push(row);
+  $("raExtra").append(row.wrap);
+  updateAddAction();
+  updateRuleHints();
+}
+function updateAddAction() { $("btnAddAction").style.display = extraActs.length >= 3 ? "none" : ""; }
+function ruleActions(r) { return r.actions && r.actions.length ? r.actions : [r.action]; }
+
+function updateRuleHints() {
+  const t = selectedValue($("rtNode"), $("rtValue"));
+  let hint = "";
+  if (t.v) {
+    const d = t.v.display;
+    // a value shown as words ("door closed") also gets its number: that is what the rule compares
+    const raw = d !== undefined && !/^-?\d/.test(String(d)) && String(d) !== String(t.v.value) ? ` (${t.v.value})` : "";
+    hint = (t.v.unit || "") + (d !== undefined ? `  now: ${d}${raw}` : "");
+    const th = triggerHint(t.v);
+    if (th) hint += (hint ? " · " : "") + th;
+  }
+  $("rtHint").textContent = hint.trim();
+  $("rtThreshold").disabled = $("rtOp").value === "changes";
+  const a = selectedValue($("raNode"), $("raValue"));
+  $("raHint").textContent = actionHint(a.v);
+  for (const x of extraActs) x.hint.textContent = actionHint(selectedValue(x.node, x.val).v);
+}
+
+function setRuleType(type) {
+  $("rtType").value = type;
+  $("rtTimeRows").style.display = type === "time" ? "contents" : "none";
+  $("rtValueRows").style.display = type === "time" ? "none" : "contents";
+  $("rtForLabel").textContent = type === "time" ? "Then wait (seconds)" : "For (seconds)";
+}
+
+function openRule(r) {
+  if (!nodes.length) return toast("Add a device first");
+  editRuleId = r ? r.id : 0;
+  editRuleEnabled = r ? r.enabled !== false : true; // editing a paused rule keeps it paused
+  $("ruleTitle").textContent = r ? "Edit automation" : "New automation";
+  const timed = !!r && r.trigger.op === "time";
+  setRuleType(timed ? "time" : "value");
+  $("rtAt").value = timed ? r.trigger.at : "07:00";
+  const days = timed ? r.trigger.days : [0, 1, 2, 3, 4, 5, 6];
+  $("rtDays").replaceChildren(...DAY_NAMES.map((d, i) => el("label", { style: "display:flex;gap:3px;align-items:center" },
+    el("input", { type: "checkbox", "data-day": i, checked: days.includes(i) }), d)));
+  fillNodes($("rtNode"), r && !timed ? r.trigger.node : undefined);
+  fillValues($("rtValue"), nodeById(Number($("rtNode").value)), false,
+             r && !timed ? ruleValueKey(nodeById(Number($("rtNode").value)), r.trigger) : "");
+  $("rtOp").value = r && !timed ? r.trigger.op : "eq";
+  $("rtThreshold").value = r && !timed ? r.trigger.value : "";
+  $("rtFor").value = r ? r.trigger.for_s : 0;
+  const win = r && r.only_between && r.only_between.length === 2 ? r.only_between : null;
+  $("rwOn").checked = !!win;
+  $("rwFrom").value = win ? win[0] : "20:00";
+  $("rwTo").value = win ? win[1] : "06:00";
+  fillNodes($("raNode"), r ? r.action.node : undefined);
+  fillValues($("raValue"), nodeById(Number($("raNode").value)), true, r ? ruleValueKey(nodeById(Number($("raNode").value)), r.action) : "");
+  $("raTo").value = r ? r.action.value / actionScale(r.action.cc) : "";
+  extraActs = [];
+  $("raExtra").replaceChildren();
+  if (r) ruleActions(r).slice(1).forEach((x) => addActionRow(x));
+  updateAddAction();
+  $("ruleName").value = r ? r.name : "";
+  updateRuleHints();
+  $("ruleModal").classList.add("show");
+}
+
+$("rtNode").addEventListener("change", () => { fillValues($("rtValue"), nodeById(Number($("rtNode").value)), false, ""); updateRuleHints(); });
+$("raNode").addEventListener("change", () => { fillValues($("raValue"), nodeById(Number($("raNode").value)), true, ""); updateRuleHints(); });
+for (const id of ["rtValue", "raValue", "rtOp"]) $(id).addEventListener("change", updateRuleHints);
+$("rtType").addEventListener("change", () => setRuleType($("rtType").value));
+$("btnAddRule").addEventListener("click", () => openRule(null));
+$("btnAddAction").addEventListener("click", () => addActionRow(null));
+$("btnSaveRule").addEventListener("click", async () => {
+  const timed = $("rtType").value === "time";
+  const t = selectedValue($("rtNode"), $("rtValue")), a = selectedValue($("raNode"), $("raValue"));
+  if (!timed && (!t.id || !t.cc)) return toast("Choose a trigger value");
+  if (!a.id || !a.cc) return toast("That device has nothing to set");
+  const op = $("rtOp").value;
+  if (!timed && op !== "changes" && $("rtThreshold").value === "") return toast("Enter a value to compare with");
+  if ($("raTo").value === "") return toast("Enter the value to set");
+  const for_s = Math.max(0, Math.round(Number($("rtFor").value || 0)));
+  if (for_s > 604800) return toast(timed ? "Wait at most 7 days (604800 s)" : "“For” can be at most 7 days (604800 s)");
+  let trigger;
+  if (timed) {
+    const days = [...$("rtDays").querySelectorAll("input")].filter((x) => x.checked).map((x) => Number(x.getAttribute("data-day")));
+    if (!/^\d\d:\d\d$/.test($("rtAt").value)) return toast("Enter a time");
+    if (!days.length) return toast("Choose at least one day");
+    trigger = { op: "time", at: $("rtAt").value, days, for_s };
+  } else {
+    trigger = { node: t.id, ep: t.ep, cc: t.cc, prop: t.prop, prop2: t.prop2, op, value: Number($("rtThreshold").value || 0), for_s };
+  }
+  const actions = [{ node: a.id, ep: a.ep, cc: a.cc, prop: a.prop, value: Math.round(Number($("raTo").value) * actionScale(a.cc)) }];
+  for (const x of extraActs) {
+    const e = selectedValue(x.node, x.val);
+    if (!e.id || !e.cc) return toast("A second device has nothing to set: remove it");
+    if (x.to.value === "") return toast("Enter the value to set for every device");
+    actions.push({ node: e.id, ep: e.ep, cc: e.cc, prop: e.prop, value: Math.round(Number(x.to.value) * actionScale(e.cc)) });
+  }
+  const body = { name: $("ruleName").value.trim(), enabled: editRuleEnabled, trigger, action: actions[0] };
+  if (actions.length > 1) body.actions = actions;
+  if ($("rwOn").checked) {
+    const from = $("rwFrom").value, to = $("rwTo").value;
+    if (!/^\d\d:\d\d$/.test(from) || !/^\d\d:\d\d$/.test(to)) return toast("Enter both window times");
+    if (from === to) return toast("The window start and end must differ");
+    body.only_between = [from, to];
+  }
+  if (editRuleId) body.id = editRuleId;
+  if (await action("POST", "/api/rules", body, "Automation saved")) {
+    closeModals();
+    refreshRules();
+  }
+});
+
+refreshNodes().then(refreshRules);
+refreshStatus().then(pollEvents); // status first: it dates the events
+setInterval(pollEvents, 1500);
+setInterval(refreshStatus, 5000);
+setInterval(refreshNodes, 10000);
+setInterval(refreshRules, 15000);
+setInterval(() => { if (status) renderStatus(); }, 1000);
+</script>
+</body>
+</html>
