@@ -2,6 +2,7 @@
 #include "zw_entity.h"
 #include "hub_registry.h"
 #include "hub_auto.h"
+#include "hub_group.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -1175,6 +1176,29 @@ static int handle_hub_autos(hub_auto_t *au, bool get, bool post, const char *res
     return ok ? reply_msg(out, 200, "result", "ok") : reply_msg(out, 404, "error", "no automation with that id");
 }
 
+/* /api/hub/groups[/{id}/delete] */
+static int handle_hub_groups(hub_group_t *g, bool get, bool post, const char *rest, const cJSON *body, char **out)
+{
+    if (!*rest && get) return reply(out, 200, hub_group_status_json(g));
+    if (!post) return reply_msg(out, 405, "error", "use POST");
+    if (!*rest) {
+        char id[16];
+        const char *why = hub_group_put(g, body, id, sizeof(id));
+        if (why) return reply_msg(out, 400, "error", why);
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "result", "ok");
+        cJSON_AddStringToObject(o, "id", id);
+        return reply(out, 200, o);
+    }
+    char id[16];
+    const char *slash = strchr(rest + 1, '/');
+    size_t n = slash ? (size_t)(slash - rest - 1) : 0;
+    if (!slash || n >= sizeof(id) || strcmp(slash, "/delete")) return reply_msg(out, 404, "error", "unknown group request");
+    memcpy(id, rest + 1, n);
+    id[n] = 0;
+    return hub_group_delete(g, id) ? reply_msg(out, 200, "result", "ok") : reply_msg(out, 404, "error", "no such group");
+}
+
 static int handle_hub(zw_ctrl_t *c, const zw_api_t *api, bool get, bool post, const char *rest, const char *query,
                       const cJSON *body, char **out)
 {
@@ -1213,6 +1237,10 @@ static int handle_hub(zw_ctrl_t *c, const zw_api_t *api, bool get, bool post, co
         }
         free(list);
         return reply(out, 200, o);
+    }
+    if (!strncmp(rest, "groups", 6) && (!rest[6] || rest[6] == '/')) {
+        if (!api || !api->groups) return reply_msg(out, 404, "error", "no groups");
+        return handle_hub_groups(api->groups, get, post, rest + 6, body, out);
     }
     if (!strncmp(rest, "automations", 11) && (!rest[11] || rest[11] == '/')) {
         if (!api || !api->autos) return reply_msg(out, 404, "error", "no automations");

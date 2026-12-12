@@ -57,12 +57,14 @@ struct cJSON;
 struct zw_hub_feed;
 struct hub_registry;
 struct hub_auto;
+struct hub_group;
 
 typedef struct {
     zw_event_log_t *events;
     struct zw_hub_feed *hub; /* change feed for GET /api/hub/changes, NULL = none (zw_entity.h) */
     struct hub_registry *registry; /* user's names / areas / hidden (hub_registry.h), NULL = none */
     struct hub_auto *autos;        /* entity automations (hub_auto.h), NULL = none */
+    struct hub_group *groups;      /* device groups (hub_group.h), NULL = none */
     const struct hub_provider *const *providers; /* other providers (hub_provider.h) */
     int provider_count;
     /* Adds system fields (uptime, heap, wifi, firmware) to the status object. */

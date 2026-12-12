@@ -1038,3 +1038,88 @@ TEST(api_hub_other_provider)
     hub_registry_free(&reg);
     h_deinit(h);
 }
+
+/* a group over Z-Wave entities: one service drives all, its state follows them into the feed */
+#include "hub_group.h"
+static hub_group_t GROUPS;
+static void group_changed(void *ctx, const char *id)
+{
+    char st[48];
+    cJSON *a = cJSON_CreateObject();
+    if (GROUPS.provider.state(&GROUPS, id, st, sizeof(st), a)) zw_hub_feed_state(&FEED, id, st, a);
+    cJSON_Delete(a);
+}
+static void tap_group(void *ctx, const char *id, const char *st, const cJSON *attrs) { hub_group_on_state(&GROUPS, id); }
+
+TEST(api_hub_group_end_to_end)
+{
+    harness_t *h = setup();
+    hub_group_hooks_t gh = {.call = auto_call, .state = auto_state, .changed = group_changed, .ctx = &h->ctrl};
+    hub_group_init(&GROUPS, &gh);
+    hub_sink_t tap = {.state = tap_group};
+    zw_hub_feed_init(&FEED);
+    FEED.tap = &tap;
+    h->hook = feed_hook;
+    h->hook_ctx = &h->ctrl;
+    static const hub_provider_t *provs[1];
+    provs[0] = &GROUPS.provider;
+    zw_api_t api = API;
+    api.hub = &FEED;
+    api.groups = &GROUPS;
+    api.providers = provs;
+    api.provider_count = 1;
+    sim_node_t *sw = sim_add_switch(&h->sim, 2);
+    sim_node_t *dim = sim_add_dimmer(&h->sim, 4);
+    CHECK(h_start_ready(h));
+    h_run(h, 20000);
+    unsigned long home = (unsigned long)h->ctrl.info.home_id;
+    char body[512], *out = NULL;
+    snprintf(body, sizeof(body), "{\"name\":\"Downstairs\",\"type\":\"switch\",\"members\":"
+             "[\"zwave_%08lx_2_0_37_0_0\",\"zwave_%08lx_4_0_38_0_0\"]}", home, home);
+    CHECK_EQ(zw_api_handle(&h->ctrl, &api, "POST", "/api/hub/groups", body, &out), 200);
+    CHECK(out && strstr(out, "\"id\":\"g1\""));
+    free(out);
+    CHECK_EQ(zw_api_handle(&h->ctrl, &api, "POST", "/api/hub/groups", "{\"name\":\"x\",\"type\":\"lock\",\"members\":[\"a\"]}", &out), 400);
+    free(out);
+    if (sw->sw) {
+        sim_local_toggle(&h->sim, sw);
+        h_run(h, 500);
+    }
+    /* it is listed as a device with its entity */
+    CHECK_EQ(zw_api_handle(&h->ctrl, &api, "GET", "/api/hub/devices", NULL, &out), 200);
+    CHECK(out && strstr(out, "\"group_g1_state\"") && strstr(out, "\"Downstairs\""));
+    free(out);
+
+    CHECK_EQ(zw_api_handle(&h->ctrl, &api, "POST", "/api/hub/services/switch/turn_on", "{\"entity_id\":\"group_g1_state\"}", &out), 200);
+    free(out);
+    h_run(h, 3000);
+    CHECK(sw->sw != 0);
+    CHECK(dim->level > 0);
+    CHECK_EQ(zw_api_handle(&h->ctrl, &api, "GET", "/api/hub/states/group_g1_state", NULL, &out), 200);
+    CHECK(out && strstr(out, "\"state\":\"on\"") && strstr(out, "\"members_on\":2"));
+    free(out);
+    /* the feed carries the group's own change */
+    CHECK_EQ(zw_api_handle(&h->ctrl, &api, "GET", "/api/hub/changes?since=0", NULL, &out), 200);
+    CHECK(out && strstr(out, "\"entity_id\":\"group_g1_state\""));
+    free(out);
+    CHECK_EQ(zw_api_handle(&h->ctrl, &api, "POST", "/api/hub/services/switch/turn_off", "{\"entity_id\":\"group_g1_state\"}", &out), 200);
+    free(out);
+    h_run(h, 3000);
+    CHECK_EQ(sw->sw, 0);
+    CHECK_EQ(dim->level, 0);
+    CHECK_EQ(zw_api_handle(&h->ctrl, &api, "GET", "/api/hub/groups", NULL, &out), 200);
+    CHECK(out && strstr(out, "\"state\":\"off\""));
+    free(out);
+    CHECK_EQ(zw_api_handle(&h->ctrl, &api, "POST", "/api/hub/groups/g1/delete", NULL, &out), 200);
+    free(out);
+    CHECK_EQ(zw_api_handle(&h->ctrl, &api, "POST", "/api/hub/groups/g1/delete", NULL, &out), 404);
+    free(out);
+    h->hook = NULL;
+    FEED.tap = NULL;
+    hub_group_free(&GROUPS);
+    h_deinit(h);
+    for (int i = 0; i < ZW_HUB_FEED_LEN; i++) {
+        free(FEED.recs[i].json);
+        FEED.recs[i].json = NULL;
+    }
+}

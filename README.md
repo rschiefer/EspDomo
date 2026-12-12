@@ -283,6 +283,23 @@ POST /api/hub/automations             a definition (see components/hub/include/h
 POST /api/hub/automations/{id}/run|enable|disable|delete
 ```
 
+### Groups (Home → Groups)
+
+Several devices shown and used as one, like Home Assistant's groups:
+**Sensors** ("All doors" is open when any door is, or only when all are),
+**Switches** (turn a mix of switches, lights, sirens and fans on or off
+together), **Lights** (with brightness) and **Blinds**. A group is a device
+of its own with one entity, so it gets a tile, a room and a place in
+automations ("All doors becomes Open → ..."). Groups can't hold groups. Kept
+on the device and in the one-file backup.
+
+```
+GET  /api/hub/groups                  {"groups":[{id,name,type,mode,device_class?,members,entity_id,state}]}
+POST /api/hub/groups                  {"name","type":"binary_sensor|switch|light|cover","mode":"any|all",
+                                       "device_class"?,"members":[entity ids]}; with "id" replaces it
+POST /api/hub/groups/{id}/delete
+```
+
 ### Cameras (Home → Cameras)
 
 IP cameras that speak the Sercomm / VistaCam HTTP API (VistaCam 700 = Sercomm

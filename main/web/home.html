@@ -110,6 +110,7 @@ label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px
   <label class="top"><input type="checkbox" id="showHidden"> Show hidden</label>
   <button id="btnAutos">Automations</button>
   <button id="btnRooms">Rooms</button>
+  <button id="btnGroups">Groups</button>
   <button id="btnCams">Cameras</button>
   <a class="btn" href="/zwave" id="linkZwave">Z-Wave</a>
 </header>
@@ -170,6 +171,41 @@ label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px
     <div class="actions">
       <button id="aeCancel">Cancel</button>
       <button class="primary" id="aeSave">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="groupsDlg">
+  <div class="panel">
+    <h3 style="display:flex;align-items:center;gap:8px"><span style="flex:1">Groups</span>
+      <button class="primary" id="btnNewGroup">+ New</button></h3>
+    <div class="dev">A group shows several devices as one: "All doors" is open when any door is,
+      "Downstairs lights" turns them all on or off.</div>
+    <div class="autolist" id="groupList"></div>
+    <div class="actions"><button id="groupsClose">Close</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="groupEdit">
+  <div class="panel">
+    <h3 id="geTitle">New group</h3>
+    <label>Name <input type="text" id="geName" maxlength="47" placeholder="e.g. All doors"></label>
+    <label>Kind <select id="geType">
+      <option value="binary_sensor">Sensors (open / detected when…)</option>
+      <option value="switch">Switches (turn all on / off)</option>
+      <option value="light">Lights (on / off / brightness)</option>
+      <option value="cover">Blinds and shades (open / close)</option>
+    </select></label>
+    <label>On when <select id="geMode">
+      <option value="any">any member is on</option>
+      <option value="all">all members are on</option>
+    </select></label>
+    <label id="geClassWrap">Shows as <select id="geClass"></select></label>
+    <div class="sect">Members</div>
+    <div class="arealist" id="geMembers"></div>
+    <div class="actions">
+      <button id="geCancel">Cancel</button>
+      <button class="primary" id="geSave">Save</button>
     </div>
   </div>
 </div>
@@ -926,6 +962,77 @@ $("aeAddCond").addEventListener("click", () => { if ($("aeConds").children.lengt
 $("aeAddAct").addEventListener("click", () => { if ($("aeActs").children.length < 8) $("aeActs").append(actionRow()); });
 $("aeCancel").addEventListener("click", () => { $("autoEdit").classList.remove("show"); autoEditing = null; });
 $("aeSave").addEventListener("click", saveAuto);
+
+/* ---- groups ---- */
+
+let groups = [], groupEditing = null;
+const GROUP_KINDS = { binary_sensor: "Sensors", switch: "Switches", light: "Lights", cover: "Blinds" };
+const GROUP_MEMBER_DOMAINS = { binary_sensor: ["binary_sensor"], switch: ["switch", "light", "siren", "fan"],
+  light: ["light"], cover: ["cover"] };
+async function loadGroups() {
+  try { groups = (await api("GET", "/api/hub/groups")).groups || []; } catch (e) { groups = []; toast(e.message); }
+  renderGroups();
+}
+function renderGroups() {
+  $("groupList").replaceChildren(...groups.map((g) => el("div", { class: "camrow" },
+    el("div", {}, el("b", { text: g.name }), el("div", { class: "dev",
+      text: `${GROUP_KINDS[g.type] || g.type} · ${g.members.length} member${g.members.length === 1 ? "" : "s"} · ${g.mode === "all" ? "all" : "any"} · now ${g.state}` })),
+    el("button", { text: "Edit", onclick: () => openGroup(g) }),
+    el("button", { class: "danger", text: "Delete", onclick: async () => {
+      if (!confirm(`Delete the group "${g.name}"? Its devices are not changed.`)) return;
+      try { await api("POST", `/api/hub/groups/${g.id}/delete`); await loadGroups(); await loadDevices(); }
+      catch (e) { toast(e.message); }
+    } }))));
+  if (!groups.length) $("groupList").replaceChildren(el("div", { class: "dev", text: "No groups yet." }));
+}
+function groupMembers(type, chosen) {
+  const doms = GROUP_MEMBER_DOMAINS[type] || [];
+  const rows = allEntities().filter((x) => doms.includes(x.e.domain) && !x.e.entity_id.startsWith("group_"))
+    .map((x) => el("label", { class: "chk" }, el("input", { type: "checkbox", value: x.e.entity_id,
+      checked: chosen.includes(x.e.entity_id) }), x.label));
+  $("geMembers").replaceChildren(...(rows.length ? rows : [el("div", { class: "dev", text: "No devices of this kind." })]));
+}
+function groupClassOptions(cur) {
+  $("geClass").replaceChildren(...BINARY_CLASSES.map((c) => el("option", { value: c, text: c ? c.replace(/_/g, " ") : "(plain on / off)", selected: c === (cur || "") })));
+}
+function syncGroupForm() {
+  const t = $("geType").value;
+  $("geClassWrap").style.display = t === "binary_sensor" ? "" : "none";
+  const chosen = Array.from($("geMembers").children).map((r) => r.children[0]).filter((i) => i && i.checked).map((i) => i.value);
+  groupMembers(t, chosen);
+}
+function openGroup(g) {
+  groupEditing = g;
+  $("geTitle").textContent = g ? `Edit ${g.name}` : "New group";
+  $("geName").value = g ? g.name : "";
+  $("geType").value = g ? g.type : "binary_sensor";
+  $("geMode").value = g ? g.mode : "any";
+  groupClassOptions(g ? g.device_class : "");
+  $("geClassWrap").style.display = $("geType").value === "binary_sensor" ? "" : "none";
+  groupMembers($("geType").value, g ? g.members : []);
+  $("groupEdit").classList.add("show");
+}
+$("geType").addEventListener("change", syncGroupForm);
+$("geSave").addEventListener("click", async () => {
+  const def = { name: $("geName").value.trim(), type: $("geType").value, mode: $("geMode").value,
+    members: Array.from($("geMembers").children).map((r) => r.children[0]).filter((i) => i && i.checked).map((i) => i.value) };
+  if (def.type === "binary_sensor" && $("geClass").value) def.device_class = $("geClass").value;
+  if (!def.name) { toast("Give the group a name"); return; }
+  if (!def.members.length) { toast("Pick at least one member"); return; }
+  if (groupEditing) def.id = groupEditing.id;
+  try {
+    await api("POST", "/api/hub/groups", def);
+    $("groupEdit").classList.remove("show");
+    groupEditing = null;
+    await loadGroups();
+    await loadDevices();
+    toast("Saved");
+  } catch (e) { toast(`Not saved: ${e.message}`); }
+});
+$("geCancel").addEventListener("click", () => { $("groupEdit").classList.remove("show"); groupEditing = null; });
+$("btnGroups").addEventListener("click", async () => { await loadGroups(); $("groupsDlg").classList.add("show"); });
+$("groupsClose").addEventListener("click", () => $("groupsDlg").classList.remove("show"));
+$("btnNewGroup").addEventListener("click", () => openGroup(null));
 
 /* ---- cameras ---- */
 

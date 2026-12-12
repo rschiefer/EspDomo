@@ -2,6 +2,7 @@
 #include "zw_entity.h"
 #include "hub_registry.h"
 #include "hub_auto.h"
+#include "hub_group.h"
 
 #include "backup.h"
 
@@ -61,6 +62,8 @@ static EXT_RAM_BSS_ATTR zw_event_log_t s_events;
 static EXT_RAM_BSS_ATTR zw_hub_feed_t s_hub; /* GET /api/hub/changes */
 static hub_registry_t s_reg;                   /* hub settings: names, areas, hidden */
 static EXT_RAM_BSS_ATTR hub_auto_t s_auto;     /* entity automations */
+static EXT_RAM_BSS_ATTR hub_group_t s_group;   /* device groups */
+static const hub_provider_t *s_providers[4];   /* groups, then the app's */
 static zw_api_t s_api;
 static QueueHandle_t s_q;
 static StreamBufferHandle_t s_rx;
@@ -206,7 +209,20 @@ static void auto_log(void *ctx, const char *text)
     zw_event_t ev = {.type = ZW_EVT_LOG, .text = text};
     zw_event_log_push(&s_events, &ev, zw_ctrl_uptime_s(&s_ctrl));
 }
-static void tap_state(void *ctx, const char *id, const char *st, const cJSON *attrs) { hub_auto_on_state(&s_auto, id, st, attrs); }
+static void tap_state(void *ctx, const char *id, const char *st, const cJSON *attrs)
+{
+    hub_auto_on_state(&s_auto, id, st, attrs);
+    hub_group_on_state(&s_group, id);
+}
+
+/* a group's state moved: into the feed (and so to automations and the dashboard) */
+static void group_changed(void *ctx, const char *id)
+{
+    char st[48];
+    cJSON *attrs = cJSON_CreateObject();
+    if (s_group.provider.state(&s_group, id, st, sizeof(st), attrs)) zw_hub_feed_state(&s_hub, id, st, attrs);
+    cJSON_Delete(attrs);
+}
 static void tap_event(void *ctx, const char *id, const char *type, const cJSON *data) { hub_auto_on_event(&s_auto, id, type, data); }
 static const hub_sink_t s_tap = {.state = tap_state, .event = tap_event};
 
@@ -428,6 +444,14 @@ esp_err_t zw_driver_start(const zw_driver_app_hooks_t *app)
     saved = storage_load_autos();
     if (saved && !hub_auto_load(&s_auto, saved)) ESP_LOGW(TAG, "automations unreadable, starting empty");
     free(saved);
+    const hub_group_hooks_t gh = {.call = auto_call, .state = auto_state, .save = storage_save_groups,
+                                  .changed = group_changed};
+    hub_group_init(&s_group, &gh);
+    saved = storage_load_groups();
+    if (saved && !hub_group_load(&s_group, saved)) ESP_LOGW(TAG, "groups unreadable, starting empty");
+    free(saved);
+    s_api.groups = &s_group;
+    if (!s_api.providers) zw_driver_set_providers(NULL, 0);
     s_hub.tap = &s_tap;
     s_api.autos = &s_auto;
     if (app) {
@@ -459,8 +483,11 @@ hub_registry_t *zw_driver_registry(void) { return &s_reg; }
 
 void zw_driver_set_providers(const hub_provider_t *const *list, int n)
 {
-    s_api.providers = list;
-    s_api.provider_count = n;
+    int k = 0;
+    s_providers[k++] = &s_group.provider;
+    for (int i = 0; i < n && k < (int)(sizeof(s_providers) / sizeof(s_providers[0])); i++) s_providers[k++] = list[i];
+    s_api.providers = s_providers;
+    s_api.provider_count = k;
 }
 
 typedef struct {
@@ -507,3 +534,4 @@ esp_err_t zw_driver_provider_changed(const char *device_id, int what)
     return err;
 }
 hub_auto_t *zw_driver_autos(void) { return &s_auto; }
+hub_group_t *zw_driver_groups(void) { return &s_group; }

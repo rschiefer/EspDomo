@@ -3,6 +3,7 @@
 #include "fullbackup.h"
 #include "hub_registry.h"
 #include "cam.h"
+#include "hub_group.h"
 #include "hub_auto.h"
 
 #include <stdlib.h>
@@ -54,6 +55,7 @@ static void export_fn(zw_ctrl_t *c, void *arg)
     cJSON_AddItemToObject(p, "hub", cJSON_Duplicate(hub_registry_root(zw_driver_registry()), true));
     cJSON_AddItemToObject(p, "automations", cJSON_Duplicate(hub_auto_list(zw_driver_autos()), true));
     cJSON_AddItemToObject(p, "cameras", cam_backup_json());
+    cJSON_AddItemToObject(p, "groups", cJSON_Duplicate(hub_group_list(zw_driver_groups()), true));
     e->out = cJSON_PrintUnformatted(doc);
     cJSON_Delete(doc);
     if (!e->out) e->err = "out of memory";
@@ -155,6 +157,17 @@ static void platform_fn(zw_ctrl_t *c, void *arg)
             free(s);
         } else {
             ESP_LOGW(TAG, "hub settings not restored");
+        }
+    }
+    const cJSON *groups = cJSON_GetObjectItemCaseSensitive(arg, "groups");
+    hub_group_t *gr = zw_driver_groups();
+    if (cJSON_IsArray(groups)) {
+        if (hub_group_load_json(gr, groups)) {
+            char *s = hub_group_export(gr);
+            if (s && gr->hooks.save) gr->hooks.save(gr->hooks.ctx, s);
+            free(s);
+        } else {
+            ESP_LOGW(TAG, "groups not restored");
         }
     }
     const cJSON *autos = cJSON_GetObjectItemCaseSensitive(arg, "automations");

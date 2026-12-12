@@ -11,6 +11,7 @@
 #include "hub_registry.h"
 #include "hub_auto.h"
 #include "cam_model.h"
+#include "hub_group.h"
 
 static harness_t H;
 static zw_event_log_t LOG;
@@ -50,9 +51,11 @@ static void sys_status(void *ctx, cJSON *o)
 static cam_list_t CAMS;
 static const hub_provider_t CAM_PROV = {.prefix = "cam_", .device_count = cam_device_count, .device = cam_device,
                                         .state = cam_state, .service = cam_service, .ctx = &CAMS};
-static const hub_provider_t *const PROVS[] = {&CAM_PROV};
+static hub_group_t GROUPS;
+static bool g_state(void *ctx, const char *id, char *st, size_t len, cJSON *a) { return zw_entity_state(&H.ctrl, id, st, len, a); }
+static const hub_provider_t *PROVS[2] = {&CAM_PROV, NULL};
 static zw_api_t API = {.events = &LOG, .hub = &FEED, .registry = &REG, .autos = &AUTOS, .sys_status = sys_status,
-                       .providers = PROVS, .provider_count = 1};
+                       .groups = &GROUPS, .providers = PROVS, .provider_count = 2};
 
 static void add(cJSON *all, const char *path)
 {
@@ -71,6 +74,9 @@ int main(void)
     zw_hub_feed_init(&FEED);
     hub_registry_init(&REG, NULL, NULL);
     hub_auto_init(&AUTOS, NULL);
+    hub_group_hooks_t gh = {.state = g_state};
+    hub_group_init(&GROUPS, &gh);
+    PROVS[1] = &GROUPS.provider;
     prev = H.ctrl.hooks.event;
     H.ctrl.hooks.event = log_event;
     sim_add_switch(&H.sim, 2);
@@ -110,6 +116,11 @@ int main(void)
              "\"zwave_%08lx_2_0_37_0_0\",\"to\":\"on\"}],\"actions\":[{\"delay_s\":5}]}", (unsigned long)H.ctrl.info.home_id);
     zw_api_handle(&H.ctrl, &API, "POST", "/api/hub/automations", body, &rout);
     free(rout);
+    /* a group of the switch and the dimmer */
+    snprintf(body, sizeof(body), "{\"name\":\"Downstairs\",\"type\":\"switch\",\"members\":[\"zwave_%08lx_2_0_37_0_0\","
+             "\"zwave_%08lx_4_0_38_0_0\"]}", (unsigned long)H.ctrl.info.home_id, (unsigned long)H.ctrl.info.home_id);
+    zw_api_handle(&H.ctrl, &API, "POST", "/api/hub/groups", body, &rout);
+    free(rout);
     /* cameras: one online in the Hall, one offline */
     cam_list_init(&CAMS);
     cJSON *cb = cJSON_Parse("{\"name\":\"Porch cam\",\"host\":\"192.168.1.60\",\"user\":\"admin\",\"pass\":\"pw\"}");
@@ -125,6 +136,7 @@ int main(void)
     free(rout);
     cJSON *all = cJSON_CreateObject();
     add(all, "/api/hub/automations");
+    add(all, "/api/hub/groups");
     add(all, "/api/hub/devices");
     add(all, "/api/hub/areas");
     add(all, "/api/hub/changes?since=0");

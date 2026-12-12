@@ -235,6 +235,36 @@ def main():
     p = posts()
     check(p and p[0]["path"] == "/api/cams/cam_2/delete", f"delete camera -> {p}")
     check(errors() == [], "no errors with cameras")
+
+    # groups: listed as a tile, the dialog, a new sensor group
+    ctx.eval('document.getElementById("camsDlg").classList.remove("show")')
+    check(ctx.eval(f'!!{tile("Downstairs")}'), "group tile shown")
+    ctx.eval(f'(() => {{ const i = __find({tile("Downstairs")}, (e) => e.attrs.type === "checkbox")[0]; i.checked = false; i.fire("change"); }})()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/services/switch/turn_off" and p[0]["body"] == {"entity_id": "group_g1_state"}, f"group tile switch -> {p}")
+    ctx.eval('document.getElementById("btnGroups").click()')
+    settle()
+    gl = ctx.eval('document.getElementById("groupList").textContent')
+    check("Downstairs" in gl and "Switches · 2 members" in gl, f"group list ({gl})")
+    ctx.eval('document.getElementById("btnNewGroup").click()')
+    mem = ctx.eval('document.getElementById("geMembers").textContent')
+    check("Battery low" in mem and "Switch" not in mem and "Dimmer" not in mem, f"sensor group offers only sensors ({mem[:120]})")
+    ctx.eval('document.getElementById("geName").value = "Doors";'
+             '(() => { const b = __find(document.getElementById("geMembers"), (e) => e.attrs.type === "checkbox"); b[0].checked = true; })();'
+             'document.getElementById("geClass").value = "door"; document.getElementById("geSave").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/groups" and p[0]["body"]["name"] == "Doors" and p[0]["body"]["type"] == "binary_sensor"
+          and p[0]["body"]["device_class"] == "door" and len(p[0]["body"]["members"]) == 1, f"new group -> {p}")
+    # switching kind keeps chosen members that still fit, offers the new kind's
+    ctx.eval('document.getElementById("btnNewGroup").click(); document.getElementById("geType").value = "switch";'
+             'document.getElementById("geType").fire("change")')
+    mem = ctx.eval('document.getElementById("geMembers").textContent')
+    check("Switch" in mem and "Downstairs" not in mem, f"switch group offers switches, not groups ({mem[:160]})")
+    ctx.eval('__find(document.getElementById("groupList"), (e) => e.textContent === "Edit")[0].click()')
+    check(ctx.eval('document.getElementById("geName").value') == "Downstairs", "edit group loads it")
+    check(errors() == [], "no errors with groups")
     sys.exit(1 if failures else 0)
 
 

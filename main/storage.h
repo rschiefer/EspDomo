@@ -29,3 +29,5 @@ char *storage_load_autos(void);
 void storage_save_autos(void *ctx, const char *json);
 char *storage_load_cams(void);
 void storage_save_cams(const char *json);
+char *storage_load_groups(void);
+void storage_save_groups(void *ctx, const char *json);
