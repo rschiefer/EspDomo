@@ -265,6 +265,31 @@ def main():
     ctx.eval('__find(document.getElementById("groupList"), (e) => e.textContent === "Edit")[0].click()')
     check(ctx.eval('document.getElementById("geName").value') == "Downstairs", "edit group loads it")
     check(errors() == [], "no errors with groups")
+
+    # history: the logbook and an entity's last 24 h
+    ctx.eval('document.getElementById("groupEdit").classList.remove("show"); document.getElementById("groupsDlg").classList.remove("show")')
+    now = int(ctx.eval("Math.floor(Date.now() / 1000)"))
+    hist = {"entity_id": sw, "before": "off", "changes": [[now - 7200, "on"], [now - 3600, "off"], [0, "on"]]}
+    log = {"entries": [[now - 60, sw, "on", "s"], [now - 120, "cam_1_camera", "unavailable", "s"],
+                       [now - 90000, sw, "off", "s"], [now - 90001, f"zwave_{home}_3_x_battery_low", "on", "s"]]}
+    ctx.eval(f'__api["/api/hub/history"] = {json.dumps(hist)}; __api["/api/hub/logbook?limit=100"] = {json.dumps(log)};'
+             'const __realFetch = fetch; fetch = async (p, o) => __realFetch(p.startsWith("/api/hub/history/") ? "/api/hub/history" : p, o);')
+    ctx.eval('document.getElementById("btnLog").click()')
+    settle()
+    lb = ctx.eval('document.getElementById("logList").textContent')
+    check("Today" in lb and "Yesterday" in lb and "On" in lb, f"logbook days ({lb[:200]})")
+    check("Porch cam" in lb and "Unavailable" in lb, "logbook names entities and words states")
+    check("Battery low" not in lb, "logbook leaves out diagnostics")
+    check(ctx.eval('document.getElementById("logMore").disabled'), "no older page when fewer than 100")
+    ctx.eval(f'{tile("Switch")} && __find({tile("Switch")}, (e) => e.className === "name")[0].click()')
+    settle()
+    hb = ctx.eval('document.getElementById("edHist").textContent')
+    check("On" in hb and "Off" in hb, f"entity history listed ({hb[:120]})")
+    bars = ctx.eval('__find(document.getElementById("edHist"), (e) => e.className === "histbar").length')
+    check(bars == 1, "24 h bar for an on/off entity")
+    segs = json.loads(ctx.eval('JSON.stringify(__find(document.getElementById("edHist"), (e) => e.className === "histbar")[0].children.map((s) => s.className))'))
+    check(segs == ["off", "on", "off"], f"bar segments {segs}")
+    check(errors() == [], "no errors in history")
     sys.exit(1 if failures else 0)
 
 

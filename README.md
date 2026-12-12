@@ -283,6 +283,21 @@ POST /api/hub/automations             a definition (see components/hub/include/h
 POST /api/hub/automations/{id}/run|enable|disable|delete
 ```
 
+### History (Home → Logbook, and each device's settings)
+
+Every state change and button press is recorded (like Home Assistant's
+history and logbook): about 30 000 records in PSRAM, appended once a minute
+to files in the storage partition (8 × 256 KB, oldest dropped), so they
+survive a restart. **Logbook** lists what happened, newest first, by day;
+a device's settings show a 24-hour bar (on / off kinds) and its latest
+changes. Attribute-only changes (a light's brightness) aren't recorded.
+
+```
+GET  /api/hub/logbook?limit=100&before=T   {"entries":[[unix time, entity_id, state, "s"|"e"], ...]} newest first
+GET  /api/hub/history/{entity_id}?since=T&limit=500
+                                      {"entity_id","before": state at T,"changes":[[t, state(, "event")], ...]}
+```
+
 ### Groups (Home → Groups)
 
 Several devices shown and used as one, like Home Assistant's groups:

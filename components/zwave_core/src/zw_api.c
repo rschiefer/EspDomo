@@ -3,6 +3,7 @@
 #include "hub_registry.h"
 #include "hub_auto.h"
 #include "hub_group.h"
+#include "hub_history.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -1237,6 +1238,21 @@ static int handle_hub(zw_ctrl_t *c, const zw_api_t *api, bool get, bool post, co
         }
         free(list);
         return reply(out, 200, o);
+    }
+    if ((!strncmp(rest, "history/", 8) || !strcmp(rest, "logbook")) && get) {
+        if (!api || !api->history) return reply_msg(out, 404, "error", "no history");
+        const char *q;
+        long long since = 0, before = 0;
+        long limit = 0;
+        if (query && (q = strstr(query, "since="))) since = strtoll(q + 6, NULL, 10);
+        if (query && (q = strstr(query, "before="))) before = strtoll(q + 7, NULL, 10);
+        if (query && (q = strstr(query, "limit="))) limit = strtol(q + 6, NULL, 10);
+        if (rest[0] == 'h') {
+            if (limit <= 0 || limit > 2000) limit = 500;
+            return reply(out, 200, hub_history_entity_json(api->history, rest + 8, since, (int)limit));
+        }
+        if (limit <= 0 || limit > 500) limit = 100;
+        return reply(out, 200, hub_history_logbook_json(api->history, before, (int)limit));
     }
     if (!strncmp(rest, "groups", 6) && (!rest[6] || rest[6] == '/')) {
         if (!api || !api->groups) return reply_msg(out, 404, "error", "no groups");

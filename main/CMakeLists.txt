@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "main.c" "zw_driver.c" "storage.c" "wifi.c" "web.c" "console.c" "mqtt.c" "clock.c" "selftest_mqtt.c" "backup.c" "fullbackup.c" "cam.c"
+    SRCS "main.c" "zw_driver.c" "storage.c" "wifi.c" "web.c" "console.c" "mqtt.c" "clock.c" "selftest_mqtt.c" "backup.c" "fullbackup.c" "cam.c" "history.c"
     INCLUDE_DIRS "."
     EMBED_TXTFILES "web/index.html" "web/home.html"
     REQUIRES zwave_core hub cam mqtt esp_ringbuf json nvs_flash esp_wifi esp_netif esp_event esp_http_server esp_http_client app_update bootloader_support

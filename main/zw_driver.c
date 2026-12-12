@@ -3,6 +3,8 @@
 #include "hub_registry.h"
 #include "hub_auto.h"
 #include "hub_group.h"
+#include "hub_history.h"
+#include "history.h"
 
 #include "backup.h"
 
@@ -63,6 +65,7 @@ static EXT_RAM_BSS_ATTR zw_hub_feed_t s_hub; /* GET /api/hub/changes */
 static hub_registry_t s_reg;                   /* hub settings: names, areas, hidden */
 static EXT_RAM_BSS_ATTR hub_auto_t s_auto;     /* entity automations */
 static EXT_RAM_BSS_ATTR hub_group_t s_group;   /* device groups */
+static hub_history_t s_hist;                   /* state history (records in PSRAM) */
 static const hub_provider_t *s_providers[4];   /* groups, then the app's */
 static zw_api_t s_api;
 static QueueHandle_t s_q;
@@ -122,7 +125,11 @@ static void on_event(void *ctx, const zw_event_t *ev)
     }
 }
 
-static void flush_fn(zw_ctrl_t *c, void *arg) { zw_ctrl_flush_values(c); }
+static void flush_fn(zw_ctrl_t *c, void *arg)
+{
+    zw_ctrl_flush_values(c);
+    history_flush(&s_hist);
+}
 
 /* esp_restart() runs this before rebooting (any reboot path: console, API, OTA). */
 static void on_shutdown(void) { zw_driver_call(flush_fn, NULL, 1000); }
@@ -170,12 +177,22 @@ static void handle_msg(const msg_t *m)
 static void feed_clock(void)
 {
     static time_t last;
+    static uint32_t saved_at;
     time_t now = time(NULL);
     if (now == last) return;
     last = now;
+    if (now_ms() - saved_at > 60000) { /* history to flash once a minute */
+        saved_at = now_ms();
+        history_flush(&s_hist);
+    }
     if (now < 1700000000) {
         hub_auto_tick(&s_auto, now_ms(), 0, 0, -1); /* no clock yet: delays and for_s still run */
         return;
+    }
+    static bool stamped;
+    if (!stamped) { /* the start-up states, recorded before the clock was set */
+        stamped = true;
+        hub_history_stamp(&s_hist, (int64_t)now);
     }
     struct tm tm;
     localtime_r(&now, &tm);
@@ -209,8 +226,15 @@ static void auto_log(void *ctx, const char *text)
     zw_event_t ev = {.type = ZW_EVT_LOG, .text = text};
     zw_event_log_push(&s_events, &ev, zw_ctrl_uptime_s(&s_ctrl));
 }
+static int64_t hist_time(void)
+{
+    time_t t = time(NULL);
+    return t < 1700000000 ? 0 : (int64_t)t;
+}
+
 static void tap_state(void *ctx, const char *id, const char *st, const cJSON *attrs)
 {
+    hub_history_state(&s_hist, id, st, hist_time());
     hub_auto_on_state(&s_auto, id, st, attrs);
     hub_group_on_state(&s_group, id);
 }
@@ -223,7 +247,11 @@ static void group_changed(void *ctx, const char *id)
     if (s_group.provider.state(&s_group, id, st, sizeof(st), attrs)) zw_hub_feed_state(&s_hub, id, st, attrs);
     cJSON_Delete(attrs);
 }
-static void tap_event(void *ctx, const char *id, const char *type, const cJSON *data) { hub_auto_on_event(&s_auto, id, type, data); }
+static void tap_event(void *ctx, const char *id, const char *type, const cJSON *data)
+{
+    hub_history_event(&s_hist, id, type, hist_time());
+    hub_auto_on_event(&s_auto, id, type, data);
+}
 static const hub_sink_t s_tap = {.state = tap_state, .event = tap_event};
 
 static void driver_task(void *arg)
@@ -451,6 +479,12 @@ esp_err_t zw_driver_start(const zw_driver_app_hooks_t *app)
     if (saved && !hub_group_load(&s_group, saved)) ESP_LOGW(TAG, "groups unreadable, starting empty");
     free(saved);
     s_api.groups = &s_group;
+    if (hub_history_init(&s_hist, 30000)) {
+        history_load(&s_hist);
+        s_api.history = &s_hist;
+    } else {
+        ESP_LOGE(TAG, "no memory for history");
+    }
     if (!s_api.providers) zw_driver_set_providers(NULL, 0);
     s_hub.tap = &s_tap;
     s_api.autos = &s_auto;

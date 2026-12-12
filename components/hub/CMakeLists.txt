@@ -1,3 +1,3 @@
-idf_component_register(SRCS "src/hub_registry.c" "src/hub_auto.c" "src/hub_group.c"
+idf_component_register(SRCS "src/hub_registry.c" "src/hub_auto.c" "src/hub_group.c" "src/hub_history.c"
                        INCLUDE_DIRS "include"
                        REQUIRES json)

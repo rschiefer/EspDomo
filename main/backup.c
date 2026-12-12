@@ -139,7 +139,7 @@ static void save(const job_t *j)
 static void writer_task(void *arg)
 {
     esp_vfs_spiffs_conf_t conf = {
-        .base_path = BASE, .partition_label = PART, .max_files = 4, .format_if_mount_failed = true};
+        .base_path = BASE, .partition_label = PART, .max_files = 6, .format_if_mount_failed = true};
     esp_err_t err = esp_vfs_spiffs_register(&conf);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "backup storage unavailable: %s", esp_err_to_name(err));

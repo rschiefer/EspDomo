@@ -1123,3 +1123,30 @@ TEST(api_hub_group_end_to_end)
         FEED.recs[i].json = NULL;
     }
 }
+
+#include "hub_history.h"
+TEST(api_hub_history_routes)
+{
+    harness_t *h = setup();
+    static hub_history_t hist;
+    CHECK(hub_history_init(&hist, 50));
+    hub_history_state(&hist, "cam_1_motion", "off", 1000);
+    hub_history_state(&hist, "cam_1_motion", "on", 2000);
+    hub_history_event(&hist, "zwave_1_2_x_scene", "KeyPressed", 2500);
+    zw_api_t api = API;
+    char *out = NULL;
+    CHECK_EQ(zw_api_handle(&h->ctrl, &api, "GET", "/api/hub/logbook", NULL, &out), 404); /* none */
+    free(out);
+    api.history = &hist;
+    CHECK_EQ(zw_api_handle(&h->ctrl, &api, "GET", "/api/hub/history/cam_1_motion?since=1500", NULL, &out), 200);
+    CHECK_STR(out, "{\"entity_id\":\"cam_1_motion\",\"before\":\"off\",\"changes\":[[2000,\"on\"]]}");
+    free(out);
+    CHECK_EQ(zw_api_handle(&h->ctrl, &api, "GET", "/api/hub/logbook?limit=1", NULL, &out), 200);
+    CHECK_STR(out, "{\"entries\":[[2500,\"zwave_1_2_x_scene\",\"KeyPressed\",\"e\"]]}");
+    free(out);
+    CHECK_EQ(zw_api_handle(&h->ctrl, &api, "GET", "/api/hub/logbook?before=2500&limit=9999", NULL, &out), 200);
+    CHECK(out && strstr(out, "[2000,\"cam_1_motion\",\"on\",\"s\"]") && !strstr(out, "KeyPressed"));
+    free(out);
+    hub_history_free(&hist);
+    h_deinit(h);
+}

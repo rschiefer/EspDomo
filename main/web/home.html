@@ -99,6 +99,14 @@ h2.room:first-child { margin-top: 0; }
 .camrow { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; align-items: center; gap: 8px; }
 .camrow div { flex: 1; }
 @media (max-width: 520px) { .tile.cam { grid-column: span 1; } }
+.histbar { display: flex; height: 14px; border-radius: 4px; overflow: hidden; background: var(--line); }
+.histbar span { display: block; height: 100%; }
+.histbar .on { background: var(--on); } .histbar .off { background: var(--line); } .histbar .na { background: repeating-linear-gradient(45deg, var(--line), var(--line) 3px, var(--card) 3px, var(--card) 6px); }
+.histaxis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+.loglist { display: flex; flex-direction: column; font-size: 14px; }
+.loglist .day { font-weight: 600; color: var(--muted); margin: 10px 0 4px; font-size: 13px; }
+.loglist .row { display: flex; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.loglist .t { color: var(--muted); font-variant-numeric: tabular-nums; width: 44px; flex: none; }
 label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
 </style>
 </head>
@@ -110,6 +118,7 @@ label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px
   <label class="top"><input type="checkbox" id="showHidden"> Show hidden</label>
   <button id="btnAutos">Automations</button>
   <button id="btnRooms">Rooms</button>
+  <button id="btnLog">Logbook</button>
   <button id="btnGroups">Groups</button>
   <button id="btnCams">Cameras</button>
   <a class="btn" href="/zwave" id="linkZwave">Z-Wave</a>
@@ -128,6 +137,8 @@ label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px
     <div class="sep">Device</div>
     <label>Device name <input type="text" id="edDevName" maxlength="47"></label>
     <label>Device room <select id="edDevArea"></select></label>
+    <div class="sep">Last 24 hours</div>
+    <div id="edHist" class="dev">Loading…</div>
     <table id="edInfo"></table>
     <div class="actions">
       <button id="edCancel">Cancel</button>
@@ -172,6 +183,14 @@ label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px
       <button id="aeCancel">Cancel</button>
       <button class="primary" id="aeSave">Save</button>
     </div>
+  </div>
+</div>
+
+<div class="overlay" id="logDlg">
+  <div class="panel wide">
+    <h3>Logbook</h3>
+    <div class="loglist" id="logList"></div>
+    <div class="actions"><button id="logMore">Older</button><button id="logClose">Close</button></div>
   </div>
 </div>
 
@@ -548,6 +567,7 @@ function openEntity(e, d) {
   for (const x of d.entities) if (x.entity_category && x.state !== undefined) info.push([x.name, stateText(x) + (x.unit ? " " + x.unit : "")]);
   $("edInfo").replaceChildren(...info.filter((r) => r[1]).map(([k, v]) => el("tr", {}, el("td", { text: k }), el("td", { text: String(v) }))));
   $("entityDlg").classList.add("show");
+  showHistory(e);
 }
 
 async function saveEntity() {
@@ -638,9 +658,11 @@ function stateChoices(e) {
   return null;
 }
 function stateWord(id, s) {
-  const c = stateChoices(entityById(id));
+  if (s === "unavailable") return "Unavailable";
+  const e = entityById(id), c = stateChoices(e);
   const f = c && c.find((x) => x[0] === s);
-  return f ? f[1] : s;
+  if (f) return f[1];
+  return e && e.unit && s !== "unknown" ? `${s} ${e.unit}` : s;
 }
 
 function entitySelect(filter, value) {
@@ -962,6 +984,69 @@ $("aeAddCond").addEventListener("click", () => { if ($("aeConds").children.lengt
 $("aeAddAct").addEventListener("click", () => { if ($("aeActs").children.length < 8) $("aeActs").append(actionRow()); });
 $("aeCancel").addEventListener("click", () => { $("autoEdit").classList.remove("show"); autoEditing = null; });
 $("aeSave").addEventListener("click", saveAuto);
+
+/* ---- history ---- */
+
+function hhmm(t) { const d = new Date(t * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; }
+function dayName(t) {
+  const d = new Date(t * 1000), now = new Date();
+  const same = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  if (same(d, now)) return "Today";
+  if (same(d, new Date(now.getTime() - 86400000))) return "Yesterday";
+  return d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" });
+}
+function onOff(s) { return ["on", "open", "opening", "heat", "cool", "heat_cool", "auto"].includes(s) ? "on" : s === "unavailable" || s === "unknown" ? "na" : "off"; }
+/* entity settings: a bar of the last 24 h (on/off kinds) and the latest changes */
+async function showHistory(e) {
+  const box = $("edHist");
+  const now = Math.floor(Date.now() / 1000), since = now - 86400;
+  let j;
+  try { j = await api("GET", `/api/hub/history/${encodeURIComponent(e.entity_id)}?since=${since}`); }
+  catch (err) { box.textContent = "No history."; return; }
+  if (!editing || editing.e !== e) return;
+  const ch = (j.changes || []).filter((c) => c[2] !== "event");
+  const out = [];
+  const binary = ["binary_sensor", "switch", "light", "siren", "fan", "cover"].includes(e.domain);
+  if (binary && (ch.length || j.before)) {
+    let at = since, st = j.before || "unknown";
+    const segs = [];
+    for (const [t, s] of ch) { if (!t) continue; /* before the clock was set: no place on the bar */
+      if (t > at) segs.push([at, t, st]); at = Math.max(at, t); st = s; }
+    segs.push([at, now, st]);
+    out.push(el("div", { class: "histbar" }, ...segs.map(([a, b, s]) => el("span", { class: onOff(s),
+      title: `${stateWord(e.entity_id, s)} ${hhmm(a)}–${hhmm(b)}`, style: `width:${((b - a) * 100 / 86400).toFixed(2)}%` }))));
+    out.push(el("div", { class: "histaxis" }, el("span", { text: hhmm(since) }), el("span", { text: "now" })));
+  }
+  const last = (j.changes || []).slice(-10).reverse();
+  if (last.length) out.push(el("div", { class: "loglist" }, ...last.map(([t, s, k]) => el("div", { class: "row" },
+    el("span", { class: "t", text: t ? hhmm(t) : "—" }), el("span", { text: k === "event" ? s.replace(/_/g, " ") : stateWord(e.entity_id, s) })))));
+  else out.push(el("span", { text: j.before ? `${stateWord(e.entity_id, j.before)} all day` : "Nothing recorded yet." }));
+  box.replaceChildren(...out);
+}
+
+/* logbook: everything, newest first */
+let logOldest = 0;
+async function loadLog(more) {
+  let j;
+  try { j = await api("GET", `/api/hub/logbook?limit=100${more && logOldest ? "&before=" + logOldest : ""}`); }
+  catch (e) { toast(e.message); return; }
+  const list = $("logList");
+  if (!more) { list.replaceChildren(); list.lastDay = null; }
+  for (const [t, id, s, k] of j.entries || []) {
+    const ent = entityById(id);
+    if (ent && ent.entity_category) continue; /* diagnostics: in the device's settings */
+    const day = t ? dayName(t) : "Before the clock was set";
+    if (day !== list.lastDay) { list.append(el("div", { class: "day", text: day })); list.lastDay = day; }
+    list.append(el("div", { class: "row" }, el("span", { class: "t", text: t ? hhmm(t) : "—" }),
+      el("span", {}, el("b", { text: entityLabel(id) }), " ", k === "e" ? s.replace(/_/g, " ") : stateWord(id, s))));
+    if (t) logOldest = t;
+  }
+  if (!list.children.length) list.append(el("div", { class: "dev", text: "Nothing yet." }));
+  $("logMore").disabled = (j.entries || []).length < 100;
+}
+$("btnLog").addEventListener("click", async () => { logOldest = 0; await loadLog(false); $("logDlg").classList.add("show"); });
+$("logMore").addEventListener("click", () => loadLog(true));
+$("logClose").addEventListener("click", () => $("logDlg").classList.remove("show"));
 
 /* ---- groups ---- */
 
