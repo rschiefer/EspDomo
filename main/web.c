@@ -20,6 +20,7 @@
 #include "fullbackup.h"
 #include "storage.h"
 #include "zw_driver.h"
+#include "wifi.h"
 
 static const char *TAG = "web";
 #define NS_WEB "web"
@@ -505,6 +506,14 @@ static esp_err_t ota_handler(httpd_req_t *req)
 }
 
 /* the dashboard: entities by room (hub model, any radio) */
+static esp_err_t home_get(httpd_req_t *req);
+
+/* "/": the EspDomo dashboard; the Z-Wave page (with the WiFi form) while in setup mode */
+static esp_err_t root_get(httpd_req_t *req)
+{
+    return wifi_setup_ap_on() ? index_get(req) : home_get(req);
+}
+
 static esp_err_t home_get(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
@@ -526,7 +535,8 @@ esp_err_t web_start(void)
     if (err != ESP_OK) return err;
 
     const httpd_uri_t uris[] = {
-        {.uri = "/", .method = HTTP_GET, .handler = index_get},
+        {.uri = "/", .method = HTTP_GET, .handler = root_get},
+        {.uri = "/zwave", .method = HTTP_GET, .handler = index_get},
         {.uri = "/index.html", .method = HTTP_GET, .handler = index_get},
         {.uri = "/home", .method = HTTP_GET, .handler = home_get},
         {.uri = "/api/system/ota", .method = HTTP_POST, .handler = ota_handler},

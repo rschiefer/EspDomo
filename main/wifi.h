@@ -20,5 +20,7 @@ esp_err_t wifi_start(void);
 esp_err_t wifi_set_credentials(const char *ssid, const char *password);
 esp_err_t wifi_forget(void);
 void wifi_status_json(struct cJSON *obj);
+/* The setup access point is up (no working WiFi yet). */
+bool wifi_setup_ap_on(void);
 /* Short status line for the console. */
 void wifi_status_line(char *buf, size_t len);

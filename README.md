@@ -235,6 +235,10 @@ A device that's broken or gone shows as *dead*. Open its details and use
 
 ### 3. Web UI
 
+The main page (`/`) is the EspDomo dashboard below. The Z-Wave page is at
+`/zwave` (**Z-Wave** button on the dashboard); during WiFi setup `/` shows it
+too, since it has the WiFi form.
+
 - Device cards with switches, dimmer sliders, thermostat mode and setpoint,
   and sensor readings
 - Details (⋯): rename, all values, command classes, configuration
@@ -245,9 +249,9 @@ A device that's broken or gone shows as *dead*. Open its details and use
   a crash before then boots the previous firmware again.
 - Activity log at the bottom
 
-### Dashboard (`/home`)
+### Dashboard (`/`)
 
-`http://espdomo.local/home` (or **Home** at the top of the Z-Wave page) shows
+`http://espdomo.local/` (also `/home`; **Home** at the top of the Z-Wave page) shows
 every device's entities by room, the way Home Assistant does: switches and
 sirens with a toggle, lights and fans with a slider, covers with open / close /
 position, thermostats with mode and setpoint, sensors with their value, door
@@ -260,7 +264,7 @@ deletes rooms. A device's Z-Wave location is used as its room until you pick
 one. These settings belong to the hub, not to Z-Wave, and are kept in the
 one-file backup.
 
-### Entity automations (`/home` → Automations)
+### Entity automations (Home → Automations)
 
 Automations on the hub's entities work for any radio: "when **Front door ·
 Door** becomes **Open**, between 22:00 and 06:00 → **Alarm · Siren**: turn on,
@@ -279,7 +283,7 @@ POST /api/hub/automations             a definition (see components/hub/include/h
 POST /api/hub/automations/{id}/run|enable|disable|delete
 ```
 
-### Cameras (`/home` → Cameras)
+### Cameras (Home → Cameras)
 
 IP cameras that speak the Sercomm / VistaCam HTTP API (VistaCam 700 = Sercomm
 RC8110) are a second provider next to Z-Wave. Add one with its address and

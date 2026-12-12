@@ -224,3 +224,5 @@ void wifi_status_line(char *buf, size_t len)
                  WIFI_AP_PASSWORD);
     }
 }
+
+bool wifi_setup_ap_on(void) { return s_ap_on; }
