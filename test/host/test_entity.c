@@ -487,6 +487,57 @@ TEST(entity_basic_set_drives_binary_sensor)
     h_deinit(h);
 }
 
+TEST(entity_siren_tone_and_volume)
+{
+    h_init(&H);
+    harness_t *h = &H;
+    sim_node_t *sw = sim_add_switch(&h->sim, 2);
+    sw->generic = 0x10;
+    sw->specific = 0x05;
+    sw->manuf = 0x0086; sw->ptype = 0x0104; sw->pid = 0x0050; /* Aeotec Siren Gen5 (US) */
+    sw->config[37] = 0x0103; sw->config_size[37] = 2;
+    CHECK(h_start_ready(h));
+    h_run(h, 20000);
+    zw_node_t *n = zw_ctrl_node(&h->ctrl, 2);
+    char id[HUB_ID_LEN];
+    snprintf(id, sizeof(id), "%s", uid(h, 2, 0, CC_SWITCH_BINARY, 0, 0));
+    hub_entity_t *list = calloc(ZW_ENTITY_MAX, sizeof(*list));
+    int cnt = zw_entity_list(&h->ctrl, n, list, ZW_ENTITY_MAX);
+    const hub_entity_t *e = find(list, cnt, id);
+    CHECK(e && e->supported_features == (HUB_SIREN_TURN_ON | HUB_SIREN_TURN_OFF | HUB_SIREN_TONES | HUB_SIREN_VOLUME_SET));
+    free(list);
+    /* no sound options: only the switch */
+    CHECK_EQ(call(h, id, "siren.turn_on", NULL), HUB_OK);
+    CHECK(sw->sw != 0);
+    CHECK_EQ(sw->config_sets, 0);
+    CHECK_EQ(call(h, id, "siren.turn_off", NULL), HUB_OK);
+    /* tone 3, quiet: parameter 37 is set before the switch */
+    CHECK_EQ(call(h, id, "siren.turn_on", "{\"tone\":3,\"volume_level\":0.2}"), HUB_OK);
+    CHECK_EQ(sw->config[37], 0x0301);
+    CHECK_EQ(sw->config_sets, 1);
+    CHECK_EQ(sw->config_sets_at_sw, 1);
+    CHECK(sw->sw != 0);
+    cJSON *attrs = NULL;
+    CHECK_STR(state(h, id, &attrs), "on");
+    CHECK_EQ(cJSON_GetArraySize(cJSON_GetObjectItem(attrs, "available_tones")), 5);
+    CHECK_EQ(num(attrs, "tone"), 3);
+    CHECK(num(attrs, "volume_level") > 0 && num(attrs, "volume_level") < 0.5);
+    cJSON_Delete(attrs);
+    CHECK_EQ(call(h, id, "siren.turn_off", NULL), HUB_OK);
+    /* the same sound again: no new Configuration Set */
+    CHECK_EQ(call(h, id, "siren.turn_on", "{\"tone\":\"3\",\"volume_level\":0.3}"), HUB_OK);
+    CHECK_EQ(sw->config_sets, 1);
+    /* only the volume: keeps tone 3 */
+    CHECK_EQ(call(h, id, "siren.turn_on", "{\"volume_level\":1}"), HUB_OK);
+    CHECK_EQ(sw->config[37], 0x0303);
+    /* bad values */
+    CHECK_EQ(call(h, id, "siren.turn_on", "{\"tone\":6}"), HUB_ERR_INVALID);
+    CHECK_EQ(call(h, id, "siren.turn_on", "{\"tone\":\"loud\"}"), HUB_ERR_INVALID);
+    CHECK_EQ(call(h, id, "siren.turn_on", "{\"volume_level\":2}"), HUB_ERR_INVALID);
+    CHECK_EQ(sw->config[37], 0x0303);
+    h_deinit(h);
+}
+
 TEST(entity_siren_from_device_class)
 {
     h_init(&H);
@@ -513,6 +564,7 @@ TEST(entity_siren_from_device_class)
     CHECK_EQ(call(h, id, "siren.turn_off", NULL), HUB_OK);
     CHECK_EQ(sw->sw, 0);
     CHECK_EQ(call(h, id, "switch.turn_on", NULL), HUB_ERR_NOT_SUPPORTED);
+    CHECK_EQ(call(h, id, "siren.turn_on", "{\"tone\":2}"), HUB_ERR_NOT_SUPPORTED); /* not an Aeotec siren */
     char topic[128];
     CHECK(zw_mqtt_discovery_topic(&h->ctrl, "homeassistant", n, v, topic, sizeof(topic)) && strstr(topic, "/siren/"));
     h_deinit(h);

@@ -72,6 +72,20 @@ def main():
     check(p and p[0]["path"] == "/api/hub/services/switch/turn_on" and p[0]["body"] == {"entity_id": sw}
           and p[0]["ctype"] == "application/json", f"switch on -> {p}")
 
+    # siren with sounds: the chosen sound and volume go with turn_on
+    ctx.eval(f'(() => {{ const t = {tile("Siren")}; const s = __find(t, (e) => e.tagName === "SELECT");'
+             f' s[0].value = "4"; s[1].value = "0.33"; const i = __find(t, (e) => e.attrs.type === "checkbox")[0];'
+             f' i.checked = true; i.fire("change"); }})()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/services/siren/turn_on"
+          and p[0]["body"] == {"entity_id": f"zwave_{home}_9_0_37_0_0", "tone": 4, "volume_level": 0.33}, f"siren on with sound 4, low -> {p}")
+    ctx.eval(f'(() => {{ const i = __find({tile("Siren")}, (e) => e.attrs.type === "checkbox")[0]; i.checked = false; i.fire("change"); }})()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/services/siren/turn_off" and p[0]["body"] == {"entity_id": f"zwave_{home}_9_0_37_0_0"},
+          f"siren off sends no sound -> {p}")
+
     # light slider -> light.turn_on brightness_pct
     ctx.eval(f'(() => {{ const r = __find({tile("Dimmer")}, (e) => e.attrs.type === "range")[0]; r.value = "40"; r.fire("input"); r.fire("change"); }})()')
     settle()

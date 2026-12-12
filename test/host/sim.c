@@ -338,6 +338,7 @@ static void node_handle(sim_t *s, sim_node_t *n, uint8_t ep, const uint8_t *d, u
         uint8_t *sw = e ? &e->sw : &n->sw;
         if (cmd == CMD_SET && len >= 3) {
             *sw = d[2] ? 0xFF : 0x00;
+            n->config_sets_at_sw = n->config_sets;
         } else if (cmd == CMD_GET) {
             r[0] = cc; r[1] = CMD_REPORT; r[2] = *sw; rl = 3;
             if (cc == CC_SWITCH_BINARY && cc_version(n, cc) >= 2) { r[3] = *sw; r[4] = 0; rl = 5; }
@@ -515,10 +516,22 @@ static void node_handle(sim_t *s, sim_node_t *n, uint8_t ep, const uint8_t *d, u
         }
         break;
     case CC_CONFIGURATION:
-        if (cmd == CONFIG_SET && len >= 5 && d[2] < 16) {
-            n->config[d[2]] = d[len - 1];
-        } else if (cmd == CONFIG_GET && len >= 3 && d[2] < 16) {
-            r[0] = cc; r[1] = CONFIG_REPORT; r[2] = d[2]; r[3] = 1; r[4] = n->config[d[2]]; rl = 5;
+        if (cmd == CONFIG_SET && len >= 5 && d[2] < 64) {
+            uint8_t sz = d[3] & 7;
+            if (sz != 1 && sz != 2 && sz != 4) sz = 1;
+            if (len >= 4 + sz) {
+                uint32_t x = d[4] & 0x80 ? 0xFFFFFFFFu : 0;
+                for (int i = 0; i < sz; i++) x = (x << 8) | d[4 + i];
+                n->config[d[2]] = (int32_t)x;
+                n->config_size[d[2]] = sz;
+                n->config_sets++;
+            }
+        } else if (cmd == CONFIG_GET && len >= 3 && d[2] < 64) {
+            uint8_t sz = n->config_size[d[2]] ? n->config_size[d[2]] : 1;
+            int32_t x = n->config[d[2]];
+            r[0] = cc; r[1] = CONFIG_REPORT; r[2] = d[2]; r[3] = sz;
+            for (int i = 0; i < sz; i++) r[4 + i] = (uint8_t)(x >> (8 * (sz - 1 - i)));
+            rl = (uint8_t)(4 + sz);
         }
         break;
     case CC_SUPERVISION:

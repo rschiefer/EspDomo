@@ -85,6 +85,11 @@ int main(void)
     sim_add_power_strip(&H.sim, 5);
     sim_add_thermostat(&H.sim, 7);
     sim_add_bulb(&H.sim, 8);
+    sim_node_t *siren = sim_add_switch(&H.sim, 9); /* Aeotec Siren Gen5: sound and volume */
+    siren->generic = 0x10;
+    siren->specific = 0x05;
+    siren->manuf = 0x0086; siren->ptype = 0x0104; siren->pid = 0x0050;
+    siren->config[37] = 0x0203; siren->config_size[37] = 2;
     if (!h_start_ready(&H)) return 1;
     h_run(&H, 15000);
     sim_wake_up(&H.sim, sim_node(&H.sim, 3));

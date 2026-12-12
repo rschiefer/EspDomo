@@ -76,6 +76,8 @@ typedef struct {
 #define HUB_CLIMATE_TURN_ON           256
 #define HUB_SIREN_TURN_ON             1
 #define HUB_SIREN_TURN_OFF            2
+#define HUB_SIREN_TONES               4
+#define HUB_SIREN_VOLUME_SET          8
 
 /* provider -> engine */
 typedef struct {

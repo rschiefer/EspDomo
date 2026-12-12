@@ -123,6 +123,17 @@ static const struct {
     {0x0086, 0x0202, 0x0059, "door", "Door"}, /* ZW089 (AU) */
 };
 
+/* Aeotec Siren Gen5 ZW080 (EU / US / AU): configuration parameter 37 picks the sound (high byte, 1..5)
+ * and the volume (low byte, 1 = 88 dB, 2 = 100 dB, 3 = 105 dB). Default 0x0103. */
+#define SIREN_PARAM 37
+#define SIREN_TONES 5
+static bool aeotec_siren(const zw_node_t *n)
+{
+    uint16_t t = n ? n->info.product_type : 0;
+    return n && n->info.manufacturer_id == 0x0086 && n->info.product_id == 0x0050 &&
+           (t == 0x0004 || t == 0x0104 || t == 0x0204);
+}
+
 static const char *model_binary(const zw_node_t *n, bool name)
 {
     if (!n) return NULL;
@@ -284,6 +295,7 @@ static void value_entity(const zw_ctrl_t *c, const zw_node_t *n, const zw_value_
         e->supported_features = HUB_FAN_SET_SPEED | HUB_FAN_TURN_ON | HUB_FAN_TURN_OFF;
     } else if (!strcmp(domain, "siren")) {
         e->supported_features = HUB_SIREN_TURN_ON | HUB_SIREN_TURN_OFF;
+        if (!v->endpoint && aeotec_siren(n)) e->supported_features |= HUB_SIREN_TONES | HUB_SIREN_VOLUME_SET;
         if (!v->endpoint) copy(e->name, sizeof(e->name), "Siren");
     } else if (!strcmp(domain, "climate")) {
         bool heat = zw_node_value(n, v->endpoint, CC_THERMOSTAT_SETPOINT, 1, 0) != NULL;
@@ -418,6 +430,14 @@ static void value_state(const zw_node_t *n, const zw_value_t *v, const char *dom
 {
     if (!strcmp(domain, "switch") || !strcmp(domain, "siren")) {
         copy(state, len, v->value ? "on" : "off");
+        if (attrs && !strcmp(domain, "siren") && !v->endpoint && aeotec_siren(n)) {
+            cJSON *tones = cJSON_AddArrayToObject(attrs, "available_tones");
+            for (int i = 1; i <= SIREN_TONES; i++) cJSON_AddItemToArray(tones, cJSON_CreateNumber(i));
+            const zw_value_t *cfg = zw_node_value(n, 0, CC_CONFIGURATION, SIREN_PARAM, 0);
+            int tone = cfg ? (cfg->value >> 8) & 0xff : 0, vol = cfg ? cfg->value & 0xff : 0;
+            if (tone >= 1 && tone <= SIREN_TONES) cJSON_AddNumberToObject(attrs, "tone", tone);
+            if (vol >= 1 && vol <= 3) cJSON_AddNumberToObject(attrs, "volume_level", vol == 1 ? 0.33 : vol == 2 ? 0.67 : 1.0);
+        }
     } else if (!strcmp(domain, "light")) {
         copy(state, len, v->value > 0 ? "on" : "off");
         if (attrs) {
@@ -552,6 +572,39 @@ static hub_result_t set(zw_ctrl_t *c, const zw_node_t *n, const zw_value_t *v, i
     return result_of(zw_ctrl_set_value(c, n->info.id, v->endpoint, v->cc, v->prop, value, v->size));
 }
 
+/* siren.turn_on data: "tone" 1..5 (number or text) and "volume_level" 0..1. On an Aeotec siren
+ * these set parameter 37 first (only when it changes); elsewhere they are refused. */
+static hub_result_t siren_sound(zw_ctrl_t *c, const zw_node_t *n, const zw_value_t *v, const cJSON *data)
+{
+    const cJSON *t = data ? cJSON_GetObjectItemCaseSensitive(data, "tone") : NULL;
+    double vol = 0;
+    bool has_vol = num_field(data, "volume_level", &vol);
+    if (!t && !has_vol) return HUB_OK;
+    if (v->endpoint || !aeotec_siren(n)) return HUB_ERR_NOT_SUPPORTED;
+    const zw_value_t *cfg = zw_node_value(n, 0, CC_CONFIGURATION, SIREN_PARAM, 0);
+    int tone = cfg ? (cfg->value >> 8) & 0xff : 1, level = cfg ? cfg->value & 0xff : 3;
+    if (tone < 1 || tone > SIREN_TONES) tone = 1;
+    if (level < 1 || level > 3) level = 3;
+    if (t) {
+        double x;
+        if (cJSON_IsNumber(t)) x = t->valuedouble;
+        else if (cJSON_IsString(t) && t->valuestring[0]) {
+            char *end;
+            x = strtod(t->valuestring, &end);
+            if (*end) return HUB_ERR_INVALID;
+        } else return HUB_ERR_INVALID;
+        if (!isfinite(x) || x != (int)x || x < 1 || x > SIREN_TONES) return HUB_ERR_INVALID;
+        tone = (int)x;
+    }
+    if (has_vol) {
+        if (vol < 0 || vol > 1) return HUB_ERR_INVALID;
+        level = vol <= 0.34 ? 1 : vol <= 0.67 ? 2 : 3;
+    }
+    int32_t want = (tone << 8) | level;
+    if (cfg && cfg->value == want) return HUB_OK;
+    return result_of(zw_ctrl_set_value(c, n->info.id, 0, CC_CONFIGURATION, SIREN_PARAM, want, 2));
+}
+
 static hub_result_t set_setpoint(zw_ctrl_t *c, const zw_node_t *n, const zw_value_t *sp, double degrees)
 {
     if (!sp) return HUB_ERR_NOT_SUPPORTED;
@@ -606,6 +659,10 @@ static hub_result_t value_service(zw_ctrl_t *c, const zw_node_t *n, const zw_val
 {
     double x;
     bool on = v->value > 0;
+    if (!strcmp(domain, "siren") && !strcmp(svc, "turn_on")) {
+        hub_result_t r = siren_sound(c, n, v, data);
+        return r == HUB_OK ? set(c, n, v, 1) : r;
+    }
     if (!strcmp(domain, "switch") || !strcmp(domain, "siren")) {
         if (!strcmp(svc, "turn_on")) return set(c, n, v, 1);
         if (!strcmp(svc, "turn_off")) return set(c, n, v, 0);

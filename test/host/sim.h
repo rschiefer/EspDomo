@@ -44,7 +44,10 @@ typedef struct sim_node {
     bool lifeline_mc;
     struct { uint8_t node, ep, mc; } grp[3][5]; /* association groups 1..3 */
     uint8_t grp_n[3];
-    uint8_t config[16];
+    int32_t config[64];        /* configuration parameters 0..63 */
+    uint8_t config_size[64];   /* 0 = 1 byte */
+    int config_sets;           /* Configuration Sets received */
+    int config_sets_at_sw;     /* config_sets when the last Switch Set came */
     bool supervision_used;
     int rx_count;
     int nmi_count;

@@ -253,7 +253,8 @@ too, since it has the WiFi form.
 
 `http://espdomo.local/` (also `/home`; **Home** at the top of the Z-Wave page) shows
 every device's entities by room, the way Home Assistant does: switches and
-sirens with a toggle, lights and fans with a slider, covers with open / close /
+sirens with a toggle (an Aeotec Siren Gen5 also gets Sound 1–5 and Low / Medium /
+High volume, used when it turns on), lights and fans with a slider, covers with open / close /
 position, thermostats with mode and setpoint, sensors with their value, door
 and motion sensors as Open / Closed, Detected / Clear. It follows changes live.
 
@@ -413,7 +414,7 @@ How devices appear in Home Assistant:
 
 | Z-Wave | Home Assistant |
 |---|---|
-| Binary Switch | switch; siren for devices whose class is Siren (e.g. Aeotec Siren Gen5) |
+| Binary Switch | switch; siren for devices whose class is Siren (e.g. Aeotec Siren Gen5: also tones 1–5 and volume, through its parameter 37) |
 | Multilevel Switch | light (dimmer); cover for shade/blind motors; fan for fan controllers (from the device class) |
 | Thermostat Mode + Setpoint + Operating State | one climate entity (mode, target temperature, heat/cool range, current temperature, heating/cooling) plus a number per setpoint |
 | Multilevel Sensor, Meter, Battery | sensor (energy as total_increasing) |
@@ -537,6 +538,7 @@ GET  /api/hub/changes?since=N         {"seq","resync","changes":[{seq,type:"stat
                                        hub restarted: read /api/hub/devices again
 POST /api/hub/services/{domain}/{service}  {"entity_id":"...", ...service data}
                                        switch, siren: turn_on turn_off toggle
+                                       siren (Aeotec Siren Gen5): turn_on {tone 1-5, volume_level 0-1}
                                        light: turn_on {brightness 0-255 | brightness_pct} turn_off toggle
                                        cover: open_cover close_cover set_cover_position {position} toggle
                                        fan: turn_on|set_percentage {percentage} turn_off toggle

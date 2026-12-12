@@ -358,10 +358,10 @@ function isOn(e) {
     !(e.domain === "binary_sensor" && e.device_class === "battery");
 }
 
-function toggle(e) {
+function toggle(e, onData) {
   const w = el("label", { class: "switch" });
   const i = el("input", { type: "checkbox", checked: e.state === "on", disabled: e.state === "unavailable" });
-  i.addEventListener("change", () => call(e, `${e.domain}.${i.checked ? "turn_on" : "turn_off"}`));
+  i.addEventListener("change", () => call(e, `${e.domain}.${i.checked ? "turn_on" : "turn_off"}`, i.checked && onData ? onData() : undefined));
   w.append(i, el("span"));
   return w;
 }
@@ -404,11 +404,32 @@ function climateControls(e) {
   return parts;
 }
 
+/* a siren with sounds (Aeotec Siren Gen5): pick the sound and the volume used when it turns on */
+const SIREN_VOLUMES = [[0.33, "Low"], [0.67, "Medium"], [1, "High"]];
+function sirenControls(e) {
+  const a = e.attributes || {};
+  const off = e.state === "unavailable";
+  const tone = el("select", { disabled: off, title: "Sound" });
+  for (const t of a.available_tones) tone.append(el("option", { value: String(t), selected: t === a.tone, text: `Sound ${t}` }));
+  tone.value = String(a.tone ?? a.available_tones[0]);
+  const vol = el("select", { disabled: off, title: "Volume" });
+  const cur = a.volume_level === undefined ? 1 : a.volume_level;
+  const near = SIREN_VOLUMES.reduce((b, v) => Math.abs(v[0] - cur) < Math.abs(b[0] - cur) ? v : b);
+  for (const [v, label] of SIREN_VOLUMES) vol.append(el("option", { value: String(v), selected: v === near[0], text: label }));
+  vol.value = String(near[0]);
+  const data = () => ({ tone: Number(tone.value), volume_level: Number(vol.value) });
+  return [el("div", { class: "row" }, el("span", { class: "state", text: off ? "Unavailable" : e.state === "on" ? "On" : "Off" }), toggle(e, data)),
+    el("div", { class: "row" }, tone, vol)];
+}
+
 function controls(e) {
   const off = e.state === "unavailable";
   const a = e.attributes || {};
   switch (e.domain) {
-    case "switch": case "siren":
+    case "siren":
+      if (Array.isArray(a.available_tones) && a.available_tones.length) return sirenControls(e);
+      /* falls through */
+    case "switch":
       return [el("div", { class: "row" }, el("span", { class: "state", text: off ? "Unavailable" : e.state === "on" ? "On" : "Off" }), toggle(e))];
     case "light": {
       const pct = a.brightness ? Math.round(a.brightness * 100 / 255) : 0;
