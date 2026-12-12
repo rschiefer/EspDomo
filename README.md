@@ -283,6 +283,14 @@ POST /api/hub/automations             a definition (see components/hub/include/h
 POST /api/hub/automations/{id}/run|enable|disable|delete
 ```
 
+### Batteries and attention
+
+A **Needs attention** banner tops the dashboard when a battery is at 20 % or
+less (or the device says it is low), or when a device stops responding (all
+its entities unavailable: a dead Z-Wave node, an offline camera).
+**Batteries** lists every battery device, lowest first. For a warning
+elsewhere, add an automation on a device's *Battery low* entity.
+
 ### History (Home → Logbook, and each device's settings)
 
 Every state change and button press is recorded (like Home Assistant's

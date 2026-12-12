@@ -107,6 +107,12 @@ h2.room:first-child { margin-top: 0; }
 .loglist .day { font-weight: 600; color: var(--muted); margin: 10px 0 4px; font-size: 13px; }
 .loglist .row { display: flex; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .loglist .t { color: var(--muted); font-variant-numeric: tabular-nums; width: 44px; flex: none; }
+.attention { background: var(--card); border: 1px solid var(--warn); border-radius: 12px; padding: 10px 14px;
+        margin-bottom: 16px; display: flex; flex-direction: column; gap: 4px; }
+.attention b { color: var(--warn); }
+.battrow { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.battrow span:first-child { flex: 1; }
+.battrow meter { width: 90px; }
 label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
 </style>
 </head>
@@ -119,11 +125,13 @@ label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px
   <button id="btnAutos">Automations</button>
   <button id="btnRooms">Rooms</button>
   <button id="btnLog">Logbook</button>
+  <button id="btnBatt">Batteries</button>
   <button id="btnGroups">Groups</button>
   <button id="btnCams">Cameras</button>
   <a class="btn" href="/zwave" id="linkZwave">Z-Wave</a>
 </header>
 <main>
+  <div id="attention"></div>
   <div id="rooms"></div>
 </main>
 
@@ -183,6 +191,14 @@ label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px
       <button id="aeCancel">Cancel</button>
       <button class="primary" id="aeSave">Save</button>
     </div>
+  </div>
+</div>
+
+<div class="overlay" id="battDlg">
+  <div class="panel">
+    <h3>Batteries</h3>
+    <div id="battList"></div>
+    <div class="actions"><button id="battClose">Close</button></div>
   </div>
 </div>
 
@@ -449,8 +465,49 @@ function tile(e, dev) {
 /* devices that others are connected through (the controller) are managed on the Z-Wave page */
 function isHubDevice(d) { return devices.some((x) => x.via_device === d.id); }
 
+/* ---- batteries and devices that need attention ---- */
+
+const BATTERY_LOW_PCT = 20;
+/* [{d, level (number or null), low (bool)}] for every device that reports a battery */
+function batteries() {
+  const out = [];
+  for (const d of devices) {
+    const lvl = d.entities.find((e) => e.domain === "sensor" && e.device_class === "battery");
+    const low = d.entities.find((e) => e.domain === "binary_sensor" && e.device_class === "battery");
+    if (!lvl && !low) continue;
+    const n = lvl ? parseFloat(lvl.state) : NaN;
+    out.push({ d, level: Number.isFinite(n) ? n : null, low: (low && low.state === "on") || (Number.isFinite(n) && n <= BATTERY_LOW_PCT) });
+  }
+  return out.sort((a, b) => (a.level ?? 101) - (b.level ?? 101) || a.d.name.localeCompare(b.d.name));
+}
+/* a device is unreachable when all its main entities are unavailable */
+function unreachable(d) {
+  const main = d.entities.filter((e) => !e.entity_category && e.state !== undefined);
+  return main.length > 0 && main.every((e) => e.state === "unavailable");
+}
+function renderAttention() {
+  const items = [];
+  for (const b of batteries()) if (b.low) items.push(`${b.d.name}: battery ${b.level !== null ? b.level + "%" : "low"}`);
+  for (const d of devices) if (!isHubDevice(d) && !d.id.startsWith("group_") && unreachable(d)) items.push(`${d.name}: not responding`);
+  const box = $("attention");
+  if (!items.length) { box.replaceChildren(); box.className = ""; return; }
+  box.className = "attention";
+  box.replaceChildren(el("b", { text: "Needs attention" }), ...items.map((t) => el("div", { text: t })));
+}
+function renderBatteries() {
+  const list = batteries();
+  $("battList").replaceChildren(...list.map((b) => el("div", { class: "battrow" },
+    el("span", { text: b.d.name }),
+    b.level !== null ? el("meter", { min: "0", max: "100", low: String(BATTERY_LOW_PCT + 1), high: "50", optimum: "100", value: String(b.level) }) : null,
+    el("span", { text: b.level !== null ? `${b.level}%` : b.low ? "Low" : "OK" }))));
+  if (!list.length) $("battList").replaceChildren(el("div", { class: "dev", text: "No battery devices." }));
+}
+$("btnBatt").addEventListener("click", () => { renderBatteries(); $("battDlg").classList.add("show"); });
+$("battClose").addEventListener("click", () => $("battDlg").classList.remove("show"));
+
 function render() {
   if (busy) return;  /* the user is moving a slider or the setpoint: don't redraw under them */
+  renderAttention();
   const showHidden = $("showHidden").checked;
   const groups = new Map();
   for (const d of devices) {

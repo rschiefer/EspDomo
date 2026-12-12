@@ -290,6 +290,18 @@ def main():
     segs = json.loads(ctx.eval('JSON.stringify(__find(document.getElementById("edHist"), (e) => e.className === "histbar")[0].children.map((s) => s.className))'))
     check(segs == ["off", "on", "off"], f"bar segments {segs}")
     check(errors() == [], "no errors in history")
+
+    # attention banner and batteries
+    ctx.eval('document.getElementById("entityDlg").classList.remove("show"); document.getElementById("logDlg").classList.remove("show"); editing = null')
+    att = ctx.eval('render(), document.getElementById("attention").textContent')
+    check("Garage cam: not responding" in att and "battery" not in att, f"offline camera needs attention, batteries fine ({att})")
+    ctx.eval('document.getElementById("btnBatt").click()')
+    bl = ctx.eval('document.getElementById("battList").textContent')
+    check("87%" in bl, f"battery list ({bl})")
+    ctx.eval('for (const d of devices) for (const e of d.entities) if (e.domain === "sensor" && e.device_class === "battery") e.state = "12"; render()')
+    att = ctx.eval('document.getElementById("attention").textContent')
+    check("battery 12%" in att, f"low battery needs attention ({att})")
+    check(errors() == [], "no errors with batteries")
     sys.exit(1 if failures else 0)
 
 
