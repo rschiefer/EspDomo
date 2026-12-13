@@ -27,6 +27,7 @@
 #include "zw_driver.h"
 #include "cam.h"
 #include "kasa.h"
+#include "presence.h"
 #include "hub_provider.h"
 
 static const char *TAG = "espdomo";
@@ -195,10 +196,11 @@ void app_main(void)
     if (backup_start() != ESP_OK) ESP_LOGE(TAG, "backup storage failed to start");
 
     /* other providers next to Z-Wave */
-    static const hub_provider_t *providers[2];
+    static const hub_provider_t *providers[3];
     providers[0] = cam_init();
     providers[1] = kasa_init();
-    zw_driver_set_providers(providers, 2);
+    providers[2] = presence_init();
+    zw_driver_set_providers(providers, 3);
 
     const zw_driver_app_hooks_t hooks = {.sys_status = sys_status, .sys_request = sys_request};
     ESP_ERROR_CHECK(zw_driver_start(&hooks));
@@ -211,6 +213,7 @@ void app_main(void)
         if (err != ESP_OK) ESP_LOGE(TAG, "mqtt failed: %s", esp_err_to_name(err));
         if (cam_start() != ESP_OK) ESP_LOGE(TAG, "cameras failed to start");
         if (kasa_start() != ESP_OK) ESP_LOGE(TAG, "plugs failed to start");
+        if (presence_start() != ESP_OK) ESP_LOGE(TAG, "presence failed to start");
         err = web_start();
         if (err != ESP_OK) ESP_LOGE(TAG, "web server failed: %s", esp_err_to_name(err));
         web_ok = err == ESP_OK;

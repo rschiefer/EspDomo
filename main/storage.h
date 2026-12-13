@@ -31,5 +31,7 @@ char *storage_load_cams(void);
 void storage_save_cams(const char *json);
 char *storage_load_kasa(void);
 void storage_save_kasa(const char *json);
+char *storage_load_presence(void);
+void storage_save_presence(const char *json);
 char *storage_load_groups(void);
 void storage_save_groups(void *ctx, const char *json);

@@ -123,6 +123,7 @@ h2.room:first-child { margin-top: 0; }
 .scantbl th { text-align: left; color: var(--muted); font-weight: 500; padding: 4px 6px; border-bottom: 1px solid var(--line); }
 .scantbl td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .scantbl small { color: var(--muted); }
+.scantbl button.track { padding: 0; border: 0; background: none; color: var(--accent); font-size: 12px; text-decoration: underline; cursor: pointer; }
 label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
 /* EspDomo brand (docs/brand): navy header with the logo */
 header { background: var(--brand); border-bottom-color: var(--brand-line); color: #F3F5F7; }
@@ -235,6 +236,7 @@ header label.top { color: #D5DEE8; }
     </div>
     <div class="dev" id="scStatus"></div>
     <div id="scPlugs"></div>
+    <div id="scTracked"></div>
     <div id="scResults"></div>
     <div class="actions"><button id="scClose">Close</button></div>
   </div>
@@ -366,7 +368,7 @@ async function call(entity, service, data) {
 /* ---- state display ---- */
 
 const ICONS = { switch: "🔌", siren: "🚨", light: "💡", cover: "🪟", fan: "🌀", climate: "🌡️", sensor: "📈",
-  binary_sensor: "⚪", button: "🔘", event: "🔔", number: "🔢", camera: "📷" };
+  binary_sensor: "⚪", button: "🔘", event: "🔔", number: "🔢", camera: "📷", device_tracker: "📱" };
 const CLASS_ICONS = { door: "🚪", garage_door: "🚪", window: "🪟", motion: "🏃", moisture: "💧", smoke: "🔥",
   carbon_monoxide: "☁️", battery: "🔋", temperature: "🌡️", humidity: "💧", illuminance: "☀️", power: "⚡",
   energy: "⚡", opening: "🚪", lock: "🔒", occupancy: "🏠", tamper: "⚠️", problem: "⚠️", vibration: "📳" };
@@ -388,11 +390,12 @@ function stateText(e) {
     return e.state === "on" ? w[0] : e.state === "off" ? w[1] : "—";
   }
   if (e.state === undefined || e.state === "unknown") return "—";
+  if (e.domain === "device_tracker") return e.state === "home" ? "Home" : e.state === "not_home" ? "Away" : e.state;
   return e.state;
 }
 
 function isOn(e) {
-  return ["on", "open", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"].includes(e.state) &&
+  return ["on", "home", "open", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"].includes(e.state) &&
     !(e.domain === "binary_sensor" && e.device_class === "battery");
 }
 
@@ -566,10 +569,12 @@ $("battClose").addEventListener("click", () => $("battDlg").classList.remove("sh
 
 /* ---- scan: devices on the network, Wi-Fi networks, Bluetooth ---- */
 
-let scanTimer = null, kasaPlugs = [], lastScan = null;
+let scanTimer = null, kasaPlugs = [], tracked = [], lastScan = null;
 async function loadPlugs() {
   try { kasaPlugs = (await api("GET", "/api/kasa")).plugs || []; } catch (e) { kasaPlugs = []; }
+  try { tracked = (await api("GET", "/api/presence")).devices || []; } catch (e) { tracked = []; }
   renderPlugs();
+  renderTracked();
   if (lastScan) renderScan(lastScan);
 }
 function renderPlugs() {
@@ -582,6 +587,43 @@ function renderPlugs() {
       await loadPlugs();
       loadDevices().catch(() => {});
     } }))));
+}
+/* presence: phones tracked home / away by their hardware address */
+function renderTracked() {
+  if (!tracked.length) { $("scTracked").replaceChildren(); return; }
+  $("scTracked").replaceChildren(el("h4", { text: "Tracked for presence" }), ...tracked.map((t) => el("div", { class: "row" },
+    el("span", {}, t.name, sub(`${t.mac}${t.ip ? " · " + t.ip : ""} · ${t.state === "home" ? "home" : t.state === "not_home" ? "away" : "not seen yet"}`)),
+    el("button", { text: "Remove", onclick: async () => {
+      if (!confirm(`Stop tracking ${t.name}?`)) return;
+      try { await api("POST", `/api/presence/${t.id}/delete`); } catch (e) { toast(e.message); }
+      await loadPlugs();
+      loadDevices().catch(() => {});
+    } }))));
+}
+async function trackHost(h, btn) {
+  const name = prompt("Name to show for this device (for example: Alex's phone)", h.name || "");
+  if (!name) return;
+  btn.disabled = true;
+  try {
+    await api("POST", "/api/presence", { name, mac: h.mac, ip: h.ip });
+    toast(`${name} is tracked: home or away`);
+  } catch (e) { toast(`Track: ${e.message}`); }
+  await loadPlugs();
+  loadDevices().catch(() => {});
+}
+function addressCell(h) {
+  const out = [h.ip];
+  if (h.mac) out.push(el("div", {}, el("small", { text: h.mac })));
+  if (h.mac && h.kind !== "Router") {
+    const mac = h.mac.toLowerCase();
+    if (tracked.some((t) => t.mac === mac)) out.push(" ", el("small", { text: "· tracked" }));
+    else {
+      const b = el("button", { text: "Track", class: "track", title: "Show this device as home or away" });
+      b.addEventListener("click", () => trackHost(h, b));
+      out.push(" ", b);
+    }
+  }
+  return out;
 }
 async function addPlug(h, btn) {
   btn.disabled = true;
@@ -617,7 +659,7 @@ function renderScan(r) {
   const hosts = r.hosts || [], wifi = r.wifi || [], ble = r.bluetooth || [];
   if (hosts.length || errs.network) {
     out.push(...scanTable("Home network", ["Address", "What it is", "Protocol", "Maker"],
-      hosts.map((h) => [[h.ip, h.mac ? el("div", {}, el("small", { text: h.mac })) : null],
+      hosts.map((h) => [addressCell(h),
         [h.name ? el("b", { text: h.name }) : null, h.name ? el("br") : null, h.kind],
         plugCell(h), h.vendor || "—"]), errs.network || "Nothing found."));
   }
@@ -860,6 +902,7 @@ function stateChoices(e) {
   if (e.domain === "binary_sensor") { const w = BINARY_WORDS[e.device_class] || ["On", "Off"]; return [["on", w[0]], ["off", w[1]]]; }
   if (["switch", "siren", "light", "fan"].includes(e.domain)) return [["on", "On"], ["off", "Off"]];
   if (e.domain === "cover") return [["open", "Open"], ["closed", "Closed"]];
+  if (e.domain === "device_tracker") return [["home", "Home"], ["not_home", "Away"]];
   if (e.domain === "climate") return ((e.attributes || {}).hvac_modes || []).map((m) => [m, m.replace("_", " ")]);
   return null;
 }

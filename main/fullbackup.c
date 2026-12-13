@@ -4,6 +4,7 @@
 #include "hub_registry.h"
 #include "cam.h"
 #include "kasa.h"
+#include "presence.h"
 #include "hub_group.h"
 #include "hub_auto.h"
 
@@ -57,6 +58,7 @@ static void export_fn(zw_ctrl_t *c, void *arg)
     cJSON_AddItemToObject(p, "automations", cJSON_Duplicate(hub_auto_list(zw_driver_autos()), true));
     cJSON_AddItemToObject(p, "cameras", cam_backup_json());
     cJSON_AddItemToObject(p, "kasa", kasa_backup_json());
+    cJSON_AddItemToObject(p, "presence", presence_backup_json());
     cJSON_AddItemToObject(p, "groups", cJSON_Duplicate(hub_group_list(zw_driver_groups()), true));
     e->out = cJSON_PrintUnformatted(doc);
     cJSON_Delete(doc);
@@ -224,6 +226,8 @@ int fullbackup_restore(char *json, char *msg, size_t msg_len)
         if (cJSON_IsArray(cams) && !cam_restore_json(cams)) ESP_LOGW(TAG, "cameras not restored");
         const cJSON *plugs = cJSON_GetObjectItemCaseSensitive(platform, "kasa");
         if (cJSON_IsArray(plugs) && !kasa_restore_json(plugs)) ESP_LOGW(TAG, "plugs not restored");
+        const cJSON *tracked = cJSON_GetObjectItemCaseSensitive(platform, "presence");
+        if (cJSON_IsArray(tracked) && !presence_restore_json(tracked)) ESP_LOGW(TAG, "tracked devices not restored");
         cJSON_Delete(platform);
     }
     snprintf(msg, msg_len, "ok");

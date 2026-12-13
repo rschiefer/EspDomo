@@ -66,7 +66,7 @@ static hub_registry_t s_reg;                   /* hub settings: names, areas, hi
 static EXT_RAM_BSS_ATTR hub_auto_t s_auto;     /* entity automations */
 static EXT_RAM_BSS_ATTR hub_group_t s_group;   /* device groups */
 static hub_history_t s_hist;                   /* state history (records in PSRAM) */
-static const hub_provider_t *s_providers[4];   /* groups, then the app's */
+static const hub_provider_t *s_providers[6];   /* groups, then the app's */
 static zw_api_t s_api;
 static QueueHandle_t s_q;
 static StreamBufferHandle_t s_rx;

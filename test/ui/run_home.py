@@ -323,7 +323,9 @@ def main():
     scan_run = {"running": True, "phase": "finding devices", "hosts": [], "wifi": [], "bluetooth": [], "errors": {}}
     scan_done = {"running": False, "phase": "done", "finished": 1797000000,
                  "hosts": [{"ip": "192.168.1.21", "mac": "00:03:93:aa:bb:01", "vendor": "TP-Link", "name": "Lamp",
-                            "kind": "TP-Link Kasa device", "protocol": "Wi-Fi (Kasa local)", "ports": [80, 9999]}],
+                            "kind": "TP-Link Kasa device", "protocol": "Wi-Fi (Kasa local)", "ports": [80, 9999]},
+                           {"ip": "192.168.1.1", "mac": "02:00:00:00:00:fe", "kind": "Router", "protocol": "Wi-Fi", "ports": [80]},
+                           {"ip": "192.168.1.40", "mac": "AA:11:22:33:44:55", "vendor": "", "kind": "Phone", "protocol": "Wi-Fi", "ports": [62078]}],
                  "wifi": [{"ssid": "Home", "bssid": "02:00:00:00:00:01", "rssi": -40, "channel": 6, "security": "WPA2", "connected": True},
                           {"ssid": "", "bssid": "02:00:00:00:00:02", "rssi": -80, "channel": 1, "security": "open"}],
                  "bluetooth": [], "errors": {"bluetooth": "Bluetooth would not start (3)"}}
@@ -342,7 +344,7 @@ def main():
     ctx.eval(f'__api["/api/scan"] = {json.dumps(scan_done)}; __runTimers()')
     settle()
     res = ctx.eval('document.getElementById("scResults").textContent')
-    check("Home network (1)" in res and "Lamp" in res and "TP-Link Kasa device" in res and "Wi-Fi (Kasa local)" in res, f"network table ({res[:160]})")
+    check("Home network (3)" in res and "Lamp" in res and "TP-Link Kasa device" in res and "Wi-Fi (Kasa local)" in res, f"network table ({res[:160]})")
     check("Nearby Wi-Fi networks (2)" in res and "this hub" in res and "hidden" in res and "strong" in res and "weak" in res, "Wi-Fi table")
     check("Bluetooth would not start" in res, "Bluetooth error shown")
     # a Kasa plug found by the scan: Add puts it in EspDomo
@@ -361,6 +363,27 @@ def main():
         settle()
     p = posts()
     check(any(x["path"] == "/api/kasa/kasa_1/delete" for x in p), f"Remove plug -> {p}")
+    # presence: Track on a phone row (not the router), then the tracked list with Remove
+    tb = ctx.eval('__find(document.getElementById("scResults"), (e) => e.tagName === "BUTTON" && e.textContent === "Track").length')
+    check(tb == 2, f"Track on the plug and phone rows, not the router ({tb})")
+    ctx.eval('__api["/api/presence"] = {devices: [{id: "presence_1", name: "Alex phone", mac: "aa:11:22:33:44:55", ip: "192.168.1.40", away_after: 600, state: "unknown"}]};'
+             'globalThis.prompt = () => "Alex phone";'
+             '__find(document.getElementById("scResults"), (e) => e.tagName === "BUTTON" && e.textContent === "Track")[1].click()')
+    for _ in range(4):
+        settle()
+    p = [x for x in posts() if x["path"] == "/api/presence"]
+    check(p and p[-1]["body"] == {"name": "Alex phone", "mac": "AA:11:22:33:44:55", "ip": "192.168.1.40"}, f"Track -> {p}")
+    trk = ctx.eval('document.getElementById("scTracked").textContent')
+    res = ctx.eval('document.getElementById("scResults").textContent')
+    check("Alex phone" in trk and "not seen yet" in trk and "tracked" in res, f"tracked list ({trk})")
+    ctx.eval('__find(document.getElementById("scTracked"), (e) => e.tagName === "BUTTON" && e.textContent === "Remove")[0].click()')
+    for _ in range(4):
+        settle()
+    check(any(x["path"] == "/api/presence/presence_1/delete" for x in posts()), "Remove tracked")
+    w = ctx.eval('[stateText({domain: "device_tracker", state: "home"}), stateText({domain: "device_tracker", state: "not_home"}),'
+                 'isOn({domain: "device_tracker", state: "home"}), icon({domain: "device_tracker"}),'
+                 'stateChoices({domain: "device_tracker"}).length].join("|")')
+    check(w == "Home|Away|true|📱|2", f"device_tracker words ({w})")
     check(ctx.eval('document.getElementById("scStatus").textContent').startswith("Done"), "done status")
     ctx.eval('document.getElementById("scClose").click()')
     check(errors() == [], "no errors in scan")

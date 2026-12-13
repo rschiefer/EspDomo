@@ -23,6 +23,7 @@
 #include "lwip/priv/tcpip_priv.h"
 #include "lwip/tcpip.h"
 #include "mdns.h"
+#include "lan.h"
 #include "netscan.h"
 
 #if CONFIG_BT_NIMBLE_ENABLED
@@ -53,98 +54,21 @@ static uint32_t now_unix(void)
     return t > 1600000000 ? (uint32_t)t : 0;
 }
 
-/* ---- network: ARP sweep ---- */
+/* ---- network: ARP sweep (lan.c) ---- */
 
-#define ARP_BATCH 6 /* requests at a time: the ARP table holds only ARP_TABLE_SIZE (10) */
+static void be_bytes(uint32_t ip, uint8_t out[4]) { lan_be_bytes(ip, out); }
 
-typedef struct {
-    struct tcpip_api_call_data call;
-    struct netif *nif;
-    uint32_t ips[ARP_BATCH]; /* host order */
-    int count;
-} arp_req_t;
-
-static err_t arp_req_fn(struct tcpip_api_call_data *c)
+static void sweep_found(const lan_entry_t *e, void *ctx)
 {
-    arp_req_t *a = (arp_req_t *)c;
-    for (int i = 0; i < a->count; i++) {
-        ip4_addr_t ip;
-        ip.addr = lwip_htonl(a->ips[i]);
-        etharp_request(a->nif, &ip);
-    }
-    return ERR_OK;
-}
-
-typedef struct {
-    struct tcpip_api_call_data call;
-    struct netif *nif;
-    struct { uint32_t ip; uint8_t mac[6]; } e[ARP_TABLE_SIZE];
-    int n;
-} arp_read_t;
-
-static err_t arp_read_fn(struct tcpip_api_call_data *c)
-{
-    arp_read_t *a = (arp_read_t *)c;
-    a->n = 0;
-    for (size_t i = 0; i < ARP_TABLE_SIZE; i++) {
-        ip4_addr_t *ip;
-        struct netif *n;
-        struct eth_addr *eth;
-        if (etharp_get_entry(i, &ip, &n, &eth) && n == a->nif) {
-            a->e[a->n].ip = lwip_ntohl(ip->addr);
-            memcpy(a->e[a->n].mac, eth->addr, 6);
-            a->n++;
-        }
-    }
-    return ERR_OK;
-}
-
-static void be_bytes(uint32_t ip, uint8_t out[4])
-{
-    out[0] = ip >> 24; out[1] = ip >> 16; out[2] = ip >> 8; out[3] = ip;
-}
-
-static int arp_collect(struct netif *nif, uint8_t *found, uint32_t first, int count)
-{
-    arp_read_t rd = {.nif = nif};
-    tcpip_api_call(arp_read_fn, &rd.call);
-    int added = 0;
+    uint8_t b[4];
+    be_bytes(e->ip, b);
     LOCK();
-    for (int i = 0; i < rd.n; i++) {
-        uint32_t ip = rd.e[i].ip;
-        if (ip < first || ip >= first + (uint32_t)count) continue;
-        uint8_t b[4];
-        be_bytes(ip, b);
-        netscan_host_t *h = netscan_host(s_res, b);
-        if (!h) break;
-        memcpy(h->mac, rd.e[i].mac, 6);
+    netscan_host_t *h = netscan_host(s_res, b);
+    if (h) {
+        memcpy(h->mac, e->mac, 6);
         h->has_mac = true;
-        if (!found[ip - first]) added++;
-        found[ip - first] = 1;
     }
     UNLOCK();
-    return added;
-}
-
-static void arp_sweep(struct netif *nif, uint32_t first, int count)
-{
-    uint8_t *found = calloc(count, 1);
-    if (!found) return;
-    arp_collect(nif, found, first, count); /* what the table already knows */
-    for (int pass = 0; pass < 2; pass++) { /* a second try for the ones that were asleep */
-        int j = 0;
-        while (j < count) {
-            arp_req_t rq = {.nif = nif};
-            for (; j < count && rq.count < ARP_BATCH; j++) {
-                if (!found[j]) rq.ips[rq.count++] = first + j;
-            }
-            if (!rq.count) continue;
-            tcpip_api_call(arp_req_fn, &rq.call);
-            vTaskDelay(pdMS_TO_TICKS(pass ? 400 : 250));
-            arp_collect(nif, found, first, count);
-        }
-    }
-    free(found);
 }
 
 /* ---- network: TCP ports ---- */
@@ -264,26 +188,28 @@ static void mdns_names(uint32_t first, int count)
 
 static void scan_network(void)
 {
-    esp_netif_t *nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-    esp_netif_ip_info_t ipi;
-    if (!nif || esp_netif_get_ip_info(nif, &ipi) != ESP_OK || !ipi.ip.addr) {
+    lan_info_t li;
+    if (!lan_info(&li)) {
         LOCK();
         snprintf(s_res->error_network, sizeof(s_res->error_network), "not connected to the home network");
         UNLOCK();
         return;
     }
-    struct netif *lw = esp_netif_get_netif_impl(nif);
-    uint32_t ip = lwip_ntohl(ipi.ip.addr), gw = lwip_ntohl(ipi.gw.addr), mask = lwip_ntohl(ipi.netmask.addr);
-    if (mask < 0xFFFFFF00u) mask = 0xFFFFFF00u; /* a bigger network: just this hub's /24 */
-    uint32_t first = (ip & mask) + 1;
-    int count = (int)(~mask) - 1;
+    uint32_t ip = li.ip, gw = li.gw, first = li.first;
+    int count = li.count;
     LOCK();
     be_bytes(ip, s_res->self_ip);
     be_bytes(gw, s_res->gateway);
     netscan_host(s_res, s_res->self_ip);
     UNLOCK();
     set_phase("finding devices");
-    arp_sweep(lw, first, count);
+    lan_lock();
+    lan_entry_t known[10];
+    int nk = lan_arp_read(li.netif, known, 10); /* what the table already knows */
+    for (int i = 0; i < nk; i++)
+        if (known[i].ip >= first && known[i].ip < first + (uint32_t)count) sweep_found(&known[i], NULL);
+    lan_arp_sweep(li.netif, first, count, 2, sweep_found, NULL); /* twice: sleeping phones */
+    lan_unlock();
     set_phase("looking up names");
     mdns_names(first, count);
     /* the hub's own address */

@@ -7,8 +7,8 @@
 
 A small, self-contained smart-home hub on an ESP32-S3, shaped like Home
 Assistant (devices, entities, rooms, automations, MQTT discovery) and built to
-take several radios. Today: Z-Wave through a USB stick, IP cameras and TP-Link
-Kasa Wi-Fi plugs.
+take several radios. Today: Z-Wave through a USB stick, IP cameras, TP-Link
+Kasa Wi-Fi plugs and phone presence (home / away).
 
 Standalone Z-Wave smart-home controller: ESP32-S3-DevKitC-1 acting as USB host
 for a Zooz ZST39 (800-series Z-Wave LR stick in Serial API mode). The stick
@@ -371,8 +371,9 @@ press **Add** next to a "TP-Link Kasa device"; the hub checks that a plug
 answers there and takes its name. Each plug is a switch (device `kasa_<n>`,
 entity `kasa_<n>_switch`); plugs with energy monitoring also get Power (W)
 and Energy (kWh). The `kasa` task reads every plug every 10 s and sends on /
-off as soon as it is asked. They work in rooms, groups, automations, history
-and MQTT like any other switch, and are in the one-file backup. Power strips
+off as soon as it is asked. They work in rooms, groups, automations and
+history like any other switch, and are in the one-file backup (MQTT carries
+only Z-Wave entities for now). Power strips
 (HS300, KP303) and Kasa bulbs are not handled yet, nor plugs on the newer
 "KLAP" firmware that turned the local protocol off.
 
@@ -380,6 +381,33 @@ and MQTT like any other switch, and are in the one-file backup. Power strips
 GET  /api/kasa                 {"plugs":[{id,name,host,online,alias,model,mac,on,energy,error?}]}
 POST /api/kasa                 {"host","name"?} adds (checks it first); {"id","name"} renames
 POST /api/kasa/{id}/delete
+```
+
+### Presence (Home → Scan → Track)
+
+Shows whether a phone (or anything else on the home network) is home or
+away, with nothing to install on it. Run a scan and press **Track** on the
+device's row. Every 15 s the `presence` task flushes the hub's ARP table and
+asks the device's last address, twice; anything answering from the device's
+hardware (MAC) address is home. A device that has not answered for 2 min, or
+whose address is unknown, is looked for across the whole network (at most
+every 5 min), so a new address from the router is found. Silence for
+`away_after` seconds (default 600) means away. Each device is a
+`device_tracker` entity (`presence_<n>_tracker`, states `home` / `not_home`,
+attributes `source_type: router`, `mac`, `ip`, `last_seen`) for rooms,
+automations ("when everyone is away") and history, and the list is in the
+one-file backup.
+
+Phones use a private Wi-Fi address per network. It stays the same on one
+network unless the phone rotates it (iPhone: Settings → Wi-Fi → (i) →
+Private Wi-Fi Address → "Fixed" or "Off", not "Rotating"; Android:
+"Use randomized MAC" is per network and fixed by default). A sleeping phone
+may skip a check now and then, which is why away takes minutes.
+
+```
+GET  /api/presence             {"devices":[{id,name,mac,away_after,ip?,state,seen?}]}
+POST /api/presence             {"name","mac","ip"?,"away_after"?} adds; with "id" changes
+POST /api/presence/{id}/delete
 ```
 
 ### Scan (Home → Scan)
