@@ -347,16 +347,45 @@ GET  /api/hub/history/{entity_id}?since=T&limit=500
 Several devices shown and used as one, like Home Assistant's groups:
 **Sensors** ("All doors" is open when any door is, or only when all are),
 **Switches** (turn a mix of switches, lights, sirens and fans on or off
-together), **Lights** (with brightness) and **Blinds**. A group is a device
+together), **Lights** (with brightness), **Blinds** and **People** (phones
+tracked for presence: "Everyone" is home when anyone is, or only when all
+are, so "when Everyone becomes Away → arm, lights off"). A group is a device
 of its own with one entity, so it gets a tile, a room and a place in
 automations ("All doors becomes Open → ..."). Groups can't hold groups. Kept
 on the device and in the one-file backup.
 
 ```
 GET  /api/hub/groups                  {"groups":[{id,name,type,mode,device_class?,members,entity_id,state}]}
-POST /api/hub/groups                  {"name","type":"binary_sensor|switch|light|cover","mode":"any|all",
+POST /api/hub/groups                  {"name","type":"binary_sensor|switch|light|cover|presence","mode":"any|all",
                                        "device_class"?,"members":[entity ids]}; with "id" replaces it
 POST /api/hub/groups/{id}/delete
+```
+
+### Helpers (Home → Helpers)
+
+Home Assistant's helpers: entities that hold a bit of state for
+automations and the dashboard, each with its own tile.
+
+- **Toggle** (`input_boolean`): "Guest mode" on / off.
+- **Choice** (`input_select`): "House mode" Home / Away / Night / Vacation.
+  Set it from its tile or an automation; use it as a trigger ("House mode
+  becomes Night → lights off") or a condition ("only when House mode is
+  Away").
+- **Timer** (`timer`): "Porch light", 5:00. Start, pause, resume or cancel it
+  from the tile or an automation (`timer.start` takes an optional duration);
+  when it runs out it fires **finished**, an event trigger ("Porch light
+  finished → porch lamp off"). Cancelling doesn't fire it.
+
+States and running timers survive a restart; a timer that ran out while the
+hub was off finishes when it starts again. Kept in the one-file backup.
+
+```
+GET  /api/hub/helpers                 {"helpers":[{id,name,type,state,options?,duration_s?,finishes_at?,entity_id}]}
+POST /api/hub/helpers                 {"name","type":"input_boolean|input_select|timer","options"?:[2..10],
+                                       "duration_s"?}; with "id" replaces it (the state is kept when it fits)
+POST /api/hub/helpers/{id}/delete
+Services: input_boolean.turn_on|turn_off|toggle, input_select.select_option {"option"}|select_next|
+          select_previous|select_first|select_last, timer.start {"duration"?}|pause|cancel|finish
 ```
 
 ### Cameras (Home → Cameras)

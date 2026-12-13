@@ -7,6 +7,7 @@
 #include "presence.h"
 #include "notify.h"
 #include "hub_group.h"
+#include "hub_helper.h"
 #include "hub_auto.h"
 
 #include <stdlib.h>
@@ -67,6 +68,7 @@ static void export_fn(zw_ctrl_t *c, void *arg)
     cJSON_AddItemToObject(p, "presence", presence_backup_json());
     cJSON_AddItemToObject(p, "notify", notify_backup_json());
     cJSON_AddItemToObject(p, "groups", cJSON_Duplicate(hub_group_list(zw_driver_groups()), true));
+    cJSON_AddItemToObject(p, "helpers", cJSON_Duplicate(hub_helper_list(zw_driver_helpers()), true));
     e->out = cJSON_PrintUnformatted(doc);
     cJSON_Delete(doc);
     if (!e->out) e->err = "out of memory";
@@ -182,6 +184,17 @@ static void platform_fn(zw_ctrl_t *c, void *arg)
             free(s);
         } else {
             ESP_LOGW(TAG, "groups not restored");
+        }
+    }
+    const cJSON *helpers = cJSON_GetObjectItemCaseSensitive(arg, "helpers");
+    hub_helper_t *hp = zw_driver_helpers();
+    if (cJSON_IsArray(helpers)) {
+        if (hub_helper_load_json(hp, helpers)) {
+            char *s = hub_helper_export(hp);
+            if (s && hp->hooks.save) hp->hooks.save(hp->hooks.ctx, s);
+            free(s);
+        } else {
+            ESP_LOGW(TAG, "helpers not restored");
         }
     }
     const cJSON *autos = cJSON_GetObjectItemCaseSensitive(arg, "automations");

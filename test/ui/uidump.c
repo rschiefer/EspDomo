@@ -13,6 +13,7 @@
 #include "cam_model.h"
 #include "meshlight_model.h"
 #include "hub_group.h"
+#include "hub_helper.h"
 
 static harness_t H;
 static zw_event_log_t LOG;
@@ -57,9 +58,10 @@ static bool g_state(void *ctx, const char *id, char *st, size_t len, cJSON *a) {
 static ml_list_t MESH;
 static const hub_provider_t MESH_PROV = {.prefix = "mesh_", .device_count = ml_device_count, .device = ml_device,
                                          .state = ml_state, .service = ml_service, .ctx = &MESH};
-static const hub_provider_t *PROVS[3] = {&CAM_PROV, &MESH_PROV, NULL};
+static hub_helper_t HELPERS;
+static const hub_provider_t *PROVS[4] = {&CAM_PROV, &MESH_PROV, NULL, NULL};
 static zw_api_t API = {.events = &LOG, .hub = &FEED, .registry = &REG, .autos = &AUTOS, .sys_status = sys_status,
-                       .groups = &GROUPS, .providers = PROVS, .provider_count = 3};
+                       .groups = &GROUPS, .helpers = &HELPERS, .providers = PROVS, .provider_count = 4};
 
 static void add(cJSON *all, const char *path)
 {
@@ -81,6 +83,9 @@ int main(void)
     hub_group_hooks_t gh = {.state = g_state};
     hub_group_init(&GROUPS, &gh);
     PROVS[2] = &GROUPS.provider;
+    hub_helper_init(&HELPERS, NULL);
+    hub_helper_tick(&HELPERS, 1797100000);
+    PROVS[3] = &HELPERS.provider;
     prev = H.ctrl.hooks.event;
     H.ctrl.hooks.event = log_event;
     sim_add_switch(&H.sim, 2);
@@ -152,7 +157,17 @@ int main(void)
     mb->cid = 0x08B4;
     mb->mode = 'h';
     ml_got_hsl(mb, 65535, 0, 65535);
+    /* helpers: a toggle, the house mode, a running timer */
+    zw_api_handle(&H.ctrl, &API, "POST", "/api/hub/helpers", "{\"name\":\"Guest mode\",\"type\":\"input_boolean\"}", &rout);
+    free(rout);
+    zw_api_handle(&H.ctrl, &API, "POST", "/api/hub/helpers",
+                  "{\"name\":\"House mode\",\"type\":\"input_select\",\"options\":[\"Home\",\"Away\",\"Night\",\"Vacation\"]}", &rout);
+    free(rout);
+    zw_api_handle(&H.ctrl, &API, "POST", "/api/hub/helpers", "{\"name\":\"Porch timer\",\"type\":\"timer\",\"duration_s\":300}", &rout);
+    free(rout);
+    HELPERS.provider.service(&HELPERS, "helper_h3_state", "timer.start", NULL);
     cJSON *all = cJSON_CreateObject();
+    add(all, "/api/hub/helpers");
     add(all, "/api/hub/automations");
     add(all, "/api/hub/groups");
     add(all, "/api/hub/devices");

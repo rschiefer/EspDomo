@@ -9,7 +9,8 @@
 
 /* a tiny fake world: 4 entities with states */
 static struct { const char *id; char st[16]; } W[] = {
-    {"zw_door1", "off"}, {"zw_door2", "off"}, {"zw_lamp", "off"}, {"zw_blind", "closed"}};
+    {"zw_door1", "off"}, {"zw_door2", "off"}, {"zw_lamp", "off"}, {"zw_blind", "closed"},
+    {"phone_a", "home"}, {"phone_b", "not_home"}};
 static char calls[512];
 static int changes;
 static char changed_id[64];
@@ -181,4 +182,40 @@ TEST(group_validation_save_load)
     cJSON_free(s);
     hub_group_free(&g);
     hub_group_free(&r);
+}
+
+TEST(group_presence_everyone)
+{
+    hub_group_t g;
+    hub_group_hooks_t h = {.state = w_state, .call = w_call, .changed = w_changed};
+    hub_group_init(&g, &h);
+    set("phone_a", "home");
+    set("phone_b", "not_home");
+    char id[16];
+    CHECK(put(&g, "{\"name\":\"Anyone\",\"type\":\"presence\",\"members\":[\"phone_a\",\"phone_b\"]}", id) == NULL);
+    CHECK(put(&g, "{\"name\":\"Everyone\",\"type\":\"presence\",\"mode\":\"all\",\"members\":[\"phone_a\",\"phone_b\"]}", id) == NULL);
+    const hub_provider_t *p = &g.provider;
+    hub_device_t d;
+    hub_entity_t e[2];
+    CHECK_EQ(p->device(p->ctx, 0, &d, e, 2), 1);
+    CHECK_STR(e[0].domain, "device_tracker");
+    char st[16];
+    CHECK(p->state(p->ctx, "group_g1_state", st, sizeof(st), NULL));
+    CHECK_STR(st, "home");
+    CHECK(p->state(p->ctx, "group_g2_state", st, sizeof(st), NULL));
+    CHECK_STR(st, "not_home");
+    /* the last one leaves: both say away, and both changed */
+    changes = 0;
+    set("phone_a", "not_home");
+    hub_group_on_state(&g, "phone_a");
+    CHECK(p->state(p->ctx, "group_g1_state", st, sizeof(st), NULL));
+    CHECK_STR(st, "not_home");
+    CHECK(changes >= 1);
+    set("phone_a", "home");
+    set("phone_b", "home");
+    hub_group_on_state(&g, "phone_b");
+    CHECK(p->state(p->ctx, "group_g2_state", st, sizeof(st), NULL));
+    CHECK_STR(st, "home");
+    CHECK_EQ(p->service(p->ctx, "group_g1_state", "homeassistant.turn_on", NULL), HUB_ERR_NOT_SUPPORTED);
+    hub_group_free(&g);
 }

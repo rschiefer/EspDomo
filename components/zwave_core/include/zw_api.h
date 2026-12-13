@@ -59,6 +59,7 @@ struct zw_hub_feed;
 struct hub_registry;
 struct hub_auto;
 struct hub_group;
+struct hub_helper;
 struct hub_history;
 
 typedef struct {
@@ -67,6 +68,7 @@ typedef struct {
     struct hub_registry *registry; /* user's names / areas / hidden (hub_registry.h), NULL = none */
     struct hub_auto *autos;        /* entity automations (hub_auto.h), NULL = none */
     struct hub_group *groups;      /* device groups (hub_group.h), NULL = none */
+    struct hub_helper *helpers;    /* helpers (hub_helper.h), NULL = none */
     struct hub_history *history;   /* state history (hub_history.h), NULL = none */
     const struct hub_provider *const *providers; /* other providers (hub_provider.h) */
     int provider_count;

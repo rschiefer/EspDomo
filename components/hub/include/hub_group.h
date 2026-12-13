@@ -9,6 +9,8 @@
  *                  toggle all of them; on when any is on (or all)
  *   light          lights: turn_on (with brightness) / turn_off / toggle all of them
  *   cover          open / close / stop all of them; open when any is open (or all)
+ *   presence       phones (device_tracker): "home" when anyone is home ("mode":"all": when
+ *                  everyone is), else "not_home"; shown as a device_tracker
  * device_class  optional, for binary_sensor groups (door, motion, ...)
  *
  * Each group is a hub device "group_<id>" with one entity "group_<id>_state", given to the

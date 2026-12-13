@@ -24,7 +24,8 @@ static void save(hub_group_t *g)
 
 static bool type_ok(const char *t)
 {
-    return t && (!strcmp(t, "binary_sensor") || !strcmp(t, "switch") || !strcmp(t, "light") || !strcmp(t, "cover"));
+    return t && (!strcmp(t, "binary_sensor") || !strcmp(t, "switch") || !strcmp(t, "light") || !strcmp(t, "cover") ||
+                 !strcmp(t, "presence"));
 }
 
 /* the definition for an id, its position in *pos */
@@ -71,7 +72,7 @@ static const char *check(const cJSON *d)
     if (!cJSON_IsObject(d)) return "expected an object";
     const char *name = str_of(d, "name"), *type = str_of(d, "type"), *mode = str_of(d, "mode");
     if (!name || !*name || strlen(name) >= HUB_NAME_LEN) return "name required (up to 47 characters)";
-    if (!type_ok(type)) return "type must be binary_sensor, switch, light or cover";
+    if (!type_ok(type)) return "type must be binary_sensor, switch, light, cover or presence";
     if (mode && strcmp(mode, "any") && strcmp(mode, "all")) return "mode must be any or all";
     const char *dc = str_of(d, "device_class");
     if (dc && strlen(dc) > 31) return "device_class too long";
@@ -116,7 +117,7 @@ static void compute(hub_group_t *g, const cJSON *def, char *out, size_t len, cJS
 {
     const char *type = str_of(def, "type");
     bool all = !strcmp(str_of(def, "mode") ? str_of(def, "mode") : "any", "all");
-    bool cover = !strcmp(type, "cover");
+    bool cover = !strcmp(type, "cover"), presence = !strcmp(type, "presence");
     int on = 0, known = 0, total = 0;
     const cJSON *m;
     cJSON_ArrayForEach(m, cJSON_GetObjectItemCaseSensitive(def, "members"))
@@ -126,9 +127,9 @@ static void compute(hub_group_t *g, const cJSON *def, char *out, size_t len, cJS
         if (!g->hooks.state || !g->hooks.state(g->hooks.ctx, m->valuestring, st, sizeof(st), NULL)) continue;
         if (!strcmp(st, "unavailable") || !strcmp(st, "unknown")) continue;
         known++;
-        if (cover ? (!strcmp(st, "open") || !strcmp(st, "opening")) : !strcmp(st, "on")) on++;
+        if (cover ? (!strcmp(st, "open") || !strcmp(st, "opening")) : presence ? !strcmp(st, "home") : !strcmp(st, "on")) on++;
     }
-    const char *yes = cover ? "open" : "on", *no = cover ? "closed" : "off";
+    const char *yes = cover ? "open" : presence ? "home" : "on", *no = cover ? "closed" : presence ? "not_home" : "off";
     if (!known) snprintf(out, len, "unavailable");
     else snprintf(out, len, "%s", (all ? on == known : on > 0) ? yes : no);
     if (attrs) {
@@ -185,7 +186,7 @@ static int p_device(void *ctx, int i, hub_device_t *dev, hub_entity_t *ents, int
     const char *type = str_of(d, "type");
     /* the domain must be a static string */
     e->domain = !strcmp(type, "binary_sensor") ? "binary_sensor" : !strcmp(type, "light") ? "light"
-              : !strcmp(type, "cover") ? "cover" : "switch";
+              : !strcmp(type, "cover") ? "cover" : !strcmp(type, "presence") ? "device_tracker" : "switch";
     /* device_class: the definition's string lives as long as the definition (until a change) */
     e->device_class = str_of(d, "device_class");
     if (!strcmp(type, "cover")) e->supported_features = HUB_COVER_OPEN | HUB_COVER_CLOSE | HUB_COVER_STOP;
@@ -209,7 +210,7 @@ static hub_result_t p_service(void *ctx, const char *uid, const char *svc, const
     const char *type = str_of(d, "type");
     const char *dot = strchr(svc, '.');
     const char *name = dot ? dot + 1 : svc;
-    if (!strcmp(type, "binary_sensor")) return HUB_ERR_NOT_SUPPORTED;
+    if (!strcmp(type, "binary_sensor") || !strcmp(type, "presence")) return HUB_ERR_NOT_SUPPORTED;
     char member_svc[48];
     if (!strcmp(type, "cover")) {
         if (strcmp(name, "open_cover") && strcmp(name, "close_cover") && strcmp(name, "stop_cover")) return HUB_ERR_NOT_SUPPORTED;

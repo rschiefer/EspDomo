@@ -522,6 +522,63 @@ def main():
     t = ctx.eval('document.getElementById("autoClock").textContent')
     check("location" in t, f"location hint ({t!r})")
     check(errors() == [], "no errors in sun")
+
+    # helpers: tiles
+    ctx.eval('document.getElementById("autosDlg").classList.remove("show")')
+    ctx.eval('(() => { const i = __find(%s, (e) => e.attrs.type === "checkbox")[0]; i.checked = true; i.fire("change"); })()' % tile("Guest mode"))
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/services/input_boolean/turn_on" and p[0]["body"] == {"entity_id": "helper_h1_state"}, f"toggle helper -> {p}")
+    ctx.eval('(() => { const s = __find(%s, (e) => e.tagName === "SELECT")[0]; s.value = "Night"; s.fire("change"); })()' % tile("House mode"))
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/services/input_select/select_option" and p[0]["body"] == {"entity_id": "helper_h2_state", "option": "Night"},
+          f"house mode -> {p}")
+    opts = ctx.eval('__find(%s, (e) => e.tagName === "OPTION").map((o) => o.textContent).join("|")' % tile("House mode"))
+    check(opts == "Home|Away|Night|Vacation", f"house mode choices ({opts})")
+    tt = ctx.eval('%s.textContent' % tile("Porch timer"))
+    check("Pause" in tt and "Cancel" in tt, f"running timer has pause / cancel ({tt!r})")
+    ctx.eval('(() => { const b = __find(%s, (e) => e.tagName === "BUTTON" && e.textContent === "Cancel")[0]; b.click(); })()' % tile("Porch timer"))
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/services/timer/cancel", f"timer cancel -> {p}")
+    check(ctx.eval('clockText(65)') == "1:05" and ctx.eval('clockText(3725)') == "1:02:05", "timer clock text")
+    check(ctx.eval('timerText({state: "idle", attributes: {duration: 300}})') == "Idle · 5:00", "idle timer text")
+    check(ctx.eval('timerText({state: "paused", attributes: {remaining: 42}})') == "0:42 paused", "paused timer text")
+    # helpers in automations: an event trigger on a timer, a select action with its options
+    row = ctx.eval('(() => { const r = triggerRow({type: "event", entity_id: "helper_h3_state", event_type: "finished"}); return JSON.stringify(r.get()); })()')
+    check(json.loads(row) == {"type": "event", "entity_id": "helper_h3_state", "event_type": "finished"}, f"timer finished trigger ({row})")
+    row = ctx.eval('(() => { const r = actionRow({service: "input_select.select_option", entity_id: "helper_h2_state", data: {option: "Away"}}); return JSON.stringify(r.get()); })()')
+    check(json.loads(row) == {"service": "input_select.select_option", "entity_id": "helper_h2_state", "data": {"option": "Away"}}, f"select action ({row})")
+    row = ctx.eval('(() => { const r = conditionRow({type: "state", entity_id: "helper_h2_state", state: "Night"}); return JSON.stringify(r.get()); })()')
+    check(json.loads(row) == {"type": "state", "entity_id": "helper_h2_state", "state": "Night"}, f"house mode condition ({row})")
+    # the helpers dialog: list, new timer
+    ctx.eval('document.getElementById("btnHelpers").click()')
+    settle()
+    t = ctx.eval('document.getElementById("helperList").textContent')
+    check("House mode" in t and "Home / Away / Night / Vacation" in t and "Porch timer" in t, f"helpers listed ({t!r})")
+    ctx.eval('document.getElementById("btnNewHelper").click(); document.getElementById("heName").value = "Bath fan";'
+             'document.getElementById("heType").value = "timer"; document.getElementById("heType").fire("change");'
+             'document.getElementById("heDur").value = "15:00"; document.getElementById("heSave").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/helpers" and p[0]["body"] == {"name": "Bath fan", "type": "timer", "duration_s": 900}, f"new timer -> {p}")
+    ctx.eval('document.getElementById("btnNewHelper").click(); document.getElementById("heName").value = "Mode";'
+             'document.getElementById("heType").value = "input_select"; document.getElementById("heType").fire("change");'
+             'document.getElementById("heOptions").value = "Only"; document.getElementById("heSave").click()')
+    settle()
+    check(posts() == [] and "2 to 10" in ctx.eval('document.getElementById("toast").textContent'), "a choice needs 2 options")
+    check(ctx.eval('parseDuration("1:30:00")') == 5400 and ctx.eval('parseDuration("90")') == 90 and
+          ctx.eval('Number.isNaN(parseDuration("5m"))'), "durations parsed")
+    ctx.eval('document.getElementById("heCancel").click(); document.getElementById("helpersClose").click()')
+    # a presence group
+    ctx.eval('document.getElementById("btnGroups").click()')
+    settle()
+    ctx.eval('document.getElementById("btnNewGroup").click(); document.getElementById("geType").value = "presence"; document.getElementById("geType").fire("change")')
+    check(ctx.eval('document.getElementById("geModeLabel").textContent') == "Home when" and
+          ctx.eval('document.getElementById("geMode").children[1].textContent') == "everyone is home", "presence group words")
+    ctx.eval('document.getElementById("geCancel").click(); document.getElementById("groupsClose").click()')
+    check(errors() == [], "no errors in helpers")
     sys.exit(1 if failures else 0)
 
 

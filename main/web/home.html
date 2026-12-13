@@ -64,6 +64,7 @@ header .bell .count.show { display: inline-block; }
 .chart .area { fill: var(--accent); opacity: .12; }
 .chart text { fill: var(--muted); font-size: 11px; }
 .chartread { font-size: 12px; color: var(--muted); min-height: 16px; }
+.tile select.pick { font-size: 1.15em; padding: 4px 8px; min-width: 8em; }
 details#edSettings { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
 details#edSettings summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
 .tile .down { color: var(--warn); font-size: 12px; font-weight: 600; }
@@ -178,6 +179,7 @@ header label.top { color: #D5DEE8; }
   <button id="btnLog">Logbook</button>
   <button id="btnBatt">Batteries</button>
   <button id="btnGroups">Groups</button>
+  <button id="btnHelpers">Helpers</button>
   <button id="btnCams">Cameras</button>
   <button id="btnScan">Scan</button>
   <a class="btn" href="/zwave" id="linkZwave">Z-Wave</a>
@@ -316,6 +318,35 @@ header label.top { color: #D5DEE8; }
   </div>
 </div>
 
+<div class="overlay" id="helpersDlg">
+  <div class="panel">
+    <h3 style="display:flex;align-items:center;gap:8px"><span style="flex:1">Helpers</span>
+      <button class="primary" id="btnNewHelper">+ New</button></h3>
+    <div class="dev">Helpers hold a bit of state for automations and the dashboard: a toggle ("Guest mode"),
+      a choice ("House mode": Home / Away / Night / Vacation) or a timer ("Porch light", 5 min).</div>
+    <div class="autolist" id="helperList"></div>
+    <div class="actions"><button id="helpersClose">Close</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="helperEdit">
+  <div class="panel">
+    <h3 id="heTitle">New helper</h3>
+    <label>Name <input type="text" id="heName" maxlength="47" placeholder="e.g. House mode"></label>
+    <label>Kind <select id="heType">
+      <option value="input_boolean">Toggle (on / off)</option>
+      <option value="input_select">Choice (one of a list)</option>
+      <option value="timer">Timer</option>
+    </select></label>
+    <label id="heOptWrap">Choices, one per line <textarea id="heOptions" rows="4" placeholder="Home&#10;Away&#10;Night&#10;Vacation"></textarea></label>
+    <label id="heDurWrap">Runs for <input type="text" id="heDur" class="n" placeholder="5:00"> (minutes:seconds, or h:mm:ss)</label>
+    <div class="actions">
+      <button id="heCancel">Cancel</button>
+      <button class="primary" id="heSave">Save</button>
+    </div>
+  </div>
+</div>
+
 <div class="overlay" id="groupEdit">
   <div class="panel">
     <h3 id="geTitle">New group</h3>
@@ -325,8 +356,9 @@ header label.top { color: #D5DEE8; }
       <option value="switch">Switches (turn all on / off)</option>
       <option value="light">Lights (on / off / brightness)</option>
       <option value="cover">Blinds and shades (open / close)</option>
+      <option value="presence">People (home / away)</option>
     </select></label>
-    <label>On when <select id="geMode">
+    <label><span id="geModeLabel">On when</span> <select id="geMode">
       <option value="any">any member is on</option>
       <option value="all">all members are on</option>
     </select></label>
@@ -391,6 +423,31 @@ function ago(t) {
   return d === 1 ? "yesterday" : `${d} days ago`;
 }
 /* "ago" labels on the tiles, refreshed every half minute */
+/* timers count down on their tiles */
+let timerEls = [];
+setInterval(() => { for (const x of timerEls) x.textContent = timerText(x.e); }, 1000);
+function clockText(s) {
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return (h ? `${h}:${String(m).padStart(2, "0")}` : `${m}`) + `:${String(r).padStart(2, "0")}`;
+}
+function timerText(e) {
+  const a = e.attributes || {};
+  if (e.state === "active") return a.finishes_at ? clockText(a.finishes_at - Date.now() / 1000) : "Running";
+  if (e.state === "paused") return `${clockText(a.remaining || 0)} paused`;
+  if (e.state === "idle") return `Idle · ${clockText(a.duration || 0)}`;
+  return stateText(e);
+}
+function timerControls(e) {
+  const off = e.state === "unavailable";
+  const shown = el("span", { class: "state", text: timerText(e) });
+  shown.e = e;
+  timerEls.push(shown);
+  const b = (text, svc) => el("button", { text, disabled: off, onclick: () => call(e, `timer.${svc}`) });
+  return [el("div", { class: "row" }, shown),
+    el("div", { class: "row" }, e.state === "active" ? b("Pause", "pause") : b(e.state === "paused" ? "Resume" : "Start", "start"),
+      e.state === "idle" ? el("span") : b("Cancel", "cancel"))];
+}
 let agoEls = [];
 setInterval(() => { for (const x of agoEls) x.textContent = ago(x.t); }, 30000);
 
@@ -443,7 +500,8 @@ async function call(entity, service, data) {
 /* ---- state display ---- */
 
 const ICONS = { switch: "🔌", siren: "🚨", light: "💡", cover: "🪟", fan: "🌀", climate: "🌡️", sensor: "📈",
-  binary_sensor: "⚪", button: "🔘", event: "🔔", number: "🔢", camera: "📷", device_tracker: "📱" };
+  binary_sensor: "⚪", button: "🔘", event: "🔔", number: "🔢", camera: "📷", device_tracker: "📱",
+  input_boolean: "🎚️", input_select: "📋", timer: "⏱️" };
 const CLASS_ICONS = { door: "🚪", garage_door: "🚪", window: "🪟", motion: "🏃", moisture: "💧", smoke: "🔥",
   carbon_monoxide: "☁️", battery: "🔋", temperature: "🌡️", humidity: "💧", illuminance: "☀️", power: "⚡",
   energy: "⚡", opening: "🚪", lock: "🔒", occupancy: "🏠", tamper: "⚠️", problem: "⚠️", vibration: "📳" };
@@ -470,7 +528,7 @@ function stateText(e) {
 }
 
 function isOn(e) {
-  return ["on", "home", "open", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"].includes(e.state) &&
+  return ["on", "home", "open", "active", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"].includes(e.state) &&
     !(e.domain === "binary_sensor" && e.device_class === "battery");
 }
 
@@ -594,6 +652,17 @@ function controls(e) {
         slider(a.current_position ?? 0, off, (v) => call(e, "cover.set_cover_position", { position: v }))];
     case "climate":
       return climateControls(e);
+    case "input_boolean":
+      return [el("div", { class: "row" }, el("span", { class: "state", text: off ? "Unavailable" : e.state === "on" ? "On" : "Off" }), toggle(e))];
+    case "input_select": {
+      const sel = el("select", { class: "pick", disabled: off });
+      for (const o of a.options || []) sel.append(el("option", { value: o, text: o, selected: o === e.state }));
+      sel.value = e.state;
+      sel.addEventListener("change", () => call(e, "input_select.select_option", { option: sel.value }));
+      return [el("div", { class: "row" }, sel)];
+    }
+    case "timer":
+      return timerControls(e);
     case "button":
       return [el("div", { class: "row" }, el("span"), el("button", { text: "Press", disabled: off, onclick: () => call(e, "button.press") }))];
     case "number": {
@@ -884,6 +953,7 @@ $("scStart").addEventListener("click", async () => {
 
 function render() {
   agoEls = [];
+  timerEls = [];
   if (busy) return;  /* the user is moving a slider or the setpoint: don't redraw under them */
   renderAttention();
   const showHidden = $("showHidden").checked;
@@ -1085,12 +1155,15 @@ const SERVICES = {
   light: ["turn_on", "turn_off", "toggle"], fan: ["turn_on", "turn_off", "set_percentage"],
   cover: ["open_cover", "close_cover", "set_cover_position"],
   climate: ["set_hvac_mode", "set_temperature", "turn_off"], number: ["set_value"], button: ["press"],
+  input_boolean: ["turn_on", "turn_off", "toggle"], input_select: ["select_option", "select_next", "select_previous"],
+  timer: ["start", "pause", "cancel", "finish"],
 };
 /* the one setting a service takes: [data key, label, kind] */
 const SERVICE_DATA = {
   "light.turn_on": ["brightness_pct", "brightness %", "number"], "fan.set_percentage": ["percentage", "%", "number"],
   "cover.set_cover_position": ["position", "position %", "number"], "climate.set_hvac_mode": ["hvac_mode", "mode", "mode"],
   "climate.set_temperature": ["temperature", "°", "number"], "number.set_value": ["value", "value", "number"],
+  "input_select.select_option": ["option", "option", "option"], "timer.start": ["duration", "s (empty = its own)", "number"],
 };
 
 function allEntities() {
@@ -1113,6 +1186,9 @@ function stateChoices(e) {
   if (["switch", "siren", "light", "fan"].includes(e.domain)) return [["on", "On"], ["off", "Off"]];
   if (e.domain === "cover") return [["open", "Open"], ["closed", "Closed"]];
   if (e.domain === "device_tracker") return [["home", "Home"], ["not_home", "Away"]];
+  if (e.domain === "input_boolean") return [["on", "On"], ["off", "Off"]];
+  if (e.domain === "input_select") return ((e.attributes || {}).options || []).map((o) => [o, o]);
+  if (e.domain === "timer") return [["active", "Running"], ["paused", "Paused"], ["idle", "Idle"]];
   if (e.domain === "climate") return ((e.attributes || {}).hvac_modes || []).map((m) => [m, m.replace("_", " ")]);
   return null;
 }
@@ -1161,7 +1237,7 @@ function triggerRow(t) {
   t = t || { type: "state" };
   const box = el("div", { class: "part" });
   const type = el("select");
-  for (const [v, txt] of [["state", "a device changes"], ["numeric", "a number goes above/below"], ["event", "a button is pressed"], ["time", "it is a time"], ["sun", "the sun rises/sets"]])
+  for (const [v, txt] of [["state", "a device changes"], ["numeric", "a number goes above/below"], ["event", "a button is pressed / timer ends"], ["time", "it is a time"], ["sun", "the sun rises/sets"]])
     type.append(el("option", { value: v, text: txt, selected: v === t.type }));
   type.value = t.type;
   let get = null;
@@ -1197,7 +1273,7 @@ function triggerRow(t) {
         return o;
       };
     } else if (type.value === "event") {
-      const ent = entitySelect((e) => e.domain === "event", t.entity_id);
+      const ent = entitySelect((e) => e.domain === "event" || e.domain === "timer", t.entity_id);
       const et = el("select");
       const fillTypes = () => {
         const e = entityById(ent.value);
@@ -1346,10 +1422,10 @@ function actionRow(a) {
         dataInput = null;
         if (!d) { dataHolder.replaceChildren(); return; }
         const cur = a.data ? a.data[d[0]] : undefined;
-        if (d[2] === "mode") {
-          const e = entityById(ent.value);
+        if (d[2] === "mode" || d[2] === "option") {
+          const e = entityById(ent.value), at = (e && e.attributes) || {};
           dataInput = el("select");
-          for (const m of ((e && e.attributes) || {}).hvac_modes || []) dataInput.append(el("option", { value: m, text: m.replace("_", " "), selected: m === cur }));
+          for (const m of (d[2] === "mode" ? at.hvac_modes : at.options) || []) dataInput.append(el("option", { value: m, text: m.replace("_", " "), selected: m === cur }));
           if (cur) dataInput.value = cur;
         } else {
           dataInput = numInput(cur, d[1]);
@@ -1371,8 +1447,8 @@ function actionRow(a) {
         const o = { service: svc.value, entity_id: ent.value };
         const d = SERVICE_DATA[svc.value];
         if (d && dataInput && dataInput.value !== "") {
-          const v = d[2] === "mode" ? dataInput.value : Number(dataInput.value);
-          if (d[2] !== "mode" && !Number.isFinite(v)) throw `${d[1]} must be a number`;
+          const v = d[2] === "mode" || d[2] === "option" ? dataInput.value : Number(dataInput.value);
+          if (typeof v === "number" && !Number.isFinite(v)) throw `${d[1]} must be a number`;
           o.data = { [d[0]]: v };
         } else if (d && svc.value !== "light.turn_on") {
           throw `give the ${d[1]}`;
@@ -1674,9 +1750,18 @@ $("logClose").addEventListener("click", () => $("logDlg").classList.remove("show
 /* ---- groups ---- */
 
 let groups = [], groupEditing = null;
-const GROUP_KINDS = { binary_sensor: "Sensors", switch: "Switches", light: "Lights", cover: "Blinds" };
+const GROUP_KINDS = { binary_sensor: "Sensors", switch: "Switches", light: "Lights", cover: "Blinds", presence: "People" };
 const GROUP_MEMBER_DOMAINS = { binary_sensor: ["binary_sensor"], switch: ["switch", "light", "siren", "fan"],
-  light: ["light"], cover: ["cover"] };
+  light: ["light"], cover: ["cover"], presence: ["device_tracker"] };
+/* "On when any member is on" reads as "Home when anyone is home" for people */
+function groupModeWords(t) {
+  const p = t === "presence";
+  $("geModeLabel").textContent = p ? "Home when" : "On when";
+  const v = $("geMode").value || "any";
+  $("geMode").replaceChildren(el("option", { value: "any", text: p ? "anyone is home" : "any member is on" }),
+    el("option", { value: "all", text: p ? "everyone is home" : "all members are on" }));
+  $("geMode").value = v;
+}
 async function loadGroups() {
   try { groups = (await api("GET", "/api/hub/groups")).groups || []; } catch (e) { groups = []; toast(e.message); }
   renderGroups();
@@ -1706,6 +1791,7 @@ function groupClassOptions(cur) {
 function syncGroupForm() {
   const t = $("geType").value;
   $("geClassWrap").style.display = t === "binary_sensor" ? "" : "none";
+  groupModeWords(t);
   const chosen = Array.from($("geMembers").children).map((r) => r.children[0]).filter((i) => i && i.checked).map((i) => i.value);
   groupMembers(t, chosen);
 }
@@ -1718,6 +1804,7 @@ function openGroup(g) {
   groupClassOptions(g ? g.device_class : "");
   $("geClassWrap").style.display = $("geType").value === "binary_sensor" ? "" : "none";
   groupMembers($("geType").value, g ? g.members : []);
+  groupModeWords($("geType").value);
   $("groupEdit").classList.add("show");
 }
 $("geType").addEventListener("change", syncGroupForm);
@@ -1741,6 +1828,79 @@ $("geCancel").addEventListener("click", () => { $("groupEdit").classList.remove(
 $("btnGroups").addEventListener("click", async () => { await loadGroups(); $("groupsDlg").classList.add("show"); });
 $("groupsClose").addEventListener("click", () => $("groupsDlg").classList.remove("show"));
 $("btnNewGroup").addEventListener("click", () => openGroup(null));
+
+/* ---- helpers ---- */
+
+let helpers = [], helperEditing = null;
+const HELPER_KINDS = { input_boolean: "Toggle", input_select: "Choice", timer: "Timer" };
+async function loadHelpers() {
+  try { helpers = (await api("GET", "/api/hub/helpers")).helpers || []; } catch (e) { helpers = []; toast(e.message); }
+  renderHelpers();
+}
+function helperSummary(h) {
+  if (h.type === "input_select") return `${h.options.join(" / ")} · now ${h.state}`;
+  if (h.type === "timer") return `${clockText(h.duration_s)} · ${h.state}`;
+  return `now ${h.state}`;
+}
+function renderHelpers() {
+  $("helperList").replaceChildren(...helpers.map((h) => el("div", { class: "camrow" },
+    el("div", {}, el("b", { text: h.name }), el("div", { class: "dev", text: `${HELPER_KINDS[h.type] || h.type} · ${helperSummary(h)}` })),
+    el("button", { text: "Edit", onclick: () => openHelper(h) }),
+    el("button", { class: "danger", text: "Delete", onclick: async () => {
+      if (!confirm(`Delete the helper "${h.name}"? Automations that use it stop working.`)) return;
+      try { await api("POST", `/api/hub/helpers/${h.id}/delete`); await loadHelpers(); await loadDevices(); }
+      catch (e) { toast(e.message); }
+    } }))));
+  if (!helpers.length) $("helperList").replaceChildren(el("div", { class: "dev", text: "No helpers yet." }));
+}
+function syncHelperForm() {
+  const t = $("heType").value;
+  $("heOptWrap").style.display = t === "input_select" ? "" : "none";
+  $("heDurWrap").style.display = t === "timer" ? "" : "none";
+}
+/* "5:00" -> 300, "1:30:00" -> 5400, "90" -> 90 s; NaN when it isn't a duration */
+function parseDuration(s) {
+  s = s.trim();
+  if (!/^\d+(:\d{1,2}){0,2}$/.test(s)) return NaN;
+  return s.split(":").map(Number).reduce((t, x) => t * 60 + x, 0);
+}
+function openHelper(h) {
+  helperEditing = h;
+  $("heTitle").textContent = h ? `Edit ${h.name}` : "New helper";
+  $("heName").value = h ? h.name : "";
+  $("heType").value = h ? h.type : "input_boolean";
+  $("heType").disabled = !!h;
+  $("heOptions").value = h && h.options ? h.options.join("\n") : "";
+  $("heDur").value = h && h.duration_s ? clockText(h.duration_s) : "5:00";
+  syncHelperForm();
+  $("helperEdit").classList.add("show");
+}
+$("heType").addEventListener("change", syncHelperForm);
+$("heSave").addEventListener("click", async () => {
+  const def = { name: $("heName").value.trim(), type: $("heType").value };
+  if (!def.name) return toast("Give the helper a name");
+  if (def.type === "input_select") {
+    def.options = $("heOptions").value.split("\n").map((x) => x.trim()).filter(Boolean);
+    if (def.options.length < 2 || def.options.length > 10) return toast("Give 2 to 10 choices, one per line");
+  }
+  if (def.type === "timer") {
+    def.duration_s = parseDuration($("heDur").value);
+    if (!(def.duration_s >= 1 && def.duration_s <= 7 * 86400)) return toast("Give the time as minutes:seconds (e.g. 5:00), up to 7 days");
+  }
+  if (helperEditing) def.id = helperEditing.id;
+  try {
+    await api("POST", "/api/hub/helpers", def);
+    $("helperEdit").classList.remove("show");
+    helperEditing = null;
+    await loadHelpers();
+    await loadDevices();
+    toast("Saved");
+  } catch (e) { toast(`Not saved: ${e.message}`); }
+});
+$("heCancel").addEventListener("click", () => { $("helperEdit").classList.remove("show"); helperEditing = null; });
+$("btnHelpers").addEventListener("click", async () => { await loadHelpers(); $("helpersDlg").classList.add("show"); });
+$("helpersClose").addEventListener("click", () => $("helpersDlg").classList.remove("show"));
+$("btnNewHelper").addEventListener("click", () => openHelper(null));
 
 /* ---- cameras ---- */
 

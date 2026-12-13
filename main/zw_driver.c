@@ -5,6 +5,7 @@
 #include "hub_auto.h"
 #include "hub_sun.h"
 #include "hub_group.h"
+#include "hub_helper.h"
 #include "hub_history.h"
 #include "history.h"
 #include "notify.h"
@@ -69,8 +70,9 @@ static EXT_RAM_BSS_ATTR zw_hub_feed_t s_hub; /* GET /api/hub/changes */
 static hub_registry_t s_reg;                   /* hub settings: names, areas, hidden */
 static EXT_RAM_BSS_ATTR hub_auto_t s_auto;     /* entity automations */
 static EXT_RAM_BSS_ATTR hub_group_t s_group;   /* device groups */
+static EXT_RAM_BSS_ATTR hub_helper_t s_helper; /* helpers: toggles, selects, timers */
 static hub_history_t s_hist;                   /* state history (records in PSRAM) */
-static const hub_provider_t *s_providers[6];   /* groups, then the app's */
+static const hub_provider_t *s_providers[10];  /* groups, helpers, then the app's */
 static zw_api_t s_api;
 static QueueHandle_t s_q;
 static StreamBufferHandle_t s_rx;
@@ -185,6 +187,7 @@ static void feed_clock(void)
     time_t now = time(NULL);
     if (now == last) return;
     last = now;
+    hub_helper_tick(&s_helper, (int64_t)now);
     if (now_ms() - saved_at > 60000) { /* history to flash once a minute */
         saved_at = now_ms();
         history_flush(&s_hist);
@@ -368,6 +371,17 @@ static void tap_event(void *ctx, const char *id, const char *type, const cJSON *
     hub_history_event(&s_hist, id, type, hist_time());
     hub_auto_on_event(&s_auto, id, type, data);
 }
+
+/* a helper's state moved, or a timer finished */
+static void helper_changed(void *ctx, const char *id)
+{
+    char st[48];
+    cJSON *attrs = cJSON_CreateObject();
+    if (s_helper.provider.state(&s_helper, id, st, sizeof(st), attrs)) zw_hub_feed_state(&s_hub, id, st, attrs);
+    cJSON_Delete(attrs);
+}
+static void helper_event(void *ctx, const char *id, const char *type) { tap_event(NULL, id, type, NULL); }
+static void helpers_save(void *ctx, const char *json) { storage_save_blob("helpers", json); }
 static const hub_sink_t s_tap = {.state = tap_state, .event = tap_event};
 
 static void driver_task(void *arg)
@@ -597,6 +611,13 @@ esp_err_t zw_driver_start(const zw_driver_app_hooks_t *app)
     if (saved && !hub_group_load(&s_group, saved)) ESP_LOGW(TAG, "groups unreadable, starting empty");
     free(saved);
     s_api.groups = &s_group;
+    const hub_helper_hooks_t hh = {.save = helpers_save, .changed = helper_changed, .event = helper_event};
+    hub_helper_init(&s_helper, &hh);
+    hub_helper_tick(&s_helper, (int64_t)time(NULL));
+    saved = storage_load_blob("helpers");
+    if (saved && !hub_helper_load(&s_helper, saved)) ESP_LOGW(TAG, "helpers unreadable, starting empty");
+    free(saved);
+    s_api.helpers = &s_helper;
     if (hub_history_init(&s_hist, 30000)) {
         history_load(&s_hist);
         s_api.history = &s_hist;
@@ -637,6 +658,7 @@ void zw_driver_set_providers(const hub_provider_t *const *list, int n)
 {
     int k = 0;
     s_providers[k++] = &s_group.provider;
+    s_providers[k++] = &s_helper.provider;
     for (int i = 0; i < n && k < (int)(sizeof(s_providers) / sizeof(s_providers[0])); i++) s_providers[k++] = list[i];
     s_api.providers = s_providers;
     s_api.provider_count = k;
@@ -687,3 +709,4 @@ esp_err_t zw_driver_provider_changed(const char *device_id, int what)
 }
 hub_auto_t *zw_driver_autos(void) { return &s_auto; }
 hub_group_t *zw_driver_groups(void) { return &s_group; }
+hub_helper_t *zw_driver_helpers(void) { return &s_helper; }
