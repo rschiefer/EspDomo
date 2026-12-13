@@ -77,10 +77,10 @@ static void hex(const uint8_t *d, int n, char *out)
 /* unprovisioned bulbs heard lately */
 static struct {
     uint8_t uuid[16];
-    esp_ble_mesh_bd_addr_t addr;
-    esp_ble_mesh_addr_type_t addr_type;
+    esp_ble_mesh_bd_addr_t addr[2]; /* heard as PB-ADV [0], PB-GATT [1] */
+    esp_ble_mesh_addr_type_t addr_type[2];
     uint16_t oob;
-    esp_ble_mesh_prov_bearer_t bearer;
+    uint8_t bearers;                /* ESP_BLE_MESH_PROV_ADV | _GATT seen */
     int8_t rssi;
     int64_t seen;
 } s_found[FOUND_MAX];
@@ -199,12 +199,16 @@ static void prov_cb(esp_ble_mesh_prov_cb_event_t ev, esp_ble_mesh_prov_cb_param_
             if (!memcmp(s_found[i].uuid, u->dev_uuid, 16)) { slot = i; break; }
             if (s_found[i].seen < s_found[oldest].seen) oldest = i;
         }
-        if (slot < 0) slot = oldest;
+        if (slot < 0) {
+            slot = oldest;
+            memset(&s_found[slot], 0, sizeof(s_found[slot]));
+        }
+        int g = u->bearer == ESP_BLE_MESH_PROV_GATT;
         memcpy(s_found[slot].uuid, u->dev_uuid, 16);
-        memcpy(s_found[slot].addr, u->addr, sizeof(s_found[slot].addr));
-        s_found[slot].addr_type = u->addr_type;
+        memcpy(s_found[slot].addr[g], u->addr, sizeof(s_found[slot].addr[g]));
+        s_found[slot].addr_type[g] = u->addr_type;
         s_found[slot].oob = u->oob_info;
-        s_found[slot].bearer = u->bearer;
+        s_found[slot].bearers |= u->bearer;
         s_found[slot].rssi = u->rssi;
         s_found[slot].seen = now_ms();
         unlock();
@@ -221,6 +225,11 @@ static void prov_cb(esp_ble_mesh_prov_cb_event_t ev, esp_ble_mesh_prov_cb_param_
             snprintf(s_add.error, sizeof(s_add.error), "the light did not join (reason %d)",
                      p->provisioner_prov_link_close.reason);
             s_add.active = false;
+            esp_ble_mesh_device_delete_t del = {.flag = DEL_DEV_UUID_FLAG};
+            memcpy(del.uuid, s_add.uuid, 16);
+            unlock();
+            esp_ble_mesh_provisioner_delete_dev(&del); /* no endless retries */
+            break;
         }
         unlock();
         break;
@@ -860,7 +869,8 @@ static cJSON *status_json(void)
         hex(s_found[i].uuid, 16, u);
         cJSON_AddStringToObject(x, "uuid", u);
         cJSON_AddNumberToObject(x, "rssi", s_found[i].rssi);
-        cJSON_AddBoolToObject(x, "gatt", s_found[i].bearer == ESP_BLE_MESH_PROV_GATT);
+        cJSON_AddBoolToObject(x, "adv", s_found[i].bearers & ESP_BLE_MESH_PROV_ADV);
+        cJSON_AddBoolToObject(x, "gatt", s_found[i].bearers & ESP_BLE_MESH_PROV_GATT);
         cJSON_AddNumberToObject(x, "oob", s_found[i].oob);
         cJSON_AddNumberToObject(x, "age", (double)((now - s_found[i].seen) / 1000));
         cJSON_AddItemToArray(f, x);
@@ -895,11 +905,14 @@ static int add_light(const cJSON *body, char **out)
         if (s_found[i].seen && !memcmp(s_found[i].uuid, uuid, 16) && now_ms() - s_found[i].seen <= FOUND_KEEP_MS) k = i;
     bool busy = s_add.active;
     if (k >= 0 && !busy) {
-        memcpy(add.addr, s_found[k].addr, sizeof(add.addr));
-        add.addr_type = s_found[k].addr_type;
+        /* PB-ADV when the bulb offers it (no connection needed), else PB-GATT */
+        int g = !(s_found[k].bearers & ESP_BLE_MESH_PROV_ADV);
+        memcpy(add.addr, s_found[k].addr[g], sizeof(add.addr));
+        add.addr_type = s_found[k].addr_type[g];
         memcpy(add.uuid, uuid, 16);
         add.oob_info = s_found[k].oob;
-        add.bearer = s_found[k].bearer;
+        add.bearer = g ? ESP_BLE_MESH_PROV_GATT : ESP_BLE_MESH_PROV_ADV;
+        ESP_LOGI(TAG, "joining over PB-%s", g ? "GATT" : "ADV");
         memset(&s_add, 0, sizeof(s_add));
         s_add.active = true;
         memcpy(s_add.uuid, uuid, 16);
