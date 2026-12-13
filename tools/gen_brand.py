@@ -40,8 +40,8 @@ def main():
           f'<rect width="16" height="16" rx="3" fill="{NAVY}"/>{inner(fav)}</svg>')
     write("icon.svg", read("espdomo-app-tile.svg").replace(' role="img" aria-label="EspDomo"', ""))
     logo = read("espdomo-logo-on-dark.svg")
-    # artwork spans x 45..435, y 45..133 of 481 x 173: keep a small margin
-    logo = re.sub(r'viewBox="[^"]*" width="\d+" height="\d+"', 'viewBox="41 41 398 96" width="398" height="96"', logo, count=1)
+    # artwork spans x 45..443, y 45..133 of 489 x 173: keep a small margin
+    logo = re.sub(r'viewBox="[^"]*" width="\d+" height="\d+"', 'viewBox="41 41 406 96" width="406" height="96"', logo, count=1)
     write("logo.svg", logo)
 
     tile = inner(read("espdomo-app-tile.svg"))
