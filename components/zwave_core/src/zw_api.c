@@ -1040,6 +1040,7 @@ static cJSON *hub_entity_json(const zw_ctrl_t *c, const zw_api_t *api, const hub
         const cJSON *own = cJSON_GetObjectItemCaseSensitive(hub_registry_entity(reg, e->unique_id), "area");
         if (cJSON_IsString(own)) cJSON_AddStringToObject(o, "own_area", own->valuestring);
         if (hub_registry_entity_hidden(reg, e)) cJSON_AddTrueToObject(o, "hidden");
+        if (hub_registry_entity_favorite(reg, e)) cJSON_AddTrueToObject(o, "favorite");
     }
     char st[48];
     cJSON *attrs = cJSON_CreateObject();
@@ -1138,6 +1139,9 @@ static int handle_hub_settings(zw_ctrl_t *c, const zw_api_t *api, hub_registry_t
             }
         }
         return reply_hub(out, hub_registry_rename_area(reg, from->valuestring, to->valuestring));
+    }
+    if (!strcmp(rest, "areas/order")) {
+        return reply_hub(out, hub_registry_order_areas(reg, cJSON_GetObjectItemCaseSensitive(body, "areas")));
     }
     if (!strcmp(rest, "areas/delete")) {
         return reply_hub(out, cJSON_IsString(name) ? hub_registry_delete_area(reg, name->valuestring) : HUB_ERR_INVALID);

@@ -147,7 +147,7 @@ def main():
     settle()
     p = posts()
     check(len(p) == 2 and p[0]["path"] == f"/api/hub/entities/{sw}"
-          and p[0]["body"] == {"name": "Floor lamp", "area": "Hall", "hidden": False}
+          and p[0]["body"] == {"name": "Floor lamp", "area": "Hall", "hidden": False, "favorite": None}
           and p[1]["path"] == f"/api/hub/devices/zwave_{home}_2" and p[1]["body"] == {"name": None, "area": None},
           f"settings saved -> {p}")
     check(not ctx.eval('document.getElementById("entityDlg").classList.contains("show")'), "dialog closes after saving")
@@ -657,6 +657,46 @@ def main():
     ctx.eval('document.getElementById("alCancel").click()')
     check(ctx.eval('stateWord("alarm_panel_state", "armed_night")') == "Armed night", "alarm states in words")
     check(errors() == [], "no errors in the alarm")
+
+    # favourites: the star posts it; a favourite shows in its own section first
+    ctx.eval('(() => { const b = __find(%s, (e) => e.className === "star")[0]; b.click(); })()' % tile("Guest mode"))
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/entities/helper_h1_state" and p[0]["body"] == {"favorite": True}, f"star -> {p}")
+    heads = ctx.eval('__find(document.getElementById("rooms"), (e) => e.tagName === "H2").map((e) => e.textContent).join("|")')
+    check(heads.startswith("★ Favourites|"), f"favourites first ({heads})")
+    # search: only matching tiles, rooms without any disappear; the favourites section hides while searching
+    ctx.eval('document.getElementById("search").value = "house"; document.getElementById("search").fire("input")')
+    heads = ctx.eval('__find(document.getElementById("rooms"), (e) => e.tagName === "H2").map((e) => e.textContent).join("|")')
+    names = ctx.eval('__find(document.getElementById("rooms"), (e) => e.className === "name").map((e) => e.textContent).join("|")')
+    check(heads == "No room" and "House mode" in names and "House alarm" in names and "Switch" not in names, f"search ({heads}: {names})")
+    ctx.eval('document.getElementById("search").value = "zzz"; document.getElementById("search").fire("input")')
+    check("Nothing matches" in ctx.eval('document.getElementById("rooms").textContent'), "search with no match")
+    ctx.eval('document.getElementById("search").value = ""; document.getElementById("search").fire("input")')
+    # room order: the Rooms list's arrows post the new order; tiles follow the areas' order
+    ctx.eval('areas = ["Living room", "Hall"]; render()')
+    heads = ctx.eval('__find(document.getElementById("rooms"), (e) => e.tagName === "H2").map((e) => e.textContent).join("|")')
+    check(heads == "★ Favourites|Living room|Hall|No room", f"rooms in the set order ({heads})")
+    ctx.eval('renderRooms(); __find(document.getElementById("roomList"), (e) => e.tagName === "BUTTON" && e.textContent === "↓")[0].click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/areas/order" and p[0]["body"] == {"areas": ["Hall", "Living room"]}, f"room moved -> {p}")
+    # the menu opens and closes
+    ctx.eval('document.getElementById("btnMenu").click()')
+    check("show" in ctx.eval('document.getElementById("menu").className'), "menu opens")
+    ctx.eval('document.getElementById("btnScenes").click()')
+    settle()
+    check("show" not in ctx.eval('document.getElementById("menu").className'), "menu closes on a choice")
+    ctx.eval('document.getElementById("scenesClose").click()')
+    # logbook filter
+    ctx.eval('__api["/api/hub/logbook?limit=100"] = {entries: [[1797100000, "helper_h2_state", "Night", "s"], [1797090000, "helper_h1_state", "on", "s"]]};'
+             'document.getElementById("btnLog").click()')
+    settle()
+    ctx.eval('document.getElementById("logFilter").value = "night"; document.getElementById("logFilter").fire("input")')
+    vis = ctx.eval('Array.from(document.getElementById("logList").children).filter((r) => r.hay !== undefined && r.style.display !== "none").map((r) => r.textContent).join("|")')
+    check("House mode" in vis and "Guest" not in vis, f"logbook filtered ({vis})")
+    ctx.eval('document.getElementById("logClose").click()')
+    check(errors() == [], "no errors in dashboard polish")
     sys.exit(1 if failures else 0)
 
 

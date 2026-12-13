@@ -76,6 +76,7 @@ bool hub_registry_load_json(hub_registry_t *r, const cJSON *in)
                 if (text_ok(s, F[f].max) && s->valuestring[0]) cJSON_AddStringToObject(o, F[f].key, s->valuestring);
             }
             if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(x, "hidden"))) cJSON_AddTrueToObject(o, "hidden");
+            if (k == 1 && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(x, "favorite"))) cJSON_AddTrueToObject(o, "favorite");
             if (o->child) {
                 cJSON_AddItemToObject(dst, x->string, o);
                 n++;
@@ -148,6 +149,41 @@ static hub_result_t add_area(hub_registry_t *r, const char *name)
     if (hub_registry_area_count(r) >= HUB_MAX_AREAS) return HUB_ERR_BUSY;
     cJSON_AddItemToArray(cJSON_GetObjectItem(r->root, "areas"), cJSON_CreateString(name));
     return HUB_OK;
+}
+
+hub_result_t hub_registry_order_areas(hub_registry_t *r, const cJSON *names)
+{
+    if (!cJSON_IsArray(names)) return HUB_ERR_INVALID;
+    const cJSON *x;
+    cJSON_ArrayForEach(x, names) if (!cJSON_IsString(x)) return HUB_ERR_INVALID;
+    cJSON *old = cJSON_GetObjectItem(r->root, "areas");
+    cJSON *n = cJSON_CreateArray();
+    /* the given ones first, in that order (known areas only, once each), then the rest as they were */
+    cJSON_ArrayForEach(x, names)
+    {
+        int i = area_index(r, x->valuestring);
+        if (i < 0) continue;
+        const char *a = hub_registry_area(r, i);
+        bool dup = false;
+        const cJSON *y;
+        cJSON_ArrayForEach(y, n) dup |= !strcasecmp(y->valuestring, a);
+        if (!dup) cJSON_AddItemToArray(n, cJSON_CreateString(a));
+    }
+    cJSON_ArrayForEach(x, old)
+    {
+        bool dup = false;
+        const cJSON *y;
+        cJSON_ArrayForEach(y, n) dup |= !strcasecmp(y->valuestring, x->valuestring);
+        if (!dup) cJSON_AddItemToArray(n, cJSON_CreateString(x->valuestring));
+    }
+    cJSON_ReplaceItemInObjectCaseSensitive(r->root, "areas", n);
+    save(r);
+    return HUB_OK;
+}
+
+bool hub_registry_entity_favorite(const hub_registry_t *r, const hub_entity_t *e)
+{
+    return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(hub_registry_entity(r, e->unique_id), "favorite"));
 }
 
 hub_result_t hub_registry_add_area(hub_registry_t *r, const char *name)
@@ -249,7 +285,7 @@ static hub_result_t update(hub_registry_t *r, const char *map_key, const char *i
                 }
             }
         }
-        if (entity && !strcmp(x->string, "hidden")) {
+        if (entity && (!strcmp(x->string, "hidden") || !strcmp(x->string, "favorite"))) {
             if (!cJSON_IsBool(x) && !cJSON_IsNull(x)) return HUB_ERR_INVALID;
             known = true;
         }

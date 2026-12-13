@@ -264,8 +264,18 @@ High volume, used when it turns on), lights and fans with a slider, covers with 
 position, thermostats with mode and setpoint, sensors with their value, door
 and motion sensors as Open / Closed, Detected / Clear. It follows changes live.
 
+- **Favourites**: the ☆ on a tile (or "Show in Favourites" in its settings)
+  puts it in a ★ Favourites section at the top.
+- **Search**: the box above the tiles keeps the ones whose name, device,
+  room or state has every word typed.
+- **Rooms** show in the order set under ☰ More → Rooms (↑ ↓), "No room"
+  last.
+- On a phone the tiles go two across and dialogs open from the bottom.
+- The header keeps Automations, Logbook and the 🔔; everything else is
+  under **☰ More**.
+
 Click an entity's name to change it: name, room, what a binary sensor shows as
-(door, window, motion…), hide it from the dashboard. The device's name and room
+(door, window, motion…), hide it from the dashboard, add it to Favourites. The device's name and room
 are there too, with its model and diagnostics. **Rooms** adds, renames and
 deletes rooms. A device's Z-Wave location is used as its room until you pick
 one. These settings belong to the hub, not to Z-Wave, and are kept in the
@@ -331,7 +341,7 @@ POST /api/hub/services/notify/notify {"title"?, "message"}   (no entity_id)
 Every state change and button press is recorded (like Home Assistant's
 history and logbook): about 30 000 records in PSRAM, appended once a minute
 to files in the storage partition (8 × 256 KB, oldest dropped), so they
-survive a restart. **Logbook** lists what happened, newest first, by day.
+survive a restart. **Logbook** lists what happened, newest first, by day; its filter box keeps the lines with every word typed (a device, a room, "open").
 Each card says how long ago its state changed; tapping a name shows the last
 24 hours or 7 days (a line chart for numbers, an on/off bar otherwise) and the
 latest changes, with the settings folded underneath. Attribute-only changes (a light's brightness) aren't recorded.
@@ -779,7 +789,8 @@ GET  /api/hub/areas                   {"areas":["Kitchen",...]}  (yours, then de
 POST /api/hub/areas                   {"name":"Kitchen"}
 POST /api/hub/areas/rename            {"from":"Kitchen","to":"Cook room"}   (merges into an existing one)
 POST /api/hub/areas/delete            {"name":"Kitchen"}   (its devices / entities lose the room)
-POST /api/hub/entities/{entity_id}    {"name","area","device_class","hidden"}  null or "" = back to the device's own
+POST /api/hub/areas/order             {"areas":["Hall","Kitchen",...]}   (the dashboard's room order)
+POST /api/hub/entities/{entity_id}    {"name","area","device_class","hidden","favorite"}  null or "" = back to the device's own
 POST /api/hub/devices/{device_id}     {"name","area"}
 ```
 

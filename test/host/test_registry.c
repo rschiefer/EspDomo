@@ -141,3 +141,40 @@ TEST(registry_areas)
     CHECK_EQ(patch_e(&r, "dev1_l", "{\"area\":\"One more\"}"), HUB_ERR_BUSY);
     hub_registry_free(&r);
 }
+
+TEST(registry_favorites_and_area_order)
+{
+    hub_registry_t r;
+    hub_registry_init(&r, NULL, NULL);
+    hub_entity_t e = {.unique_id = "dev1_l", .device_id = "dev1", .name = "Lamp"};
+    CHECK(!hub_registry_entity_favorite(&r, &e));
+    CHECK_EQ(patch_e(&r, "dev1_l", "{\"favorite\":true}"), HUB_OK);
+    CHECK(hub_registry_entity_favorite(&r, &e));
+    CHECK_EQ(patch_e(&r, "dev1_l", "{\"favorite\":\"yes\"}"), HUB_ERR_INVALID);
+    /* kept through export / load */
+    char *s = hub_registry_export(&r);
+    hub_registry_t r2;
+    hub_registry_init(&r2, NULL, NULL);
+    CHECK(hub_registry_load(&r2, s));
+    CHECK(hub_registry_entity_favorite(&r2, &e));
+    free(s);
+    hub_registry_free(&r2);
+    CHECK_EQ(patch_e(&r, "dev1_l", "{\"favorite\":null}"), HUB_OK);
+    CHECK(!hub_registry_entity_favorite(&r, &e));
+    CHECK(hub_registry_entity(&r, "dev1_l") == NULL); /* nothing left */
+    /* area order */
+    hub_registry_add_area(&r, "Kitchen");
+    hub_registry_add_area(&r, "Hall");
+    hub_registry_add_area(&r, "Den");
+    cJSON *o = cJSON_Parse("[\"den\",\"Kitchen\",\"Nowhere\",\"Den\"]");
+    CHECK_EQ(hub_registry_order_areas(&r, o), HUB_OK);
+    cJSON_Delete(o);
+    CHECK_EQ(hub_registry_area_count(&r), 3);
+    CHECK_STR(hub_registry_area(&r, 0), "Den");
+    CHECK_STR(hub_registry_area(&r, 1), "Kitchen");
+    CHECK_STR(hub_registry_area(&r, 2), "Hall");
+    o = cJSON_Parse("{}");
+    CHECK_EQ(hub_registry_order_areas(&r, o), HUB_ERR_INVALID);
+    cJSON_Delete(o);
+    hub_registry_free(&r);
+}

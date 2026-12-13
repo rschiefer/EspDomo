@@ -165,6 +165,41 @@ details#edSettings summary { cursor: pointer; font-weight: 600; margin-bottom: 6
 .scantbl td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .scantbl small { color: var(--muted); }
 .scantbl button.track { padding: 0; border: 0; background: none; color: var(--accent); font-size: 12px; text-decoration: underline; cursor: pointer; }
+header { position: relative; flex-wrap: wrap; }
+.menu { display: none; position: absolute; right: 16px; top: calc(100% - 4px); z-index: 20; background: var(--brand);
+        border: 1px solid rgba(243,245,247,.25); border-radius: 12px; padding: 8px; min-width: 220px;
+        box-shadow: 0 8px 24px rgba(0,0,0,.3); flex-direction: column; gap: 4px; }
+.menu.show { display: flex; }
+.menu button, .menu a.btn { text-align: left; width: 100%; border-color: transparent; }
+.menu label.top { padding: 6px 10px; }
+.toolbar { max-width: 1200px; margin: 0 auto; padding: 14px 20px 0; }
+.toolbar input { width: min(360px, 100%); padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line);
+                 background: var(--card); color: inherit; font-size: 15px; }
+.tile .star { border: 0; background: none; padding: 0 2px; font-size: 18px; line-height: 1; color: var(--muted);
+              cursor: pointer; opacity: .55; }
+.tile .star.on { color: #e0a800; opacity: 1; }
+.tile .star:hover { opacity: 1; }
+h2.room.fav { color: #b8860b; }
+.roomrow { display: flex; align-items: center; gap: 6px; }
+.roomrow span { flex: 1; }
+.roomrow button.mv { padding: 2px 8px; }
+.logfilter { display: flex; gap: 8px; margin-bottom: 8px; }
+.logfilter input { flex: 1; }
+@media (max-width: 600px) {
+  header { padding: 8px 10px; gap: 6px; }
+  header .brand img { height: 24px; }
+  header #live span:last-child { display: none; }
+  header button, header a.btn { padding: 5px 8px; font-size: 13px; }
+  main { padding: 10px; }
+  .toolbar { padding: 10px 10px 0; }
+  .toolbar input { width: 100%; }
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .tile { padding: 10px; border-radius: 10px; }
+  .tile .dev.make { display: none; }
+  .tile.cam { grid-column: 1 / -1; }
+  .panel { padding: 14px; max-height: 92vh; overflow: auto; }
+  .overlay { padding: 6px; align-items: flex-end; }
+}
 label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
 /* EspDomo brand (docs/brand): navy header with the logo */
 header { background: var(--brand); border-bottom-color: var(--brand-line); color: #F3F5F7; }
@@ -185,19 +220,23 @@ header label.top { color: #D5DEE8; }
   <span class="pill" id="live"><span class="dot"></span><span>connecting…</span></span>
   <span class="spacer"></span>
   <button id="btnBell" class="bell" title="Notifications">🔔<span id="bellCount" class="count"></span></button>
-  <label class="top"><input type="checkbox" id="showHidden"> Show hidden</label>
   <button id="btnAutos">Automations</button>
-  <button id="btnRooms">Rooms</button>
   <button id="btnLog">Logbook</button>
-  <button id="btnBatt">Batteries</button>
-  <button id="btnGroups">Groups</button>
-  <button id="btnHelpers">Helpers</button>
-  <button id="btnScenes">Scenes</button>
-  <button id="btnAlarm">Alarm</button>
-  <button id="btnCams">Cameras</button>
-  <button id="btnScan">Scan</button>
-  <a class="btn" href="/zwave" id="linkZwave">Z-Wave</a>
+  <button id="btnMenu" title="More" aria-haspopup="true">☰ More</button>
+  <div class="menu" id="menu">
+    <button id="btnScenes">Scenes</button>
+    <button id="btnAlarm">Alarm</button>
+    <button id="btnHelpers">Helpers</button>
+    <button id="btnGroups">Groups</button>
+    <button id="btnRooms">Rooms</button>
+    <button id="btnBatt">Batteries</button>
+    <button id="btnCams">Cameras</button>
+    <button id="btnScan">Scan the network</button>
+    <a class="btn" href="/zwave" id="linkZwave">Z-Wave and settings</a>
+    <label class="top"><input type="checkbox" id="showHidden"> Show hidden</label>
+  </div>
 </header>
+<div class="toolbar"><input type="search" id="search" placeholder="Search devices and rooms" autocomplete="off"></div>
 <main>
   <div id="attention"></div>
   <div id="rooms"></div>
@@ -215,6 +254,7 @@ header label.top { color: #D5DEE8; }
     <label>Room <select id="edArea"></select></label>
     <label id="edClassWrap">Shows as <select id="edClass"></select></label>
     <label class="chk"><input type="checkbox" id="edHidden"> Hide from the dashboard</label>
+    <label class="chk"><input type="checkbox" id="edFav"> Show in Favourites (the ☆ on the tile does the same)</label>
     <div class="sep">Device</div>
     <label>Device name <input type="text" id="edDevName" maxlength="47"></label>
     <label>Device room <select id="edDevArea"></select></label>
@@ -316,6 +356,7 @@ header label.top { color: #D5DEE8; }
 <div class="overlay" id="logDlg">
   <div class="panel wide">
     <h3>Logbook</h3>
+    <div class="logfilter"><input type="search" id="logFilter" placeholder="Filter: a device, a room, a state…" autocomplete="off"></div>
     <div class="loglist" id="logList"></div>
     <div class="actions"><button id="logMore">Older</button><button id="logClose">Close</button></div>
   </div>
@@ -775,7 +816,9 @@ function tile(e, dev) {
   t.append(el("div", { class: "head" }, el("span", { class: "icon", text: icon(e) }), el("div", { style: "flex:1;min-width:0" }, name,
     dev.name && dev.name !== e.name ? el("div", { class: "dev", text: dev.name }) : null,
     makeModel(dev) ? el("div", { class: "dev make", text: makeModel(dev) }) : null),
-    e.hidden ? el("span", { class: "badge", text: "hidden" }) : null));
+    e.hidden ? el("span", { class: "badge", text: "hidden" }) : null,
+    el("button", { class: e.favorite ? "star on" : "star", text: e.favorite ? "★" : "☆", title: e.favorite ? "Remove from Favourites" : "Add to Favourites",
+      onclick: () => setFavorite(e, !e.favorite) })));
   if (down) t.append(el("div", { class: "down", text: `Not responding · ${lastHeard(dev)}` }));
   for (const c of controls(e)) t.append(c);
   if (e.last_changed && e.domain !== "camera") {
@@ -1037,14 +1080,33 @@ function render() {
       groups.get(room).push([e, d]);
     }
   }
-  const names = [...groups.keys()].sort((a, b) => (a === "") - (b === "") || a.localeCompare(b));
+  /* search: a tile stays when its name, its device's or its room has every word typed */
+  const words = ($("search").value || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length) {
+    for (const [room, items] of groups) {
+      const keep = items.filter(([e, d]) => { const hay = `${e.name} ${d.name} ${room} ${stateText(e)}`.toLowerCase(); return words.every((w) => hay.includes(w)); });
+      if (keep.length) groups.set(room, keep); else groups.delete(room);
+    }
+  }
+  /* rooms in the order set under Rooms, then any others by name, "No room" last */
+  const rank = (n) => { const i = areas.findIndex((a) => a.toLowerCase() === n.toLowerCase()); return i < 0 ? 1000 : i; };
+  const names = [...groups.keys()].sort((a, b) => (a === "") - (b === "") || rank(a) - rank(b) || a.localeCompare(b));
   const root = $("rooms");
+  const favs = words.length ? [] : [...groups.values()].flat().filter(([e]) => e.favorite);
+  if (!names.length && words.length) {
+    root.replaceChildren(el("div", { class: "empty", text: `Nothing matches "${$("search").value.trim()}".` }));
+    return;
+  }
   if (!names.length) {
     root.replaceChildren(el("div", { class: "empty", text: devices.length ? "Nothing to show yet." :
       "No devices yet. Add them on the Z-Wave page, or add a camera." }));
     return;
   }
   const out = [];
+  if (favs.length) {
+    out.push(el("h2", { class: "room fav", text: "★ Favourites" }));
+    out.push(el("div", { class: "grid" }, ...favs.sort((x, y) => x[0].name.localeCompare(y[0].name)).map(([e, d]) => tile(e, d))));
+  }
   for (const n of names) {
     const items = groups.get(n).sort((x, y) => x[1].name.localeCompare(y[1].name) || x[0].name.localeCompare(y[0].name));
     out.push(el("h2", { class: "room", text: n || "No room" }));
@@ -1153,6 +1215,7 @@ function openEntity(e, d) {
     cls.value = e.device_class && e.device_class !== e.original_device_class ? e.device_class : "";
   }
   $("edHidden").checked = !!e.hidden;
+  $("edFav").checked = !!e.favorite;
   $("edDevName").value = d.name === d.original_name ? "" : d.name;
   $("edDevName").setAttribute("placeholder", d.original_name);
   areaOptions($("edDevArea"), d.area && d.area !== d.suggested_area ? d.area : "",
@@ -1172,7 +1235,7 @@ async function saveEntity() {
   const name = $("edName").value.trim(), devName = $("edDevName").value.trim();
   const area = $("edArea").value === "__new" ? "" : $("edArea").value;
   const devArea = $("edDevArea").value === "__new" ? "" : $("edDevArea").value;
-  const patch = { name: name || null, area: area || null, hidden: $("edHidden").checked };
+  const patch = { name: name || null, area: area || null, hidden: $("edHidden").checked, favorite: $("edFav").checked || null };
   if (e.domain === "binary_sensor") patch.device_class = $("edClass").value || null;
   try {
     await api("POST", `/api/hub/entities/${e.entity_id}`, patch);
@@ -1184,8 +1247,18 @@ async function saveEntity() {
   } catch (err) { toast(`Not saved: ${err.message}`); }
 }
 
+async function moveRoom(i, by) {
+  const order = areas.slice();
+  const j = i + by;
+  if (j < 0 || j >= order.length) return;
+  [order[i], order[j]] = [order[j], order[i]];
+  try { await api("POST", "/api/hub/areas/order", { areas: order }); await loadDevices(); renderRooms(); }
+  catch (e) { toast(e.message); }
+}
 function renderRooms() {
-  $("roomList").replaceChildren(...areas.map((a) => el("div", { class: "row" }, el("span", { text: a }),
+  $("roomList").replaceChildren(...areas.map((a, i) => el("div", { class: "row roomrow" }, el("span", { text: a }),
+    el("button", { class: "mv", text: "↑", title: "Show earlier", disabled: i === 0, onclick: () => moveRoom(i, -1) }),
+    el("button", { class: "mv", text: "↓", title: "Show later", disabled: i === areas.length - 1, onclick: () => moveRoom(i, 1) }),
     el("button", { text: "Rename", onclick: async () => {
       const to = (prompt("New name", a) || "").trim();
       if (!to || to === a) return;
@@ -1211,6 +1284,20 @@ $("btnAddRoom").addEventListener("click", async () => {
 $("edCancel").addEventListener("click", () => { $("entityDlg").classList.remove("show"); editing = null; });
 $("edSave").addEventListener("click", saveEntity);
 $("showHidden").addEventListener("change", render);
+$("search").addEventListener("input", () => render());
+/* the ☰ More menu: opens under the button, closes on a choice or a click elsewhere */
+$("btnMenu").addEventListener("click", (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); $("menu").classList.toggle("show"); });
+for (const id of ["btnScenes", "btnAlarm", "btnHelpers", "btnGroups", "btnRooms", "btnBatt", "btnCams", "btnScan"])
+  $(id).addEventListener("click", () => $("menu").classList.remove("show"));
+$("menu").addEventListener("click", (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); }); /* the Show hidden box keeps it open */
+document.addEventListener("click", () => $("menu").classList.remove("show"));
+async function setFavorite(e, on) {
+  try {
+    await api("POST", `/api/hub/entities/${e.entity_id}`, { favorite: on || null });
+    e.favorite = on;
+    render();
+  } catch (err) { toast(err.message); }
+}
 pickNewRoom($("edArea"));
 pickNewRoom($("edDevArea"));
 
@@ -1809,14 +1896,32 @@ async function loadLog(more) {
     if (ent && ent.entity_category) continue; /* diagnostics: in the device's settings */
     const day = t ? dayName(t) : "Before the clock was set";
     if (day !== list.lastDay) { list.append(el("div", { class: "day", text: day })); list.lastDay = day; }
-    list.append(el("div", { class: "row" }, el("span", { class: "t", text: t ? hhmm(t) : "—" }),
-      el("span", {}, el("b", { text: entityLabel(id) }), " ", k === "e" ? s.replace(/_/g, " ") : stateWord(id, s))));
+    const what = k === "e" ? s.replace(/_/g, " ") : stateWord(id, s);
+    const row = el("div", { class: "row" }, el("span", { class: "t", text: t ? hhmm(t) : "—" }),
+      el("span", {}, el("b", { text: entityLabel(id) }), " ", what));
+    row.hay = `${entityLabel(id)} ${(ent && ent.area) || ""} ${what}`.toLowerCase();
+    list.append(row);
     if (t) logOldest = t;
   }
   if (!list.children.length) list.append(el("div", { class: "dev", text: "Nothing yet." }));
   $("logMore").disabled = (j.entries || []).length < 100;
+  filterLog();
 }
-$("btnLog").addEventListener("click", async () => { logOldest = 0; await loadLog(false); $("logDlg").classList.add("show"); });
+/* hide the rows (and the days left empty) that don't have every word of the filter */
+function filterLog() {
+  const words = $("logFilter").value.toLowerCase().split(/\s+/).filter(Boolean);
+  let day = null, shown = 0;
+  for (const r of $("logList").children) {
+    if (r.className === "day") { if (day) day.style.display = shown ? "" : "none"; day = r; shown = 0; continue; }
+    if (r.hay === undefined) continue;
+    const ok = words.every((w) => r.hay.includes(w));
+    r.style.display = ok ? "" : "none";
+    if (ok) shown++;
+  }
+  if (day) day.style.display = shown ? "" : "none";
+}
+$("logFilter").addEventListener("input", filterLog);
+$("btnLog").addEventListener("click", async () => { logOldest = 0; $("logFilter").value = ""; await loadLog(false); $("logDlg").classList.add("show"); });
 $("logMore").addEventListener("click", () => loadLog(true));
 $("logClose").addEventListener("click", () => $("logDlg").classList.remove("show"));
 

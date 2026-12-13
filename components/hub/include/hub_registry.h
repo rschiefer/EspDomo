@@ -7,7 +7,7 @@
  *   {"v":1, "areas":["Kitchen", ...],
  *    "devices":  {"<device id>": {"name":"...", "area":"..."}},
  *    "entities": {"<entity id>": {"device":"<device id>", "name":"...", "device_class":"...",
- *                                 "area":"...", "hidden":true}}}
+ *                                 "area":"...", "hidden":true, "favorite":true}}}
  *
  * Not thread-safe: use it from one task (the firmware's driver task). */
 #pragma once
@@ -47,7 +47,7 @@ const struct cJSON *hub_registry_device(const hub_registry_t *r, const char *dev
 const struct cJSON *hub_registry_entity(const hub_registry_t *r, const char *entity_id);
 
 /* Apply a patch: {"name": "...", "area": "..."} for a device; for an entity also
- * "device_class" and "hidden". A field set to null or "" goes back to the provider's value.
+ * "device_class", "hidden" and "favorite". A field set to null or "" goes back to the provider's value.
  * A new area name is added to the area list. */
 hub_result_t hub_registry_update_device(hub_registry_t *r, const char *device_id, const struct cJSON *patch);
 hub_result_t hub_registry_update_entity(hub_registry_t *r, const char *entity_id, const char *device_id,
@@ -62,6 +62,8 @@ bool hub_registry_has_area(const hub_registry_t *r, const char *name);
 hub_result_t hub_registry_add_area(hub_registry_t *r, const char *name);
 /* Renames everywhere it is used. */
 hub_result_t hub_registry_rename_area(hub_registry_t *r, const char *from, const char *to);
+/* Put the areas in this order (names it doesn't list stay, after them). */
+hub_result_t hub_registry_order_areas(hub_registry_t *r, const struct cJSON *names);
 /* Devices and entities in it lose their area. */
 hub_result_t hub_registry_delete_area(hub_registry_t *r, const char *name);
 
@@ -73,6 +75,7 @@ const char *hub_registry_entity_class(const hub_registry_t *r, const hub_entity_
 /* entity's own area, else its device's */
 const char *hub_registry_entity_area(const hub_registry_t *r, const hub_entity_t *e, const hub_device_t *d);
 bool hub_registry_entity_hidden(const hub_registry_t *r, const hub_entity_t *e);
+bool hub_registry_entity_favorite(const hub_registry_t *r, const hub_entity_t *e);
 
 #ifdef __cplusplus
 }
