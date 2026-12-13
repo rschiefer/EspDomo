@@ -4,6 +4,7 @@
 #include "hub_auto.h"
 #include "hub_group.h"
 #include "hub_helper.h"
+#include "hub_scene.h"
 #include "hub_history.h"
 
 #include <ctype.h>
@@ -1230,6 +1231,38 @@ static int handle_hub_helpers(hub_helper_t *h, bool get, bool post, const char *
     return hub_helper_delete(h, id) ? reply_msg(out, 200, "result", "ok") : reply_msg(out, 404, "error", "no such helper");
 }
 
+/* /api/hub/scenes[/{id}/delete|activate] */
+static int handle_hub_scenes(hub_scene_t *s, bool get, bool post, const char *rest, const cJSON *body, char **out)
+{
+    if (!*rest && get) return reply(out, 200, hub_scene_status_json(s));
+    if (!post) return reply_msg(out, 405, "error", "use POST");
+    if (!*rest) {
+        char id[16];
+        const char *why = hub_scene_put(s, body, id, sizeof(id));
+        if (why) return reply_msg(out, 400, "error", why);
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "result", "ok");
+        cJSON_AddStringToObject(o, "id", id);
+        return reply(out, 200, o);
+    }
+    char id[16];
+    const char *slash = strchr(rest + 1, '/');
+    size_t n = slash ? (size_t)(slash - rest - 1) : 0;
+    if (!slash || n >= sizeof(id) || (strcmp(slash, "/delete") && strcmp(slash, "/activate")))
+        return reply_msg(out, 404, "error", "unknown scene request");
+    memcpy(id, rest + 1, n);
+    id[n] = 0;
+    if (!strcmp(slash, "/delete"))
+        return hub_scene_delete(s, id) ? reply_msg(out, 200, "result", "ok") : reply_msg(out, 404, "error", "no such scene");
+    int failed = 0;
+    hub_result_t r = hub_scene_activate(s, id, &failed);
+    if (r == HUB_ERR_NOT_FOUND) return reply_msg(out, 404, "error", "no such scene");
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "result", r == HUB_OK ? "ok" : "failed");
+    cJSON_AddNumberToObject(o, "failed", failed);
+    return reply(out, r == HUB_OK ? 200 : 503, o);
+}
+
 static int handle_hub(zw_ctrl_t *c, const zw_api_t *api, bool get, bool post, const char *rest, const char *query,
                       const cJSON *body, char **out)
 {
@@ -1289,6 +1322,10 @@ static int handle_hub(zw_ctrl_t *c, const zw_api_t *api, bool get, bool post, co
     if (!strncmp(rest, "groups", 6) && (!rest[6] || rest[6] == '/')) {
         if (!api || !api->groups) return reply_msg(out, 404, "error", "no groups");
         return handle_hub_groups(api->groups, get, post, rest + 6, body, out);
+    }
+    if (!strncmp(rest, "scenes", 6) && (!rest[6] || rest[6] == '/')) {
+        if (!api || !api->scenes) return reply_msg(out, 404, "error", "no scenes");
+        return handle_hub_scenes(api->scenes, get, post, rest + 6, body, out);
     }
     if (!strncmp(rest, "helpers", 7) && (!rest[7] || rest[7] == '/')) {
         if (!api || !api->helpers) return reply_msg(out, 404, "error", "no helpers");

@@ -64,6 +64,8 @@ header .bell .count.show { display: inline-block; }
 .chart .area { fill: var(--accent); opacity: .12; }
 .chart text { fill: var(--muted); font-size: 11px; }
 .chartread { font-size: 12px; color: var(--muted); min-height: 16px; }
+.scrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.scrow .scset { display: flex; align-items: center; gap: 4px; }
 .tile select.pick { font-size: 1.15em; padding: 4px 8px; min-width: 8em; }
 details#edSettings { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
 details#edSettings summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
@@ -180,6 +182,7 @@ header label.top { color: #D5DEE8; }
   <button id="btnBatt">Batteries</button>
   <button id="btnGroups">Groups</button>
   <button id="btnHelpers">Helpers</button>
+  <button id="btnScenes">Scenes</button>
   <button id="btnCams">Cameras</button>
   <button id="btnScan">Scan</button>
   <a class="btn" href="/zwave" id="linkZwave">Z-Wave</a>
@@ -315,6 +318,31 @@ header label.top { color: #D5DEE8; }
       "Downstairs lights" turns them all on or off.</div>
     <div class="autolist" id="groupList"></div>
     <div class="actions"><button id="groupsClose">Close</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="scenesDlg">
+  <div class="panel">
+    <h3 style="display:flex;align-items:center;gap:8px"><span style="flex:1">Scenes</span>
+      <button class="primary" id="btnNewScene">+ New</button></h3>
+    <div class="dev">A scene sets several devices at once: "Movie night" dims the lamps, closes the blinds and
+      sets the House mode. Set things the way you want them, then make a scene from how they are now.</div>
+    <div class="autolist" id="sceneList"></div>
+    <div class="actions"><button id="scenesClose">Close</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="sceneEdit">
+  <div class="panel">
+    <h3 id="scTitle">New scene</h3>
+    <label>Name <input type="text" id="scName" maxlength="47" placeholder="e.g. Movie night"></label>
+    <div class="sect" style="display:flex;align-items:center;gap:8px"><span style="flex:1">Devices and what to set them to</span>
+      <button id="scCapture" title="Fill in every ticked device's current state">Use current states</button></div>
+    <div class="arealist" id="scEntities"></div>
+    <div class="actions">
+      <button id="scCancel">Cancel</button>
+      <button class="primary" id="scSave">Save</button>
+    </div>
   </div>
 </div>
 
@@ -501,7 +529,7 @@ async function call(entity, service, data) {
 
 const ICONS = { switch: "🔌", siren: "🚨", light: "💡", cover: "🪟", fan: "🌀", climate: "🌡️", sensor: "📈",
   binary_sensor: "⚪", button: "🔘", event: "🔔", number: "🔢", camera: "📷", device_tracker: "📱",
-  input_boolean: "🎚️", input_select: "📋", timer: "⏱️" };
+  input_boolean: "🎚️", input_select: "📋", timer: "⏱️", scene: "🎬", lock: "🔒" };
 const CLASS_ICONS = { door: "🚪", garage_door: "🚪", window: "🪟", motion: "🏃", moisture: "💧", smoke: "🔥",
   carbon_monoxide: "☁️", battery: "🔋", temperature: "🌡️", humidity: "💧", illuminance: "☀️", power: "⚡",
   energy: "⚡", opening: "🚪", lock: "🔒", occupancy: "🏠", tamper: "⚠️", problem: "⚠️", vibration: "📳" };
@@ -663,6 +691,8 @@ function controls(e) {
     }
     case "timer":
       return timerControls(e);
+    case "scene":
+      return [el("div", { class: "row" }, el("span"), el("button", { class: "primary", text: "Activate", disabled: off, onclick: () => call(e, "scene.turn_on") }))];
     case "button":
       return [el("div", { class: "row" }, el("span"), el("button", { text: "Press", disabled: off, onclick: () => call(e, "button.press") }))];
     case "number": {
@@ -1156,7 +1186,7 @@ const SERVICES = {
   cover: ["open_cover", "close_cover", "set_cover_position"],
   climate: ["set_hvac_mode", "set_temperature", "turn_off"], number: ["set_value"], button: ["press"],
   input_boolean: ["turn_on", "turn_off", "toggle"], input_select: ["select_option", "select_next", "select_previous"],
-  timer: ["start", "pause", "cancel", "finish"],
+  timer: ["start", "pause", "cancel", "finish"], scene: ["turn_on"],
 };
 /* the one setting a service takes: [data key, label, kind] */
 const SERVICE_DATA = {
@@ -1189,12 +1219,14 @@ function stateChoices(e) {
   if (e.domain === "input_boolean") return [["on", "On"], ["off", "Off"]];
   if (e.domain === "input_select") return ((e.attributes || {}).options || []).map((o) => [o, o]);
   if (e.domain === "timer") return [["active", "Running"], ["paused", "Paused"], ["idle", "Idle"]];
+  if (e.domain === "lock") return [["locked", "Locked"], ["unlocked", "Unlocked"]];
   if (e.domain === "climate") return ((e.attributes || {}).hvac_modes || []).map((m) => [m, m.replace("_", " ")]);
   return null;
 }
 function stateWord(id, s) {
   if (s === "unavailable") return "Unavailable";
   const e = entityById(id), c = stateChoices(e);
+  if (e && e.domain === "scene") return s === "unknown" ? "—" : "Activated";
   const f = c && c.find((x) => x[0] === s);
   if (f) return f[1];
   return e && e.unit && s !== "unknown" ? `${s} ${e.unit}` : s;
@@ -1901,6 +1933,123 @@ $("heCancel").addEventListener("click", () => { $("helperEdit").classList.remove
 $("btnHelpers").addEventListener("click", async () => { await loadHelpers(); $("helpersDlg").classList.add("show"); });
 $("helpersClose").addEventListener("click", () => $("helpersDlg").classList.remove("show"));
 $("btnNewHelper").addEventListener("click", () => openHelper(null));
+
+/* ---- scenes ---- */
+
+let scenes = [], sceneEditing = null;
+const SCENE_DOMAINS = ["light", "switch", "siren", "input_boolean", "fan", "cover", "climate", "input_select", "number", "lock"];
+async function loadScenes() {
+  try { scenes = (await api("GET", "/api/hub/scenes")).scenes || []; } catch (e) { scenes = []; toast(e.message); }
+  renderScenes();
+}
+function renderScenes() {
+  $("sceneList").replaceChildren(...scenes.map((s) => el("div", { class: "camrow" },
+    el("div", {}, el("b", { text: s.name }), el("div", { class: "dev",
+      text: `${s.entities.length} device${s.entities.length === 1 ? "" : "s"}${s.last_activated ? " · last " + whenText(s.last_activated) : ""}` })),
+    el("button", { class: "primary", text: "Activate", onclick: async () => {
+      try {
+        const j = await api("POST", `/api/hub/scenes/${s.id}/activate`);
+        toast(j.failed ? `${s.name}: ${j.failed} device${j.failed === 1 ? "" : "s"} didn't take it` : `${s.name} on`);
+        loadScenes();
+      } catch (e) { toast(e.message); }
+    } }),
+    el("button", { text: "Edit", onclick: () => openScene(s) }),
+    el("button", { class: "danger", text: "Delete", onclick: async () => {
+      if (!confirm(`Delete the scene "${s.name}"? Its devices are not changed.`)) return;
+      try { await api("POST", `/api/hub/scenes/${s.id}/delete`); await loadScenes(); await loadDevices(); }
+      catch (e) { toast(e.message); }
+    } }))));
+  if (!scenes.length) $("sceneList").replaceChildren(el("div", { class: "dev", text: "No scenes yet." }));
+}
+/* an entity's current state as a scene entry */
+function sceneEntryNow(e) {
+  const a = e.attributes || {};
+  const o = { entity_id: e.entity_id, domain: e.domain, state: e.state };
+  if (e.domain === "light" && e.state === "on") {
+    if (a.brightness !== undefined) o.brightness = a.brightness;
+    if (a.color_mode === "color_temp" && a.color_temp_kelvin) o.color_temp_kelvin = a.color_temp_kelvin;
+  }
+  if (e.domain === "cover" && a.current_position !== undefined) o.position = a.current_position;
+  if (e.domain === "fan" && e.state === "on" && a.percentage) o.percentage = a.percentage;
+  if (e.domain === "climate" && a.temperature !== undefined) o.temperature = a.temperature;
+  if (e.domain === "number") o.state = String(parseFloat(e.state));
+  return o;
+}
+/* one row: tick, the device, what to set it to (state, and brightness / position / temperature) */
+function sceneRow(x, entry) {
+  const e = x.e;
+  const on = el("input", { type: "checkbox", value: e.entity_id, checked: !!entry });
+  const holder = el("span", { class: "scset" });
+  let cur = entry || null, st = null, extra = null, extraKey = null;
+  const fill = () => {
+    const v = cur || sceneEntryNow(e);
+    const c = stateChoices(e);
+    st = c && c.length ? el("select") : el("input", { type: "text", class: "n", value: v.state || "" });
+    if (c && c.length) { for (const [k, t] of c) st.append(el("option", { value: k, text: t, selected: k === v.state })); st.value = v.state; }
+    extraKey = { light: "brightness", cover: "position", fan: "percentage", climate: "temperature" }[e.domain] || null;
+    extra = null;
+    const kids = [st];
+    if (extraKey) {
+      let val = v[extraKey];
+      if (extraKey === "brightness" && val !== undefined) val = Math.round(val * 100 / 255);
+      extra = numInput(val, extraKey === "temperature" ? "°" : "%");
+      kids.push(extra, extraKey === "temperature" ? "°" : "%");
+    }
+    holder.replaceChildren(...kids);
+    holder.kelvin = v.color_temp_kelvin;
+  };
+  fill();
+  const row = el("div", { class: "chk scrow" }, el("label", {}, on, x.label), holder);
+  row.recapture = () => { cur = null; fill(); };
+  row.get = () => {
+    if (!on.checked) return null;
+    const o = { entity_id: e.entity_id, domain: e.domain, state: st.value.trim() };
+    if (!o.state) throw `pick what to set ${x.label} to`;
+    if (extra) {
+      const n = numOrUndef(extra);
+      if (Number.isNaN(n)) throw `${x.label}: ${extraKey} must be a number`;
+      if (n !== undefined && (e.domain !== "light" || o.state === "on")) o[extraKey] = extraKey === "brightness" ? Math.round(Math.min(100, Math.max(0, n)) * 255 / 100) : n;
+    }
+    if (e.domain === "light" && o.state === "on" && holder.kelvin) o.color_temp_kelvin = holder.kelvin;
+    return o;
+  };
+  return row;
+}
+function openScene(s) {
+  sceneEditing = s;
+  $("scTitle").textContent = s ? `Edit ${s.name}` : "New scene";
+  $("scName").value = s ? s.name : "";
+  const have = new Map((s ? s.entities : []).map((x) => [x.entity_id, x]));
+  const rows = allEntities().filter((x) => SCENE_DOMAINS.includes(x.e.domain) && !x.e.entity_category)
+    .sort((a, b) => have.has(b.e.entity_id) - have.has(a.e.entity_id) || a.label.localeCompare(b.label))
+    .map((x) => sceneRow(x, have.get(x.e.entity_id)));
+  $("scEntities").replaceChildren(...(rows.length ? rows : [el("div", { class: "dev", text: "No devices a scene can set." })]));
+  $("sceneEdit").classList.add("show");
+}
+$("scCapture").addEventListener("click", () => {
+  for (const r of $("scEntities").children) if (r.recapture) r.recapture();
+  toast("Filled in from how things are now");
+});
+$("scSave").addEventListener("click", async () => {
+  const def = { name: $("scName").value.trim() };
+  if (!def.name) return toast("Give the scene a name");
+  try { def.entities = Array.from($("scEntities").children).map((r) => (r.get ? r.get() : null)).filter(Boolean); }
+  catch (e) { return toast(String(e)); }
+  if (!def.entities.length) return toast("Tick at least one device");
+  if (sceneEditing) def.id = sceneEditing.id;
+  try {
+    await api("POST", "/api/hub/scenes", def);
+    $("sceneEdit").classList.remove("show");
+    sceneEditing = null;
+    await loadScenes();
+    await loadDevices();
+    toast("Saved");
+  } catch (e) { toast(`Not saved: ${e.message}`); }
+});
+$("scCancel").addEventListener("click", () => { $("sceneEdit").classList.remove("show"); sceneEditing = null; });
+$("btnScenes").addEventListener("click", async () => { await loadScenes(); $("scenesDlg").classList.add("show"); });
+$("scenesClose").addEventListener("click", () => $("scenesDlg").classList.remove("show"));
+$("btnNewScene").addEventListener("click", () => openScene(null));
 
 /* ---- cameras ---- */
 

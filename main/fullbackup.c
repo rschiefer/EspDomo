@@ -8,6 +8,7 @@
 #include "notify.h"
 #include "hub_group.h"
 #include "hub_helper.h"
+#include "hub_scene.h"
 #include "hub_auto.h"
 
 #include <stdlib.h>
@@ -69,6 +70,7 @@ static void export_fn(zw_ctrl_t *c, void *arg)
     cJSON_AddItemToObject(p, "notify", notify_backup_json());
     cJSON_AddItemToObject(p, "groups", cJSON_Duplicate(hub_group_list(zw_driver_groups()), true));
     cJSON_AddItemToObject(p, "helpers", cJSON_Duplicate(hub_helper_list(zw_driver_helpers()), true));
+    cJSON_AddItemToObject(p, "scenes", cJSON_Duplicate(hub_scene_list(zw_driver_scenes()), true));
     e->out = cJSON_PrintUnformatted(doc);
     cJSON_Delete(doc);
     if (!e->out) e->err = "out of memory";
@@ -195,6 +197,17 @@ static void platform_fn(zw_ctrl_t *c, void *arg)
             free(s);
         } else {
             ESP_LOGW(TAG, "helpers not restored");
+        }
+    }
+    const cJSON *scenes = cJSON_GetObjectItemCaseSensitive(arg, "scenes");
+    hub_scene_t *sc = zw_driver_scenes();
+    if (cJSON_IsArray(scenes)) {
+        if (hub_scene_load_json(sc, scenes)) {
+            char *s = hub_scene_export(sc);
+            if (s && sc->hooks.save) sc->hooks.save(sc->hooks.ctx, s);
+            free(s);
+        } else {
+            ESP_LOGW(TAG, "scenes not restored");
         }
     }
     const cJSON *autos = cJSON_GetObjectItemCaseSensitive(arg, "automations");

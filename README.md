@@ -361,6 +361,28 @@ POST /api/hub/groups                  {"name","type":"binary_sensor|switch|light
 POST /api/hub/groups/{id}/delete
 ```
 
+### Scenes (Home → Scenes)
+
+A scene sets several devices at once, like Home Assistant's: "Movie night"
+dims the lamps to 20 %, closes the blinds and sets the House mode to Night.
+Set things up the way you want them, open **Scenes → + New**, tick the
+devices and the editor fills in how they are now (change any of it before
+saving: on / off, brightness, position, temperature, a choice). Each scene
+gets a tile with **Activate**, and automations can turn it on
+(`scene.turn_on`). A device that doesn't answer doesn't stop the rest.
+Lights (brightness, warm / cool white), switches, sirens, fans, blinds,
+thermostats, locks, numbers and helpers can be in a scene; up to 24 scenes of
+32 devices. Kept in the one-file backup.
+
+```
+GET  /api/hub/scenes                  {"scenes":[{id,name,entities:[{entity_id,domain,state,brightness?,
+                                       color_temp_kelvin?,position?,percentage?,temperature?}],entity_id,
+                                       last_activated?}]}
+POST /api/hub/scenes                  {"name","entities":[...]}; with "id" replaces it
+POST /api/hub/scenes/{id}/activate    {"result":"ok","failed":n} (or scene.turn_on on its entity)
+POST /api/hub/scenes/{id}/delete
+```
+
 ### Helpers (Home → Helpers)
 
 Home Assistant's helpers: entities that hold a bit of state for

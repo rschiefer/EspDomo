@@ -6,6 +6,7 @@
 #include "hub_sun.h"
 #include "hub_group.h"
 #include "hub_helper.h"
+#include "hub_scene.h"
 #include "hub_history.h"
 #include "history.h"
 #include "notify.h"
@@ -71,6 +72,7 @@ static hub_registry_t s_reg;                   /* hub settings: names, areas, hi
 static EXT_RAM_BSS_ATTR hub_auto_t s_auto;     /* entity automations */
 static EXT_RAM_BSS_ATTR hub_group_t s_group;   /* device groups */
 static EXT_RAM_BSS_ATTR hub_helper_t s_helper; /* helpers: toggles, selects, timers */
+static EXT_RAM_BSS_ATTR hub_scene_t s_scene;   /* scenes */
 static hub_history_t s_hist;                   /* state history (records in PSRAM) */
 static const hub_provider_t *s_providers[10];  /* groups, helpers, then the app's */
 static zw_api_t s_api;
@@ -382,6 +384,15 @@ static void helper_changed(void *ctx, const char *id)
 }
 static void helper_event(void *ctx, const char *id, const char *type) { tap_event(NULL, id, type, NULL); }
 static void helpers_save(void *ctx, const char *json) { storage_save_blob("helpers", json); }
+static void scene_changed(void *ctx, const char *id)
+{
+    char st[48];
+    cJSON *attrs = cJSON_CreateObject();
+    if (s_scene.provider.state(&s_scene, id, st, sizeof(st), attrs)) zw_hub_feed_state(&s_hub, id, st, attrs);
+    cJSON_Delete(attrs);
+}
+static void scenes_save(void *ctx, const char *json) { storage_save_blob("scenes", json); }
+static int64_t scene_now(void *ctx) { return hist_time(); }
 static const hub_sink_t s_tap = {.state = tap_state, .event = tap_event};
 
 static void driver_task(void *arg)
@@ -618,6 +629,12 @@ esp_err_t zw_driver_start(const zw_driver_app_hooks_t *app)
     if (saved && !hub_helper_load(&s_helper, saved)) ESP_LOGW(TAG, "helpers unreadable, starting empty");
     free(saved);
     s_api.helpers = &s_helper;
+    const hub_scene_hooks_t sh = {.call = auto_call, .save = scenes_save, .changed = scene_changed, .now = scene_now};
+    hub_scene_init(&s_scene, &sh);
+    saved = storage_load_blob("scenes");
+    if (saved && !hub_scene_load(&s_scene, saved)) ESP_LOGW(TAG, "scenes unreadable, starting empty");
+    free(saved);
+    s_api.scenes = &s_scene;
     if (hub_history_init(&s_hist, 30000)) {
         history_load(&s_hist);
         s_api.history = &s_hist;
@@ -659,6 +676,7 @@ void zw_driver_set_providers(const hub_provider_t *const *list, int n)
     int k = 0;
     s_providers[k++] = &s_group.provider;
     s_providers[k++] = &s_helper.provider;
+    s_providers[k++] = &s_scene.provider;
     for (int i = 0; i < n && k < (int)(sizeof(s_providers) / sizeof(s_providers[0])); i++) s_providers[k++] = list[i];
     s_api.providers = s_providers;
     s_api.provider_count = k;
@@ -710,3 +728,4 @@ esp_err_t zw_driver_provider_changed(const char *device_id, int what)
 hub_auto_t *zw_driver_autos(void) { return &s_auto; }
 hub_group_t *zw_driver_groups(void) { return &s_group; }
 hub_helper_t *zw_driver_helpers(void) { return &s_helper; }
+hub_scene_t *zw_driver_scenes(void) { return &s_scene; }

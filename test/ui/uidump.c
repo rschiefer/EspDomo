@@ -14,6 +14,7 @@
 #include "meshlight_model.h"
 #include "hub_group.h"
 #include "hub_helper.h"
+#include "hub_scene.h"
 
 static harness_t H;
 static zw_event_log_t LOG;
@@ -59,9 +60,10 @@ static ml_list_t MESH;
 static const hub_provider_t MESH_PROV = {.prefix = "mesh_", .device_count = ml_device_count, .device = ml_device,
                                          .state = ml_state, .service = ml_service, .ctx = &MESH};
 static hub_helper_t HELPERS;
-static const hub_provider_t *PROVS[4] = {&CAM_PROV, &MESH_PROV, NULL, NULL};
+static hub_scene_t SCENES;
+static const hub_provider_t *PROVS[5] = {&CAM_PROV, &MESH_PROV, NULL, NULL, NULL};
 static zw_api_t API = {.events = &LOG, .hub = &FEED, .registry = &REG, .autos = &AUTOS, .sys_status = sys_status,
-                       .groups = &GROUPS, .helpers = &HELPERS, .providers = PROVS, .provider_count = 4};
+                       .groups = &GROUPS, .helpers = &HELPERS, .scenes = &SCENES, .providers = PROVS, .provider_count = 5};
 
 static void add(cJSON *all, const char *path)
 {
@@ -86,6 +88,8 @@ int main(void)
     hub_helper_init(&HELPERS, NULL);
     hub_helper_tick(&HELPERS, 1797100000);
     PROVS[3] = &HELPERS.provider;
+    hub_scene_init(&SCENES, NULL);
+    PROVS[4] = &SCENES.provider;
     prev = H.ctrl.hooks.event;
     H.ctrl.hooks.event = log_event;
     sim_add_switch(&H.sim, 2);
@@ -166,7 +170,13 @@ int main(void)
     zw_api_handle(&H.ctrl, &API, "POST", "/api/hub/helpers", "{\"name\":\"Porch timer\",\"type\":\"timer\",\"duration_s\":300}", &rout);
     free(rout);
     HELPERS.provider.service(&HELPERS, "helper_h3_state", "timer.start", NULL);
+    snprintf(body, sizeof(body), "{\"name\":\"Movie night\",\"entities\":[{\"entity_id\":\"zwave_%08lx_4_0_38_0_0\","
+             "\"domain\":\"light\",\"state\":\"on\",\"brightness\":51},{\"entity_id\":\"helper_h2_state\","
+             "\"domain\":\"input_select\",\"state\":\"Night\"}]}", (unsigned long)H.ctrl.info.home_id);
+    zw_api_handle(&H.ctrl, &API, "POST", "/api/hub/scenes", body, &rout);
+    free(rout);
     cJSON *all = cJSON_CreateObject();
+    add(all, "/api/hub/scenes");
     add(all, "/api/hub/helpers");
     add(all, "/api/hub/automations");
     add(all, "/api/hub/groups");

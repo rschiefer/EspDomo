@@ -92,6 +92,7 @@ var clearTimeout = (id) => { if (id) __timers[id - 1] = null; };
 var setInterval = () => 0, clearInterval = () => {};
 function __runTimers() { const t = __timers; __timers = []; t.forEach((f) => f && f()); }
 var __api = __API__;
+const __postReplies = {};
 async function fetch(path, opts) {
   opts = opts || {};
   const method = opts.method || "GET";
@@ -101,7 +102,7 @@ async function fetch(path, opts) {
   if (method === "GET") {
     if (path.startsWith("/api/events")) body = path.endsWith("since=0") ? __api["/api/events?since=0"] : { events: [], next: __api["/api/events?since=0"].next };
     else body = __api[path];
-  } else body = { result: "ok" };
+  } else body = __postReplies[path] || { result: "ok" };
   const ok = body !== undefined;
   return { ok, status: ok ? 200 : 404, json: async () => body, text: async () => JSON.stringify(body),
            blob: async () => ({ size: JSON.stringify(body).length }),

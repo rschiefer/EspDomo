@@ -27,6 +27,7 @@ struct hub_registry *zw_driver_registry(void);
 struct hub_auto *zw_driver_autos(void); /* entity automations: driver task only too */
 struct hub_group *zw_driver_groups(void); /* device groups: driver task only too */
 struct hub_helper *zw_driver_helpers(void); /* helpers: driver task only too */
+struct hub_scene *zw_driver_scenes(void);   /* scenes: driver task only too */
 
 /* Providers other than Z-Wave (cameras...): set once, before zw_driver_start. */
 struct hub_provider;

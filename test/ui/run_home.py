@@ -579,6 +579,48 @@ def main():
           ctx.eval('document.getElementById("geMode").children[1].textContent') == "everyone is home", "presence group words")
     ctx.eval('document.getElementById("geCancel").click(); document.getElementById("groupsClose").click()')
     check(errors() == [], "no errors in helpers")
+
+    # scenes: the tile's Activate, the list, a new one from current states
+    ctx.eval('(() => { const b = __find(%s, (e) => e.tagName === "BUTTON" && e.textContent === "Activate")[0]; b.click(); })()' % tile("Movie night"))
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/services/scene/turn_on" and p[0]["body"] == {"entity_id": "scene_s1_state"}, f"scene tile -> {p}")
+    ctx.eval('document.getElementById("btnScenes").click()')
+    settle()
+    t = ctx.eval('document.getElementById("sceneList").textContent')
+    check("Movie night" in t and "2 devices" in t, f"scenes listed ({t!r})")
+    ctx.eval('__postReplies["/api/hub/scenes/s1/activate"] = {result: "ok", failed: 1};'
+             '__find(document.getElementById("sceneList"), (e) => e.tagName === "BUTTON" && e.textContent === "Activate")[0].click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/scenes/s1/activate", f"activate from the list -> {p}")
+    check("1 device didn't" in ctx.eval('document.getElementById("toast").textContent'), "a failed device is reported")
+    # editing keeps the stored settings: the dimmer at 20 % (51/255), the mode Night
+    ctx.eval('__find(document.getElementById("sceneList"), (e) => e.tagName === "BUTTON" && e.textContent === "Edit")[0].click()')
+    rows = ctx.eval('JSON.stringify(Array.from(document.getElementById("scEntities").children).map((r) => r.get()).filter(Boolean))')
+    check(sorted(json.loads(rows), key=lambda x: x["entity_id"]) == [
+        {"entity_id": "helper_h2_state", "domain": "input_select", "state": "Night"},
+        {"entity_id": f"zwave_{home}_4_0_38_0_0", "domain": "light", "state": "on", "brightness": 51}], f"scene edit loads it ({rows})")
+    ctx.eval('document.getElementById("scSave").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/scenes" and p[0]["body"]["id"] == "s1" and p[0]["body"]["name"] == "Movie night", f"scene saved -> {p}")
+    # a new one: tick the switch, take its state now
+    ctx.eval('document.getElementById("btnNewScene").click(); document.getElementById("scName").value = "All off"')
+    ctx.eval('(() => { const r = Array.from(document.getElementById("scEntities").children).find((r) => __find(r, (e) => e.attrs.type === "checkbox")[0].value === "%s");'
+             ' const c = __find(r, (e) => e.attrs.type === "checkbox")[0]; c.checked = true;'
+             ' __find(r, (e) => e.tagName === "SELECT")[0].value = "off"; })()' % sw)
+    ctx.eval('document.getElementById("scSave").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["body"] == {"name": "All off", "entities": [{"entity_id": sw, "domain": "switch", "state": "off"}]}, f"new scene -> {p}")
+    ctx.eval('document.getElementById("btnNewScene").click(); document.getElementById("scName").value = "Empty"; document.getElementById("scSave").click()')
+    settle()
+    check(posts() == [] and "Tick" in ctx.eval('document.getElementById("toast").textContent'), "an empty scene is refused")
+    ctx.eval('document.getElementById("scCancel").click(); document.getElementById("scenesClose").click()')
+    d = ctx.eval('stateWord("scene_s1_state", "2026-12-13T10:00:00Z")')
+    check(d == "Activated", f"scene in the logbook ({d})")
+    check(errors() == [], "no errors in scenes")
     sys.exit(1 if failures else 0)
 
 
