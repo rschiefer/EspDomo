@@ -43,6 +43,7 @@ h2.room:first-child { margin-top: 0; }
         box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 8px; min-height: 92px; }
 .tile.on { border-color: var(--on); }
 .tile.dim { opacity: .55; }
+.tile .down { color: var(--warn); font-size: 12px; font-weight: 600; }
 .tile .head { display: flex; align-items: flex-start; gap: 8px; }
 .tile .icon { font-size: 20px; line-height: 1; }
 .tile .name { font-weight: 600; cursor: pointer; flex: 1; }
@@ -561,12 +562,14 @@ function makeModel(d) {
 function tile(e, dev) {
   const t = el("div", { class: e.domain === "camera" ? "tile cam" : "tile" });
   if (isOn(e)) t.classList.add("on");
-  if (e.state === "unavailable") t.classList.add("dim");
+  const down = notResponding(dev);
+  if (e.state === "unavailable" || down) t.classList.add("dim");
   const name = el("span", { class: "name", text: e.name, title: "Settings", onclick: () => openEntity(e, dev) });
   t.append(el("div", { class: "head" }, el("span", { class: "icon", text: icon(e) }), el("div", { style: "flex:1;min-width:0" }, name,
     dev.name && dev.name !== e.name ? el("div", { class: "dev", text: dev.name }) : null,
     makeModel(dev) ? el("div", { class: "dev make", text: makeModel(dev) }) : null),
     e.hidden ? el("span", { class: "badge", text: "hidden" }) : null));
+  if (down) t.append(el("div", { class: "down", text: `Not responding · ${lastHeard(dev)}` }));
   for (const c of controls(e)) t.append(c);
   return t;
 }
@@ -589,6 +592,14 @@ function batteries() {
   }
   return out.sort((a, b) => (a.level ?? 101) - (b.level ?? 101) || a.d.name.localeCompare(b.d.name));
 }
+/* a device that stopped answering: as its provider says, or else when all its main entities are unavailable */
+function notResponding(d) {
+  if (!d || d.id.startsWith("group_")) return false;
+  return d.responding !== undefined ? !d.responding : unreachable(d);
+}
+/* "today 15:42", "yesterday 09:05", "Saturday 13 Dec 15:42" */
+function whenText(t) { return `${dayName(t).replace(/^(Today|Yesterday)$/, (w) => w.toLowerCase())} ${hhmm(t)}`; }
+function lastHeard(d) { return d.last_seen ? `last heard ${whenText(d.last_seen)}` : "not heard since the hub started"; }
 /* a device is unreachable when all its main entities are unavailable */
 function unreachable(d) {
   const main = d.entities.filter((e) => !e.entity_category && e.state !== undefined);
@@ -597,7 +608,7 @@ function unreachable(d) {
 function renderAttention() {
   const items = [];
   for (const b of batteries()) if (b.low) items.push(`${b.d.name}: battery ${b.level !== null ? b.level + "%" : "low"}`);
-  for (const d of devices) if (!isHubDevice(d) && !d.id.startsWith("group_") && unreachable(d)) items.push(`${d.name}: not responding`);
+  for (const d of devices) if (!isHubDevice(d) && notResponding(d)) items.push(`${d.name}: not responding, ${lastHeard(d)}`);
   const box = $("attention");
   if (!items.length) { box.replaceChildren(); box.className = ""; return; }
   box.className = "attention";
@@ -911,7 +922,10 @@ function openEntity(e, d) {
   $("edDevName").setAttribute("placeholder", d.original_name);
   areaOptions($("edDevArea"), d.area && d.area !== d.suggested_area ? d.area : "",
     d.suggested_area ? `From the device (${d.suggested_area})` : "None");
-  const info = [["Model", d.model], ["Made by", d.manufacturer], ["Firmware", d.sw_version], ["Entity", e.entity_id]];
+  const info = [["Model", d.model], ["Made by", d.manufacturer], ["Firmware", d.sw_version],
+    ["Status", d.responding === undefined ? "" : d.responding ? "Responding" : "Not responding"],
+    ["Last heard", d.responding === undefined ? "" : d.last_seen ? whenText(d.last_seen) : "Not since the hub started"],
+    ["Entity", e.entity_id]];
   for (const x of d.entities) if (x.entity_category && x.state !== undefined) info.push([x.name, stateText(x) + (x.unit ? " " + x.unit : "")]);
   $("edInfo").replaceChildren(...info.filter((r) => r[1]).map(([k, v]) => el("tr", {}, el("td", { text: k }), el("td", { text: String(v) }))));
   $("entityDlg").classList.add("show");

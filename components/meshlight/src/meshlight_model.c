@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "cJSON.h"
 
@@ -254,6 +255,7 @@ static bool seen(ml_bulb_t *b)
 {
     bool ch = !b->checked || !b->online;
     b->checked = b->online = true;
+    b->heard = (int64_t)time(NULL);
     b->fails = 0;
     return ch;
 }
@@ -419,6 +421,9 @@ int ml_device(void *list, int i, hub_device_t *dev, hub_entity_t *ents, int max)
     if (maker) copy(dev->manufacturer, sizeof(dev->manufacturer), maker);
     else if (b->configured) snprintf(dev->manufacturer, sizeof(dev->manufacturer), "Company 0x%04X", b->cid);
     copy(dev->model, sizeof(dev->model), ml_kind(b->feat));
+    dev->tracked = b->checked;
+    dev->responding = b->online;
+    dev->last_seen = b->heard > 1600000000 ? b->heard : 0;
     if (max < 1) return 0;
     hub_entity_t *e = &ents[0];
     memset(e, 0, sizeof(*e));

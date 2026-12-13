@@ -230,6 +230,9 @@ int cam_device(void *list, int i, hub_device_t *dev, hub_entity_t *ents, int max
     copy(dev->manufacturer, sizeof(dev->manufacturer), c->model[0] ? "Sercomm" : "");
     copy(dev->model, sizeof(dev->model), c->model);
     copy(dev->sw_version, sizeof(dev->sw_version), c->firmware);
+    dev->tracked = c->checked;
+    dev->responding = c->online;
+    dev->last_seen = c->last_image > 1600000000 ? c->last_image : 0;
     if (max < 1) return 0;
     hub_entity_t *e = &ents[0];
     memset(e, 0, sizeof(*e));

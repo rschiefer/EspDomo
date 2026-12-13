@@ -92,6 +92,15 @@ def main():
     check(make("Colour bulb") == "Sengled · Colour bulb (Bluetooth Mesh)", f"bulb maker and model ({make('Colour bulb')!r})")
     check(make("Switch").startswith("0x") or " · " in make("Switch"), f"Z-Wave maker and model ({make('Switch')!r})")
 
+    # not responding: a line on the card with when it was last heard; nothing on a working device
+    def down(name):
+        return ctx.eval(f'(__find({tile(name)}, (e) => e.className === "down")[0] || {{}}).textContent || ""')
+    check(down("Colour bulb") == "", f"working bulb shows no warning ({down('Colour bulb')!r})")
+    gd = ctx.eval('JSON.stringify(devices.find((d) => d.id === "cam_2") || null)')
+    check('"responding":false' in gd, f"offline camera reported as not responding ({gd[:120]})")
+    mb = ctx.eval('JSON.stringify(devices.find((d) => d.id === "mesh_1") || null)')
+    check('"responding":true' in mb and '"last_seen"' in mb, f"bulb responding with last heard ({mb[:160]})")
+
     # siren with sounds: the chosen sound and volume go with turn_on
     ctx.eval(f'(() => {{ const t = {tile("Siren")}; const s = __find(t, (e) => e.tagName === "SELECT");'
              f' s[0].value = "4"; s[1].value = "0.33"; const i = __find(t, (e) => e.attrs.type === "checkbox")[0];'
@@ -330,7 +339,8 @@ def main():
     # attention banner and batteries
     ctx.eval('document.getElementById("entityDlg").classList.remove("show"); document.getElementById("logDlg").classList.remove("show"); editing = null')
     att = ctx.eval('render(), document.getElementById("attention").textContent')
-    check("Garage cam: not responding" in att and "battery" not in att, f"offline camera needs attention, batteries fine ({att})")
+    check("Garage cam: not responding, not heard since the hub started" in att and "battery" not in att,
+          f"offline camera needs attention, batteries fine ({att})")
     ctx.eval('document.getElementById("btnBatt").click()')
     bl = ctx.eval('document.getElementById("battList").textContent')
     check("87%" in bl, f"battery list ({bl})")

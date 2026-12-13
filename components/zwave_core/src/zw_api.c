@@ -1058,6 +1058,10 @@ static cJSON *hub_device_json(const zw_ctrl_t *c, const zw_api_t *api, const hub
     add_opt(o, "area", reg ? hub_registry_device_area(reg, d) : d->area);
     add_opt(o, "suggested_area", d->area);
     add_opt(o, "via_device", d->via_device);
+    if (d->tracked) {
+        cJSON_AddBoolToObject(o, "responding", d->responding);
+        if (d->last_seen) cJSON_AddNumberToObject(o, "last_seen", (double)d->last_seen);
+    }
     cJSON *arr = cJSON_AddArrayToObject(o, "entities");
     for (int i = 0; i < n; i++) cJSON_AddItemToArray(arr, hub_entity_json(c, api, reg, &e[i], d));
     return o;

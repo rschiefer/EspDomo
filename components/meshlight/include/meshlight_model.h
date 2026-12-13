@@ -56,6 +56,7 @@ typedef struct {
     bool configured;         /* key given and models bound */
     /* learnt */
     bool checked, online;
+    int64_t heard;           /* Unix seconds of its last answer, 0 = none since start */
     bool on;
     uint16_t lightness;      /* 0..65535, the last non-zero one */
     uint16_t hue, sat;       /* 0..65535 */

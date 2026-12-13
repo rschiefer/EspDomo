@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "cJSON.h"
 
@@ -244,6 +245,7 @@ int kasa_set_reply(kasa_t *k, const char *json)
     int ch = 0;
     if (!k->checked || !k->online) ch |= KASA_CHANGED_STATE;
     k->checked = k->online = true;
+    k->heard = (int64_t)time(NULL);
     k->error[0] = 0;
     if (set_str(k->alias, sizeof(k->alias), str_of(s, "alias"))) ch |= k->name[0] ? KASA_CHANGED_STATE : KASA_CHANGED_DEVICE;
     if (set_str(k->model, sizeof(k->model), str_of(s, "model"))) ch |= KASA_CHANGED_DEVICE;
@@ -308,6 +310,9 @@ int kasa_device(void *list, int i, hub_device_t *dev, hub_entity_t *ents, int ma
     copy(dev->manufacturer, sizeof(dev->manufacturer), "TP-Link");
     copy(dev->model, sizeof(dev->model), k->model);
     size_t v = strcspn(k->sw, " "); /* "1.5.6 Build 191125 Rel.135924" -> "1.5.6" */
+    dev->tracked = k->checked;
+    dev->responding = k->online;
+    dev->last_seen = k->heard > 1600000000 ? k->heard : 0;
     snprintf(dev->sw_version, sizeof(dev->sw_version), "%.*s", (int)(v < sizeof(dev->sw_version) - 1 ? v : sizeof(dev->sw_version) - 1), k->sw);
     int n = 0;
     if (n < max) entity(&ents[n++], k, "switch", kasa_name(k), "switch");

@@ -37,6 +37,7 @@ typedef struct {
     char host[KASA_HOST_LEN];
     /* learnt from the plug */
     bool online;
+    int64_t heard;           /* Unix seconds of its last answer, 0 = none since start */
     bool checked;
     char alias[HUB_NAME_LEN];
     char model[24];

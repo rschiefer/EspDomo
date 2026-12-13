@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "cJSON.h"
 #include "zw_api.h"
@@ -213,6 +214,13 @@ static bool parse_uid(const zw_ctrl_t *c, const char *uid, eid_t *u)
 
 static void copy(char *dst, size_t size, const char *src) { snprintf(dst, size, "%s", src ? src : ""); }
 
+/* Unix time of uptime second `at`, 0 when the clock isn't set yet */
+static int64_t unix_at(uint32_t up, uint32_t at)
+{
+    int64_t now = (int64_t)time(NULL);
+    return now > 1600000000 ? now - (int64_t)(up - at) : 0;
+}
+
 void zw_entity_device(const zw_ctrl_t *c, const zw_node_t *n, hub_device_t *d)
 {
     memset(d, 0, sizeof(*d));
@@ -231,6 +239,14 @@ void zw_entity_device(const zw_ctrl_t *c, const zw_node_t *n, hub_device_t *d)
     snprintf(d->sw_version, sizeof(d->sw_version), "%u.%u", n->info.app_major, n->info.app_minor);
     copy(d->area, sizeof(d->area), n->info.location);
     dev_id(c, 0, d->via_device, sizeof(d->via_device));
+    /* dead after failed sends; a sleeping device also when it has missed two wake-ups
+     * (counted from the hub's start when it hasn't been heard since) */
+    uint32_t up = zw_ctrl_uptime_s(c);
+    d->tracked = true;
+    d->responding = n->status != ZW_STATUS_DEAD;
+    uint32_t iv = n->info.wakeup_interval;
+    if (d->responding && iv && zw_node_is_sleeping(n) && up - n->last_seen > 2 * iv + 600) d->responding = false;
+    d->last_seen = n->last_seen ? unix_at(up, n->last_seen) : 0;
 }
 
 void zw_entity_gateway_device(const zw_ctrl_t *c, hub_device_t *d)
@@ -241,6 +257,9 @@ void zw_entity_gateway_device(const zw_ctrl_t *c, hub_device_t *d)
     const char *m = c->info.manufacturer_id ? zw_manufacturer_name(c->info.manufacturer_id) : NULL;
     copy(d->manufacturer, sizeof(d->manufacturer), m ? m : "");
     snprintf(d->model, sizeof(d->model), "USB stick (%s)", c->info.version[0] ? c->info.version : "Z-Wave");
+    d->tracked = true;
+    d->responding = c->state == ZW_CTRL_READY;
+    if (d->responding) d->last_seen = unix_at(0, 0);
 }
 
 typedef struct {

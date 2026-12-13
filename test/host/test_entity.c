@@ -78,6 +78,7 @@ TEST(entity_lists_and_devices)
     snprintf(want, sizeof(want), "zwave_%08lx", (unsigned long)h->ctrl.info.home_id);
     CHECK_STR(dev.via_device, want);
     CHECK(dev.name[0] != 0);
+    CHECK(dev.tracked && dev.responding); /* a working mains switch */
 
     int n = zw_entity_list(&h->ctrl, sw, list, ZW_ENTITY_MAX);
     const hub_entity_t *e = find(list, n, uid(h, 2, 0, CC_SWITCH_BINARY, 0, 0));
@@ -96,6 +97,21 @@ TEST(entity_lists_and_devices)
 
     /* the sensor: notification binary sensor with a device class, battery sensor, battery_low */
     zw_node_t *s3 = zw_ctrl_node(&h->ctrl, 3);
+    /* a sleeping sensor stops responding once it has missed two wake-ups */
+    if (s3 && zw_node_is_sleeping(s3)) {
+        uint32_t iv_was = s3->info.wakeup_interval, seen_was = s3->last_seen;
+        s3->info.wakeup_interval = 3600;
+        s3->last_seen = zw_ctrl_uptime_s(&h->ctrl);
+        zw_entity_device(&h->ctrl, s3, &dev);
+        CHECK(dev.responding);
+        uint32_t now_was = h->ctrl.now;
+        h->ctrl.now += (2 * 3600 + 601) * 1000u;
+        zw_entity_device(&h->ctrl, s3, &dev);
+        CHECK(!dev.responding);
+        h->ctrl.now = now_was, s3->info.wakeup_interval = iv_was, s3->last_seen = seen_was;
+    } else {
+        CHECK(s3 && zw_node_is_sleeping(s3));
+    }
     n = s3 ? zw_entity_list(&h->ctrl, s3, list, ZW_ENTITY_MAX) : 0;
     e = find(list, n, uid(h, 3, 0, CC_BATTERY, 0, 0));
     CHECK(e && !strcmp(e->domain, "sensor") && !strcmp(e->device_class, "battery") && !strcmp(e->unit, "%"));

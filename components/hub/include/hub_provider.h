@@ -45,6 +45,10 @@ typedef struct {
     char sw_version[16];
     char area[32];               /* suggested area, "" = none */
     char via_device[HUB_ID_LEN]; /* the gateway device it is reached through, "" = none */
+    /* whether the device answers: only when tracked (not for groups or phones) */
+    bool tracked;
+    bool responding;
+    int64_t last_seen;           /* Unix seconds of its last answer, 0 = not since the hub started */
 } hub_device_t;
 
 typedef struct {
