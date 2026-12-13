@@ -242,6 +242,12 @@ header label.top { color: #D5DEE8; }
     <label for="tzCustom">POSIX TZ</label><input type="text" id="tzCustom" placeholder="e.g. EST5EDT,M3.2.0,M11.1.0" autocomplete="off">
   </div>
   <div class="actions"><button class="primary" id="btnTz">Save time zone</button></div>
+  <h4>Location <span class="muted" id="locState">(for sunrise / sunset automations)</span></h4>
+  <div class="form">
+    <label for="locLat">Latitude</label><input type="text" id="locLat" inputmode="decimal" placeholder="e.g. 40.71 (north +, south -)" autocomplete="off">
+    <label for="locLon">Longitude</label><input type="text" id="locLon" inputmode="decimal" placeholder="e.g. -74.01 (east +, west -)" autocomplete="off">
+  </div>
+  <div class="actions"><button class="primary" id="btnLoc">Save location</button><button id="btnLocHere">Use this device's location</button><button id="btnLocClear">Forget</button></div>
   <h4>Web password <span class="muted">(user "admin"; empty = no password)</span></h4>
   <div class="form"><label for="webPass">Password</label><input type="password" id="webPass" maxlength="63" autocomplete="new-password"></div>
   <div class="actions"><button id="btnWebPass">Save</button></div>
@@ -681,6 +687,12 @@ function renderSettings() {
     $("tzCustom").value = tz;
     if (hint) $("timeState").textContent += hint;
   }
+  if (!renderSettings.locLoaded && s.time) {
+    renderSettings.locLoaded = true;
+    $("locLat").value = tm.lat !== undefined ? tm.lat : "";
+    $("locLon").value = tm.lon !== undefined ? tm.lon : "";
+    $("locState").textContent = tm.lat !== undefined ? "(set: sunrise / sunset automations use it)" : "(not set: needed for sunrise / sunset automations)";
+  }
   const m = s.mqtt || {};
   $("mqttState").textContent = !m.configured ? "(off)" : m.connected ? `(connected · ${m.published} sent)` :
     m.error ? `(not connected: ${m.error})` : "(not connected)";
@@ -980,6 +992,28 @@ $("btnTz").addEventListener("click", async () => {
   if (TZ_BY_IANA[tz]) tz = TZ_BY_IANA[tz]; // "Europe/Berlin" -> its POSIX rule (the ESP only understands those)
   else if (tz.includes("/") && !/[0-9]/.test(tz)) return toast("Use a POSIX TZ string (e.g. CET-1CEST,M3.5.0,M10.5.0/3) or pick a preset");
   if (await action("POST", "/api/system/time", { tz }, "Time zone saved")) refreshStatus();
+});
+async function saveLocation(lat, lon) {
+  if (await action("POST", "/api/system/time", { lat, lon }, lat === null ? "Location forgotten" : "Location saved")) {
+    renderSettings.locLoaded = false;
+    refreshStatus();
+  }
+}
+$("btnLoc").addEventListener("click", () => {
+  const lat = parseFloat($("locLat").value), lon = parseFloat($("locLon").value);
+  if (!(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) return toast("Latitude is -90..90 and longitude -180..180 (decimal degrees)");
+  saveLocation(Math.round(lat * 1e4) / 1e4, Math.round(lon * 1e4) / 1e4);
+});
+$("btnLocClear").addEventListener("click", () => saveLocation(null, null));
+$("btnLocHere").addEventListener("click", () => {
+  // browsers only give the location to https pages; the hub is plain http, so this often can't work
+  if (!navigator.geolocation || !window.isSecureContext)
+    return toast("This browser only shares its location with https pages: type it in (a map app shows it)");
+  navigator.geolocation.getCurrentPosition((p) => {
+    $("locLat").value = p.coords.latitude.toFixed(4);
+    $("locLon").value = p.coords.longitude.toFixed(4);
+    toast("Filled in: press Save location");
+  }, (e) => toast(`No location: ${e.message}`), { timeout: 15000 });
 });
 $("btnHeal").addEventListener("click", async () => {
   if (await action("POST", "/api/network/heal", undefined, "Network heal started")) refreshStatus();

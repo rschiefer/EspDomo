@@ -277,14 +277,17 @@ Automations on the hub's entities work for any radio: "when **Front door ·
 Door** becomes **Open**, between 22:00 and 06:00 → **Alarm · Siren**: turn on,
 wait 30 s, turn off". Triggers: a device changes (optionally held for a while),
 a number goes above / below, a button press (Central Scene / Scene
-Activation), a time on chosen weekdays. Conditions: a device's state, a number,
-a time window / weekdays. Actions: control an entity (on / off / toggle,
+Activation), a time on chosen weekdays, sunrise / sunset (with an offset of up
+to ±3 h, e.g. "30 min before sunset"). Conditions: a device's state, a number,
+a time window / weekdays, the sun up / down. Sun triggers need the hub's
+location (Z-Wave → Settings → Location, decimal degrees); the automations list
+shows today's sunrise and sunset once it is set. Actions: control an entity (on / off / toggle,
 brightness, position, mode, temperature, value, press) or wait. They are kept
 on the device and in the one-file backup. The older Z-Wave rules below still
 run alongside.
 
 ```
-GET  /api/hub/automations             {"clock":bool,"automations":[{id,name,enabled,triggers,conditions,
+GET  /api/hub/automations             {"clock":bool,"sunrise"?:"HH:MM","sunset"?:"HH:MM","automations":[{id,name,enabled,triggers,conditions,
                                        actions,last_triggered?,running}]}
 POST /api/hub/automations             a definition (see components/hub/include/hub_auto.h); with "id" replaces it
 POST /api/hub/automations/{id}/run|enable|disable|delete
@@ -632,7 +635,8 @@ POST /api/nodes/{id}/associations/add|remove  {"group":2,"node":4,"ep":0}
 GET  /api/export                      names, rooms, automations (JSON file)
 POST /api/import                      that file back {"force":true} for another network
 POST /api/controller/nvm-restore     raw backup file (application/octet-stream)
-POST /api/system/time                {"tz":"EST5EDT,M3.2.0,M11.1.0"} or {"epoch":...}
+POST /api/system/time                {"tz":"EST5EDT,M3.2.0,M11.1.0"} or {"epoch":...} or {"lat":40.71,"lon":-74.01}
+                                       (location for sunrise / sunset; nulls forget it)
 POST /api/network/heal
 POST /api/nodes/{id}/name             {"name":"Lamp","location":"Den"}
 POST /api/nodes/{id}/raw              {"data":"2501FF","ep":0}

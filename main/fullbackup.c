@@ -49,6 +49,11 @@ static void export_fn(zw_ctrl_t *c, void *arg)
     cJSON *p = cJSON_AddObjectToObject(doc, "platform");
     char buf[160];
     if (storage_get_str("sys", "tz", buf, sizeof(buf)) == ESP_OK && buf[0]) cJSON_AddStringToObject(p, "tz", buf);
+    double lat, lon;
+    if (clock_location(&lat, &lon)) {
+        cJSON_AddNumberToObject(p, "lat", lat);
+        cJSON_AddNumberToObject(p, "lon", lon);
+    }
     cJSON *m = cJSON_AddObjectToObject(p, "mqtt");
     static const char *const keys[] = {"uri", "user", "pass", "prefix", "disc"};
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
@@ -154,6 +159,9 @@ static void platform_fn(zw_ctrl_t *c, void *arg)
 {
     const cJSON *tz = cJSON_GetObjectItemCaseSensitive(arg, "tz");
     if (cJSON_IsString(tz) && clock_set_tz(tz->valuestring) != ESP_OK) ESP_LOGW(TAG, "time zone not restored");
+    const cJSON *lat = cJSON_GetObjectItemCaseSensitive(arg, "lat"), *lon = cJSON_GetObjectItemCaseSensitive(arg, "lon");
+    if (cJSON_IsNumber(lat) && cJSON_IsNumber(lon) && clock_set_location(lat->valuedouble, lon->valuedouble) != ESP_OK)
+        ESP_LOGW(TAG, "location not restored");
     const cJSON *hub = cJSON_GetObjectItemCaseSensitive(arg, "hub");
     hub_registry_t *reg = zw_driver_registry();
     if (cJSON_IsObject(hub)) {

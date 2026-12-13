@@ -1,7 +1,9 @@
 #include "zw_driver.h"
 #include "zw_entity.h"
 #include "hub_registry.h"
+#include "clock.h"
 #include "hub_auto.h"
+#include "hub_sun.h"
 #include "hub_group.h"
 #include "hub_history.h"
 #include "history.h"
@@ -206,6 +208,24 @@ static void feed_clock(void)
     int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     int32_t day = era * 146097 + doe - 719468;
     zw_ctrl_set_clock(&s_ctrl, day, tm.tm_hour * 60 + tm.tm_min);
+    static int32_t sun_day = -1;
+    static unsigned sun_seq;
+    if (day != sun_day || clock_seq() != sun_seq) { /* today's sunrise and sunset, local minutes */
+        sun_day = day;
+        sun_seq = clock_seq();
+        double lat, lon;
+        int64_t r, st;
+        int rise = -1, set = -1;
+        if (clock_location(&lat, &lon) && hub_sun_times(lat, lon, day, &r, &st)) {
+            struct tm a, b;
+            time_t tr = (time_t)r, ts = (time_t)st;
+            localtime_r(&tr, &a);
+            localtime_r(&ts, &b);
+            rise = a.tm_hour * 60 + a.tm_min;
+            set = b.tm_hour * 60 + b.tm_min;
+        }
+        hub_auto_set_sun(&s_auto, rise, set);
+    }
     hub_auto_tick(&s_auto, now_ms(), (int64_t)now, day, tm.tm_hour * 60 + tm.tm_min);
 }
 

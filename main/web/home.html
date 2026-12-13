@@ -1161,7 +1161,7 @@ function triggerRow(t) {
   t = t || { type: "state" };
   const box = el("div", { class: "part" });
   const type = el("select");
-  for (const [v, txt] of [["state", "a device changes"], ["numeric", "a number goes above/below"], ["event", "a button is pressed"], ["time", "it is a time"]])
+  for (const [v, txt] of [["state", "a device changes"], ["numeric", "a number goes above/below"], ["event", "a button is pressed"], ["time", "it is a time"], ["sun", "the sun rises/sets"]])
     type.append(el("option", { value: v, text: txt, selected: v === t.type }));
   type.value = t.type;
   let get = null;
@@ -1214,6 +1214,21 @@ function triggerRow(t) {
         if (et.value) o.event_type = et.value;
         return o;
       };
+    } else if (type.value === "sun") {
+      const ev = el("select");
+      for (const [v, txt] of [["sunset", "sunset"], ["sunrise", "sunrise"]]) ev.append(el("option", { value: v, text: txt }));
+      ev.value = t.event || "sunset";
+      const off = numInput(t.offset_min, "0");
+      const days = daysPicker(t.days);
+      kids.push(ev, "offset", off, "min", days);
+      get = () => {
+        const o = { type: "sun", event: ev.value };
+        const m = numOrUndef(off);
+        if (Number.isNaN(m) || (m !== undefined && (m < -180 || m > 180 || m !== Math.round(m)))) throw "the offset is whole minutes, -180 to 180";
+        if (m) o.offset_min = m;
+        const d = days.get(); if (d) { if (!d.length) throw "pick at least one day"; o.days = d; }
+        return o;
+      };
     } else {
       const at = el("input", { type: "time", value: t.at || "07:00" });
       const days = daysPicker(t.days);
@@ -1238,7 +1253,7 @@ function conditionRow(c) {
   c = c || { type: "state" };
   const box = el("div", { class: "part" });
   const type = el("select");
-  for (const [v, txt] of [["state", "a device is"], ["numeric", "a number is"], ["time", "the time is"]])
+  for (const [v, txt] of [["state", "a device is"], ["numeric", "a number is"], ["time", "the time is"], ["sun", "the sun is"]])
     type.append(el("option", { value: v, text: txt, selected: v === c.type }));
   type.value = c.type;
   let get = null;
@@ -1268,6 +1283,12 @@ function conditionRow(c) {
         if (a !== undefined) o.above = a; if (b !== undefined) o.below = b;
         return o;
       };
+    } else if (type.value === "sun") {
+      const st = el("select");
+      for (const [v, txt] of [["down", "down (night)"], ["up", "up (day)"]]) st.append(el("option", { value: v, text: txt }));
+      st.value = c.state || "down";
+      kids.push(st);
+      get = () => ({ type: "sun", state: st.value });
     } else {
       const af = el("input", { type: "time", value: c.after || "" }), bf = el("input", { type: "time", value: c.before || "" });
       const days = daysPicker(c.days);
@@ -1370,6 +1391,11 @@ function actionRow(a) {
 
 function describe(x) {
   const t = (x.triggers || []).map((t) => {
+    const dayList = (d) => d ? " (" + d.map((x) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][x]).join(", ") + ")" : "";
+    if (t.type === "sun") {
+      const m = t.offset_min || 0;
+      return `${m ? Math.abs(m) + " min " + (m < 0 ? "before " : "after ") : "at "}${t.event}${dayList(t.days)}`;
+    }
     if (t.type === "time") return `at ${t.at}${t.days ? " (" + t.days.map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d]).join(", ") + ")" : ""}`;
     const n = entityLabel(t.entity_id);
     if (t.type === "event") return `${n} ${t.event_type ? t.event_type.replace(/_/g, " ") : "pressed"}`;
@@ -1386,7 +1412,9 @@ async function loadAutos() {
   try {
     const j = await api("GET", "/api/hub/automations");
     autos = j.automations || [];
-    $("autoClock").textContent = j.clock ? "" : "The clock isn't set yet: time triggers and conditions wait for it.";
+    $("autoClock").textContent = !j.clock ? "The clock isn't set yet: time triggers and conditions wait for it." :
+      j.sunrise ? `Today: sunrise ${j.sunrise}, sunset ${j.sunset}.` :
+      "Sun triggers need the hub's location: set it under Z-Wave → Settings → Time zone.";
   } catch (e) { autos = []; toast(e.message); }
   renderAutos();
 }

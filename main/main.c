@@ -6,6 +6,7 @@
  * Tasks: zw_usb (connection), zw_driver (owns the controller), httpd, console REPL.
  */
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 
 #include "cJSON.h"
@@ -126,6 +127,18 @@ static int sys_request(void *ctx, const char *method, const char *path, cJSON *b
     }
     if (!strcmp(path, "/api/system/time") && post) {
         cJSON *tz = cJSON_GetObjectItem(body, "tz"), *epoch = cJSON_GetObjectItem(body, "epoch");
+        cJSON *lat = cJSON_GetObjectItem(body, "lat"), *lon = cJSON_GetObjectItem(body, "lon");
+        if ((lat || lon) && !cJSON_IsString(tz)) {
+            /* {"lat":..,"lon":..}: the location for sunrise / sunset; nulls forget it */
+            esp_err_t err = cJSON_IsNull(lat) && cJSON_IsNull(lon) ? clock_set_location(NAN, NAN)
+                            : cJSON_IsNumber(lat) && cJSON_IsNumber(lon)
+                                ? clock_set_location(lat->valuedouble, lon->valuedouble)
+                                : ESP_ERR_INVALID_ARG;
+            return err == ESP_OK ? json_reply(out, 200, "{\"result\":\"ok\"}")
+                   : err == ESP_ERR_INVALID_ARG
+                       ? json_reply(out, 400, "{\"error\":\"lat must be -90..90 and lon -180..180\"}")
+                       : json_reply(out, 500, "{\"error\":\"storage\"}");
+        }
         if (cJSON_IsNumber(epoch) && !cJSON_IsString(tz)) {
             /* only when SNTP hasn't set the clock: a browser's clock is a fallback */
             if (clock_valid()) return json_reply(out, 200, "{\"result\":\"ok\",\"ignored\":true}");

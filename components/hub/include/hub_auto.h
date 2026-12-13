@@ -5,10 +5,12 @@
  *                  {"type":"numeric", "entity_id":"...", "attribute":"current_temperature",
  *                                     "above":20, "below":25, "for_s":60},
  *                  {"type":"event",   "entity_id":"...", "event_type":"pressed"},
- *                  {"type":"time",    "at":"07:30", "days":[1,2,3,4,5]} ],     (0 = Sunday)
+ *                  {"type":"time",    "at":"07:30", "days":[1,2,3,4,5]},      (0 = Sunday)
+ *                  {"type":"sun",     "event":"sunset", "offset_min":-30, "days":[...]} ],
  *  "conditions": [ {"type":"state",   "entity_id":"...", "state":"off"},
  *                  {"type":"numeric", "entity_id":"...", "above":..., "below":...},
- *                  {"type":"time",    "after":"22:00", "before":"06:00", "days":[...]} ],
+ *                  {"type":"time",    "after":"22:00", "before":"06:00", "days":[...]},
+ *                  {"type":"sun",     "state":"down"} ],                       (up / down)
  *  "actions":    [ {"service":"siren.turn_on", "entity_id":"...", "data":{...}},
  *                  {"service":"notify.notify", "data":{"title":"...", "message":"..."}},
  *                  {"delay_s":30} ]}
@@ -71,6 +73,7 @@ typedef struct hub_auto {
     uint32_t now_ms;
     int64_t epoch;
     int32_t clock_key;         /* local day * 1440 + minute, -1 = no clock yet */
+    int16_t sunrise, sunset;   /* today's, local minute of the day; -1 = not known (no location) */
     int next_id;
 } hub_auto_t;
 
@@ -97,6 +100,9 @@ void hub_auto_on_event(hub_auto_t *a, const char *entity_id, const char *event_t
 /* About once a second: time (ms, wrapping), unix time (0 = unknown) and the local clock
  * (local_day = days since 1970-01-01 of the local date, minute 0..1439; local_day < 1 = no clock). */
 void hub_auto_tick(hub_auto_t *a, uint32_t now_ms, int64_t epoch, int32_t local_day, int minute_of_day);
+/* Today's sunrise and sunset as local minutes of the day (-1 = not known: no location, or the
+ * sun doesn't rise / set). Call when the day or the location changes. */
+void hub_auto_set_sun(hub_auto_t *a, int sunrise, int sunset);
 
 #ifdef __cplusplus
 }

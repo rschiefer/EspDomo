@@ -687,6 +687,18 @@ def main():
     ctx.eval('document.getElementById("tzCustom").value = "Asia/Kolkata"; document.getElementById("btnTz").click()')
     ctx.eval("0")
     check(posts() == [] and "POSIX" in ctx.eval('document.getElementById("toast").textContent'), "unknown IANA name refused")
+    # location for sunrise / sunset
+    ctx.eval('document.getElementById("locLat").value = "40.71234"; document.getElementById("locLon").value = "-74.0061"; document.getElementById("btnLoc").click()')
+    ctx.eval("0")
+    p = posts()
+    check(p and p[0]["path"] == "/api/system/time" and p[0]["body"] == {"lat": 40.7123, "lon": -74.0061}, f"location -> {p}")
+    ctx.eval('document.getElementById("locLat").value = "100"; document.getElementById("btnLoc").click()')
+    ctx.eval("0")
+    check(posts() == [] and "Latitude" in ctx.eval('document.getElementById("toast").textContent'), "bad latitude refused")
+    ctx.eval('document.getElementById("btnLocClear").click()')
+    ctx.eval("0")
+    p = posts()
+    check(p and p[0]["body"] == {"lat": None, "lon": None}, f"location forgotten -> {p}")
     # region: unknown (255) never sends the first list entry (Europe)
     ctx.eval('document.activeElement = null; __api["/api/status"].controller.region = 255; refreshStatus()')
     for _ in range(3):

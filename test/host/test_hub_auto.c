@@ -276,4 +276,54 @@ TEST(hub_auto_notify_action)
     char *s = hub_auto_export(&A);
     CHECK(s && !strstr(s, "_trigger"));
     free(s);
+    hub_auto_free(&A);
+}
+
+TEST(hub_auto_sun)
+{
+    setup();
+    CHECK_STR(put("{\"triggers\":[{\"type\":\"sun\",\"event\":\"noon\"}],\"actions\":[{\"delay_s\":1}]}"),
+              "a sun trigger needs \"event\": sunrise or sunset");
+    CHECK_STR(put("{\"triggers\":[{\"type\":\"sun\",\"event\":\"sunset\",\"offset_min\":500}],\"actions\":[{\"delay_s\":1}]}"),
+              "offset_min must be -180 .. 180");
+    CHECK_STR(put("{\"name\":\"Dusk\",\"triggers\":[{\"type\":\"sun\",\"event\":\"sunset\",\"offset_min\":-30}],"
+                  "\"actions\":[{\"service\":\"light.turn_on\",\"entity_id\":\"lamp\"}]}"), "a1");
+    CHECK_STR(put("{\"name\":\"Dark door\",\"triggers\":[{\"type\":\"state\",\"entity_id\":\"door\",\"to\":\"on\"}],"
+                  "\"conditions\":[{\"type\":\"sun\",\"state\":\"down\"}],"
+                  "\"actions\":[{\"service\":\"light.turn_on\",\"entity_id\":\"porch\"}]}"), "a2");
+    int32_t mon = 20437;
+    /* no location: nothing fires and the condition fails */
+    hub_auto_tick(&A, T, 0, mon, 12 * 60);
+    hub_auto_tick(&A, T, 0, mon, 18 * 60);
+    st("door", "off");
+    st("door", "on");
+    CHECK_EQ(F.n_calls, 0);
+    /* sunrise 07:10, sunset 16:40: the trigger at 16:10 */
+    hub_auto_set_sun(&A, 7 * 60 + 10, 16 * 60 + 40);
+    hub_auto_tick(&A, T, 0, mon + 1, 16 * 60 + 9);
+    CHECK_EQ(F.n_calls, 0);
+    hub_auto_tick(&A, T, 0, mon + 1, 16 * 60 + 10);
+    CHECK_EQ(F.n_calls, 1);
+    CHECK_STR(F.calls[0], "light.turn_on lamp");
+    /* the condition: in daylight no, after sunset yes */
+    hub_auto_tick(&A, T, 0, mon + 1, 16 * 60 + 39);
+    st("door", "off");
+    st("door", "on");
+    CHECK_EQ(F.n_calls, 1);
+    hub_auto_tick(&A, T, 0, mon + 1, 16 * 60 + 40);
+    st("door", "off");
+    st("door", "on");
+    CHECK_EQ(F.n_calls, 2);
+    CHECK_STR(F.calls[1], "light.turn_on porch");
+    /* the times are in the status */
+    cJSON *s = hub_auto_status_json(&A);
+    char *j = cJSON_PrintUnformatted(s);
+    CHECK(strstr(j, "\"sunrise\":\"07:10\"") && strstr(j, "\"sunset\":\"16:40\""));
+    free(j);
+    cJSON_Delete(s);
+    /* polar: unknown again */
+    hub_auto_set_sun(&A, -1, -1);
+    hub_auto_tick(&A, T, 0, mon + 2, 16 * 60 + 10);
+    CHECK_EQ(F.n_calls, 2);
+    hub_auto_free(&A);
 }

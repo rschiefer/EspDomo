@@ -44,6 +44,7 @@ void hub_auto_init(hub_auto_t *a, const hub_auto_hooks_t *hooks)
     a->list = cJSON_CreateArray();
     a->last = cJSON_CreateObject();
     a->clock_key = -1;
+    a->sunrise = a->sunset = -1;
     a->next_id = 1;
     for (int i = 0; i < HUB_AUTO_MAX; i++) reset_run(&a->run[i]);
 }
@@ -127,6 +128,14 @@ static const char *check_trigger(const cJSON *t)
         if (parse_hhmm(str(t, "at")) < 0) return "a time trigger needs \"at\": \"HH:MM\"";
         return check_days(t);
     }
+    if (!strcmp(type, "sun")) {
+        const char *ev = str(t, "event");
+        if (!ev || (strcmp(ev, "sunrise") && strcmp(ev, "sunset"))) return "a sun trigger needs \"event\": sunrise or sunset";
+        double off;
+        if (cJSON_GetObjectItemCaseSensitive(t, "offset_min") && (!num(t, "offset_min", &off) || off < -180 || off > 180))
+            return "offset_min must be -180 .. 180";
+        return check_days(t);
+    }
     if (!id_ok(str(t, "entity_id"))) return "the trigger needs an entity_id";
     if (!strcmp(type, "state")) {
         const cJSON *to = cJSON_GetObjectItemCaseSensitive(t, "to"), *from = cJSON_GetObjectItemCaseSensitive(t, "from");
@@ -143,7 +152,7 @@ static const char *check_trigger(const cJSON *t)
         if (et && (!cJSON_IsString(et) || strlen(et->valuestring) > 32)) return "bad event_type";
         return NULL;
     }
-    return "trigger type must be state, numeric, event or time";
+    return "trigger type must be state, numeric, event, time or sun";
 }
 
 static const char *check_condition(const cJSON *c)
@@ -156,13 +165,17 @@ static const char *check_condition(const cJSON *c)
         if (!af && !bf && !cJSON_GetObjectItemCaseSensitive(c, "days")) return "a time condition needs after, before or days";
         return check_days(c);
     }
+    if (!strcmp(type, "sun")) {
+        const char *s = str(c, "state");
+        return s && (!strcmp(s, "up") || !strcmp(s, "down")) ? NULL : "a sun condition needs \"state\": up or down";
+    }
     if (!id_ok(str(c, "entity_id"))) return "the condition needs an entity_id";
     if (!strcmp(type, "state")) {
         const char *s = str(c, "state");
         return s && strlen(s) <= 40 ? NULL : "a state condition needs \"state\"";
     }
     if (!strcmp(type, "numeric")) return check_numeric(c);
-    return "condition type must be state, numeric or time";
+    return "condition type must be state, numeric, time or sun";
 }
 
 static bool is_notify(const char *svc)
@@ -230,14 +243,14 @@ static cJSON *normalize(const cJSON *def, const char *id)
     cJSON_AddStringToObject(o, "name", name ? name : "");
     cJSON_AddBoolToObject(o, "enabled", !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(def, "enabled")));
     static const char *const TKEYS[] = {"type", "entity_id", "to", "from", "for_s", "attribute", "above", "below",
-                                        "event_type", "at", "days"};
+                                        "event_type", "at", "days", "event", "offset_min"};
     static const char *const CKEYS[] = {"type", "entity_id", "state", "attribute", "above", "below", "after", "before", "days"};
     static const char *const AKEYS[] = {"service", "entity_id", "data", "delay_s"};
     static const struct {
         const char *list;
         const char *const *keys;
         size_t n;
-    } L[] = {{"triggers", TKEYS, 11}, {"conditions", CKEYS, 9}, {"actions", AKEYS, 4}};
+    } L[] = {{"triggers", TKEYS, 13}, {"conditions", CKEYS, 9}, {"actions", AKEYS, 4}};
     for (size_t l = 0; l < 3; l++) {
         cJSON *dst = cJSON_AddArrayToObject(o, L[l].list);
         const cJSON *x;
@@ -369,6 +382,13 @@ cJSON *hub_auto_status_json(const hub_auto_t *a)
         i++;
     }
     cJSON_AddBoolToObject(o, "clock", a->clock_key >= 0);
+    if (a->sunrise >= 0 && a->sunset >= 0) {
+        char b[16];
+        snprintf(b, sizeof(b), "%02d:%02d", a->sunrise / 60, a->sunrise % 60);
+        cJSON_AddStringToObject(o, "sunrise", b);
+        snprintf(b, sizeof(b), "%02d:%02d", a->sunset / 60, a->sunset % 60);
+        cJSON_AddStringToObject(o, "sunset", b);
+    }
     return o;
 }
 
@@ -435,6 +455,13 @@ static bool conditions_hold(hub_auto_t *a, const cJSON *def)
             } else if (before >= 0 && m >= before) {
                 return false;
             }
+            continue;
+        }
+        if (!strcmp(type, "sun")) {
+            if (a->clock_key < 0 || a->sunrise < 0 || a->sunset < 0) return false;
+            int m = (int)(a->clock_key % 1440);
+            bool up = m >= a->sunrise && m < a->sunset;
+            if (up != !strcmp(str(c, "state"), "up")) return false;
             continue;
         }
         char st[48];
@@ -636,9 +663,27 @@ static void time_triggers(hub_auto_t *a, int32_t key)
                 fire(a, i, NULL, str(t, "at"));
                 break;
             }
+            if (!strcmp(str(t, "type"), "sun") && day_ok(t, wday)) {
+                const char *ev = str(t, "event");
+                int base = !strcmp(ev, "sunrise") ? a->sunrise : a->sunset;
+                double off = 0;
+                num(t, "offset_min", &off);
+                int at = base + (int)off;
+                if (base >= 0 && at >= 0 && at < 1440 && at == minute) {
+                    fire(a, i, NULL, ev);
+                    break;
+                }
+            }
         }
         i++;
     }
+}
+
+void hub_auto_set_sun(hub_auto_t *a, int sunrise, int sunset)
+{
+    bool ok = sunrise >= 0 && sunrise < 1440 && sunset >= 0 && sunset < 1440;
+    a->sunrise = (int16_t)(ok ? sunrise : -1);
+    a->sunset = (int16_t)(ok ? sunset : -1);
 }
 
 static bool due(uint32_t now, uint32_t at) { return (int32_t)(now - at) >= 0; }
