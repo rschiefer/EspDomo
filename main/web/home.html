@@ -43,6 +43,15 @@ h2.room:first-child { margin-top: 0; }
         box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 8px; min-height: 92px; }
 .tile.on { border-color: var(--on); }
 .tile.dim { opacity: .55; }
+header .bell { position: relative; font-size: 16px; padding: 4px 9px; }
+header .bell .count { position: absolute; top: -6px; right: -6px; background: #d9534f; color: #fff; border-radius: 9px;
+  font-size: 11px; min-width: 18px; padding: 1px 4px; line-height: 16px; display: none; }
+header .bell .count.show { display: inline-block; }
+.note { display: flex; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); align-items: flex-start; }
+.note .body { flex: 1; }
+.note .body b { display: block; }
+.note.unread .body b::before { content: "● "; color: var(--accent); }
+.note .t { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .tile .ago { color: var(--muted); font-size: 11px; margin-top: auto; padding-top: 4px; }
 .mi-now { font-size: 18px; font-weight: 650; margin: 2px 0 8px; }
 .mi-now .dev { font-size: 13px; font-weight: 400; }
@@ -162,6 +171,7 @@ header label.top { color: #D5DEE8; }
   <a class="brand" href="/" title="Home"><img src="/brand/logo.svg" alt="EspDomo"></a>
   <span class="pill" id="live"><span class="dot"></span><span>connecting…</span></span>
   <span class="spacer"></span>
+  <button id="btnBell" class="bell" title="Notifications">🔔<span id="bellCount" class="count"></span></button>
   <label class="top"><input type="checkbox" id="showHidden"> Show hidden</label>
   <button id="btnAutos">Automations</button>
   <button id="btnRooms">Rooms</button>
@@ -197,6 +207,27 @@ header label.top { color: #D5DEE8; }
     <div class="actions">
       <button id="edCancel">Cancel</button>
       <button class="primary" id="edSave">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="notesDlg">
+  <div class="panel">
+    <h3 style="display:flex;align-items:center;gap:10px">Notifications <span class="spacer"></span>
+      <button id="notesClear">Clear all</button></h3>
+    <div class="loglist" id="notesList"></div>
+    <div class="sep">Send to my phone</div>
+    <div class="dev">Install the free <b>ntfy</b> app, subscribe to a topic name only you know (it acts as a password),
+      and put <code>https://ntfy.sh/&lt;that name&gt;</code> here. Or use any web hook (JSON POST).</div>
+    <label>Send with <select id="pushKind"><option value="">Nothing (dashboard only)</option>
+      <option value="ntfy">ntfy</option><option value="webhook">Web hook</option></select></label>
+    <label id="pushUrlWrap">Address <input type="text" id="pushUrl" maxlength="199" placeholder="https://ntfy.sh/your-secret-topic"></label>
+    <div class="dev" id="pushState"></div>
+    <div class="actions">
+      <button id="pushTest">Send a test</button>
+      <span class="spacer"></span>
+      <button id="notesClose">Close</button>
+      <button class="primary" id="pushSave">Save</button>
     </div>
   </div>
 </div>
@@ -933,6 +964,7 @@ async function poll() {
       }
     }
     seq = j.seq;
+    if (j.notify !== undefined && j.notify !== noteSeq) loadNotes(noteSeq !== null);
     if (reload) await loadDevices(); else if (redraw) render();
     setLive(true, "live");
   } catch (e) {
@@ -1260,10 +1292,11 @@ function conditionRow(c) {
 function actionRow(a) {
   a = a || {};
   const box = el("div", { class: "part" });
-  const isDelay = a.delay_s !== undefined;
+  const isDelay = a.delay_s !== undefined, isNotify = !!(a.service && a.service.startsWith("notify."));
   const type = el("select");
-  type.append(el("option", { value: "service", text: "control", selected: !isDelay }), el("option", { value: "delay", text: "wait", selected: isDelay }));
-  type.value = isDelay ? "delay" : "service";
+  type.append(el("option", { value: "service", text: "control" }), el("option", { value: "notify", text: "notify" }),
+    el("option", { value: "delay", text: "wait" }));
+  type.value = isDelay ? "delay" : isNotify ? "notify" : "service";
   let get = null;
   const fill = () => {
     const kids = [type];
@@ -1271,6 +1304,17 @@ function actionRow(a) {
       const s = numInput(a.delay_s, "seconds");
       kids.push(s, "seconds");
       get = () => { const v = numOrUndef(s); if (!(v >= 0)) throw "give the wait in seconds"; return { delay_s: v }; };
+    } else if (type.value === "notify") {
+      const d = a.data || {};
+      const title = el("input", { type: "text", maxlength: "47", placeholder: "Title", value: d.title || "", style: "width:9em" });
+      const msg = el("input", { type: "text", maxlength: "200", placeholder: "{{entity}} is {{state}} at {{time}}", value: d.message || "", style: "flex:1;min-width:14em" });
+      kids.push(title, msg);
+      get = () => {
+        if (!msg.value.trim()) throw "write the notification's message";
+        const o = { service: "notify.notify", data: { message: msg.value.trim() } };
+        if (title.value.trim()) o.data.title = title.value.trim();
+        return o;
+      };
     } else {
       const ent = entitySelect((e) => !!SERVICES[e.domain], a.entity_id);
       const svc = el("select");
@@ -1318,7 +1362,7 @@ function actionRow(a) {
     kids.push(el("button", { class: "x danger", text: "✕", onclick: () => box.remove() }));
     box.replaceChildren(...kids);
   };
-  type.addEventListener("change", () => { a = type.value === "delay" ? { delay_s: 0 } : {}; fill(); });
+  type.addEventListener("change", () => { a = type.value === "delay" ? { delay_s: 0 } : type.value === "notify" ? { service: "notify.notify" } : {}; fill(); });
   fill();
   box.get = () => get();
   return box;
@@ -1333,6 +1377,7 @@ function describe(x) {
     return `${n} ${t.to ? "becomes " + stateWord(t.entity_id, t.to) : "changes"}${t.for_s ? " for " + t.for_s + "s" : ""}`;
   }).join(" or ");
   const a = (x.actions || []).map((a) => a.delay_s !== undefined ? `wait ${a.delay_s}s` :
+    a.service && a.service.startsWith("notify.") ? `notify "${(a.data && (a.data.title || a.data.message)) || ""}"` :
     `${entityLabel(a.entity_id)}: ${a.service.split(".")[1].replace(/_/g, " ")}${a.data ? " " + Object.values(a.data).join(" ") : ""}`).join(", then ");
   return `When ${t}${(x.conditions || []).length ? " (if conditions hold)" : ""} → ${a}`;
 }
@@ -1511,6 +1556,68 @@ async function showHistory(e) {
   else out.push(el("span", { text: j.before ? `${stateWord(e.entity_id, j.before)} the whole time` : "Nothing recorded yet." }));
   box.replaceChildren(...out);
 }
+
+/* ---- notifications: the bell, the list, phone push ---- */
+let noteSeq = null, notes = { notifications: [], unread: 0, push: {} };
+/* the hub answers changes with the whole list; anything else leaves what we have */
+function setNotes(j) {
+  if (!j || !Array.isArray(j.notifications)) return;
+  notes = j;
+  noteSeq = j.seq;
+  renderNotes();
+}
+async function loadNotes(announce) {
+  let j;
+  try { j = await api("GET", "/api/notify"); } catch (e) { return; }
+  const known = new Set(notes.notifications.map((n) => n.id));
+  const fresh = announce ? (j.notifications || []).filter((n) => !known.has(n.id) && !n.read) : [];
+  notes = j;
+  noteSeq = j.seq;
+  if (fresh.length) toast(`🔔 ${fresh[0].title}: ${fresh[0].message}`);
+  renderNotes();
+}
+function renderNotes() {
+  const c = $("bellCount");
+  c.textContent = notes.unread > 9 ? "9+" : String(notes.unread || "");
+  c.classList.toggle("show", notes.unread > 0);
+  const list = $("notesList");
+  const items = (notes.notifications || []).map((n) => el("div", { class: n.read ? "note" : "note unread" },
+    el("div", { class: "body" }, el("b", { text: n.title }), el("span", { text: n.message })),
+    el("span", { class: "t", text: n.t ? whenText(n.t) : "" }),
+    el("button", { class: "x", text: "✕", title: "Dismiss", onclick: async () => {
+      try { setNotes(await api("POST", `/api/notify/${n.id}/dismiss`)); } catch (e) { toast(e.message); } } })));
+  list.replaceChildren(...(items.length ? items : [el("div", { class: "dev", text: "No notifications. Automations can send them with a Notify action." })]));
+  const p = notes.push || {};
+  const st = $("pushState");
+  st.textContent = !p.kind ? "" : p.error ? `Last try failed: ${p.error}` :
+    `Sending to ${p.target}${p.last_ok ? ", last sent " + whenText(p.last_ok) : ""}.`;
+}
+$("btnBell").addEventListener("click", async () => {
+  const p = notes.push || {};
+  $("pushKind").value = p.kind || "";
+  $("pushUrl").value = "";
+  $("pushUrl").setAttribute("placeholder", p.target ? `${p.target} (saved: leave empty to keep)` : "https://ntfy.sh/your-secret-topic");
+  $("pushUrlWrap").style.display = p.kind ? "" : "none";
+  renderNotes();
+  $("notesDlg").classList.add("show");
+  if (notes.unread) { try { setNotes(await api("POST", "/api/notify/read")); } catch (e) { /* stays unread */ } }
+});
+$("pushKind").addEventListener("change", () => { $("pushUrlWrap").style.display = $("pushKind").value ? "" : "none"; });
+$("notesClose").addEventListener("click", () => $("notesDlg").classList.remove("show"));
+$("notesClear").addEventListener("click", async () => {
+  try { setNotes(await api("POST", "/api/notify/clear")); } catch (e) { toast(e.message); }
+});
+$("pushSave").addEventListener("click", async () => {
+  const body = { kind: $("pushKind").value };
+  if ($("pushUrl").value.trim()) body.url = $("pushUrl").value.trim();
+  try { setNotes(await api("POST", "/api/notify", body)); toast("Saved"); $("pushUrl").value = ""; }
+  catch (e) { toast(e.message); }
+});
+$("pushTest").addEventListener("click", async () => {
+  try { setNotes(await api("POST", "/api/notify/test")); toast("Test sent");
+    setTimeout(() => loadNotes(false), 8000); /* the push result */ }
+  catch (e) { toast(e.message); }
+});
 
 /* logbook: everything, newest first */
 let logOldest = 0;

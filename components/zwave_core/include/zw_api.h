@@ -25,6 +25,7 @@
 
 #include <stdint.h>
 
+#include "hub_provider.h"
 #include "zw_ctrl.h"
 
 #ifdef __cplusplus
@@ -73,6 +74,11 @@ typedef struct {
     void (*sys_status)(void *ctx, struct cJSON *obj);
     /* Handles /api/system/...; returns HTTP status and sets *out (malloc'd JSON). */
     int (*sys_request)(void *ctx, const char *method, const char *path, struct cJSON *body, char **out);
+    /* A service without an entity (notify.notify): /api/hub/services/<d>/<s> with no entity_id.
+     * NULL = none. */
+    hub_result_t (*free_service)(void *ctx, const char *service, const struct cJSON *data);
+    /* goes up when notifications change: sent as "notify" in /api/hub/changes. NULL = none */
+    unsigned (*notify_seq)(void);
     void *ctx;
 } zw_api_t;
 

@@ -28,6 +28,7 @@
 #include "cam.h"
 #include "kasa.h"
 #include "presence.h"
+#include "notify.h"
 #include "mesh.h"
 #include "hub_provider.h"
 
@@ -201,6 +202,7 @@ void app_main(void)
 
     ESP_ERROR_CHECK(storage_init());
     if (backup_start() != ESP_OK) ESP_LOGE(TAG, "backup storage failed to start");
+    if (notify_init() != ESP_OK) ESP_LOGE(TAG, "notifications failed to start");
 
     /* other providers next to Z-Wave */
     static const hub_provider_t *providers[4];

@@ -8,7 +8,7 @@
 #include "testing.h"
 
 typedef struct {
-    char calls[16][96];
+    char calls[16][256];
     int n_calls;
     int saves;
     char logs[8][160];
@@ -252,4 +252,28 @@ TEST(hub_auto_validation_and_load)
     free(x);
     hub_auto_free(&B);
     hub_auto_free(&A);
+}
+
+TEST(hub_auto_notify_action)
+{
+    setup();
+    /* no entity needed, but a message is */
+    CHECK_STR(put("{\"triggers\":[{\"type\":\"state\",\"entity_id\":\"door\",\"to\":\"on\"}],"
+                  "\"actions\":[{\"service\":\"notify.notify\",\"data\":{\"title\":\"x\"}}]}"),
+              "a notification needs a message (up to 200 characters)");
+    CHECK_STR(put("{\"name\":\"Door\",\"triggers\":[{\"type\":\"state\",\"entity_id\":\"door\",\"to\":\"on\"}],"
+                  "\"actions\":[{\"service\":\"notify.notify\",\"data\":{\"title\":\"Door\",\"message\":\"{{entity}} is {{state}}\"}}]}"),
+              "a1");
+    st("door", "off");
+    st("door", "on");
+    CHECK_EQ(F.n_calls, 1);
+    /* the call carries what set it off */
+    CHECK(strstr(F.calls[0], "notify.notify  {") == F.calls[0]);
+    CHECK(strstr(F.calls[0], "\"_automation\":\"Door\"") != NULL);
+    CHECK(strstr(F.calls[0], "\"_trigger\":\"door\"") != NULL);
+    CHECK(strstr(F.calls[0], "\"_state\":\"on\"") != NULL);
+    /* the saved definition keeps only the user's data */
+    char *s = hub_auto_export(&A);
+    CHECK(s && !strstr(s, "_trigger"));
+    free(s);
 }

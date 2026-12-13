@@ -94,3 +94,5 @@ CONFIG_LWIP_MAX_SOCKETS=16
 
 # Port checks close with a reset (no TIME_WAIT)
 CONFIG_LWIP_SO_LINGER=y
+# TLS (phone push, MQTT over TLS) in PSRAM: internal RAM is the scarce one
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

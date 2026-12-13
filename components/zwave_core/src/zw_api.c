@@ -1214,7 +1214,9 @@ static int handle_hub(zw_ctrl_t *c, const zw_api_t *api, bool get, bool post, co
         uint32_t since = 0;
         const char *s = query ? strstr(query, "since=") : NULL;
         if (s) since = (uint32_t)strtoul(s + 6, NULL, 10);
-        return reply(out, 200, zw_hub_feed_json(api->hub, since));
+        cJSON *feed = zw_hub_feed_json(api->hub, since);
+        if (feed && api->notify_seq) cJSON_AddNumberToObject(feed, "notify", api->notify_seq());
+        return reply(out, 200, feed);
     }
     if (!strcmp(rest, "devices") && get) {
         /* Z-Wave's devices (when the stick is ready), then each other provider's */
@@ -1293,6 +1295,11 @@ static int handle_hub(zw_ctrl_t *c, const zw_api_t *api, bool get, bool post, co
         if (!slash || strchr(slash + 1, '/') || !slash[1] || slash == svc) return reply_msg(out, 400, "error", "use /api/hub/services/<domain>/<service>");
         *slash = '.';
         const cJSON *id = cJSON_GetObjectItemCaseSensitive(body, "entity_id");
+        if (!id && api && api->free_service) {
+            hub_result_t r = api->free_service(api->ctx, svc, body);
+            if (r == HUB_OK) return reply_msg(out, 200, "result", "ok");
+            if (r != HUB_ERR_NOT_FOUND) return reply_msg(out, r == HUB_ERR_BUSY ? 409 : 400, "error", hub_result_str(r));
+        }
         if (!cJSON_IsString(id)) return reply_msg(out, 400, "error", "entity_id required");
         const hub_provider_t *p = provider_of(api, id->valuestring);
         hub_result_t r = p ? p->service(p->ctx, id->valuestring, svc, body)

@@ -294,18 +294,44 @@ POST /api/hub/automations/{id}/run|enable|disable|delete
 
 A **Needs attention** banner tops the dashboard when a battery is at 20 % or
 less (or the device says it is low), or when a device stops responding (all
-its entities unavailable: a dead Z-Wave node, an offline camera).
-**Batteries** lists every battery device, lowest first. For a warning
-elsewhere, add an automation on a device's *Battery low* entity.
+its entities unavailable: a dead Z-Wave node, a battery sensor that missed
+two wake-ups, an offline camera, plug or light), with when it was last heard;
+the device's card says the same. **Batteries** lists every battery device,
+lowest first. For a warning elsewhere, add an automation on a device's
+*Battery low* entity with a Notify action.
+
+### Notifications (the 🔔 in the header)
+
+An automation's **notify** action (Home Assistant's `notify.notify`) leaves a
+notification on the hub: the bell counts unread ones and a new one pops up on
+open dashboards. The last 30 are kept (in NVS). In the text, `{{entity}}`
+(the device that set it off, by name), `{{state}}` (its new state in words:
+"open", "detected", "away"), `{{time}}` and `{{automation}}` are filled in:
+*"{{entity}} is {{state}} at {{time}}"* → "Back door is open at 21:14".
+
+To get them on a phone, install the free [ntfy](https://ntfy.sh) app,
+subscribe to a topic name only you know (it works like a password) and put
+`https://ntfy.sh/<that name>` under **Send to my phone** (a self-hosted ntfy
+works too); or give any web hook, which gets `{"title","message","time"}`.
+The address is never shown back. With MQTT set up they also go to
+`<prefix>/notify`.
+
+```
+GET  /api/notify                     {"seq","unread","notifications":[{id,t,title,message,read}],"push":{kind,target,error?,last_ok?}}
+POST /api/notify                     {"kind":"ntfy"|"webhook"|"", "url"?}   push settings (no url = keep)
+POST /api/notify/test | read | clear | {id}/dismiss
+POST /api/hub/services/notify/notify {"title"?, "message"}   (no entity_id)
+```
 
 ### History (Home → Logbook, and each device's settings)
 
 Every state change and button press is recorded (like Home Assistant's
 history and logbook): about 30 000 records in PSRAM, appended once a minute
 to files in the storage partition (8 × 256 KB, oldest dropped), so they
-survive a restart. **Logbook** lists what happened, newest first, by day;
-a device's settings show a 24-hour bar (on / off kinds) and its latest
-changes. Attribute-only changes (a light's brightness) aren't recorded.
+survive a restart. **Logbook** lists what happened, newest first, by day.
+Each card says how long ago its state changed; tapping a name shows the last
+24 hours or 7 days (a line chart for numbers, an on/off bar otherwise) and the
+latest changes, with the settings folded underneath. Attribute-only changes (a light's brightness) aren't recorded.
 
 ```
 GET  /api/hub/logbook?limit=100&before=T   {"entries":[[unix time, entity_id, state, "s"|"e"], ...]} newest first

@@ -81,6 +81,14 @@ static bool push(const char *topic, const char *payload, size_t plen, bool retai
     return true;
 }
 
+void mqtt_publish_notification(const char *json)
+{
+    if (!s_connected || !s_cfg.prefix[0]) return;
+    char topic[48];
+    snprintf(topic, sizeof(topic), "%s/notify", s_cfg.prefix);
+    push(topic, json, strlen(json), false);
+}
+
 static void publisher_task(void *arg)
 {
     for (;;) {

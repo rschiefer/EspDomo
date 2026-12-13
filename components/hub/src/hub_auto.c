@@ -165,6 +165,11 @@ static const char *check_condition(const cJSON *c)
     return "condition type must be state, numeric or time";
 }
 
+static bool is_notify(const char *svc)
+{
+    return svc && (!strncmp(svc, "notify.", 7) || !strncmp(svc, "persistent_notification.", 24));
+}
+
 static const char *check_action(const cJSON *x)
 {
     double d;
@@ -174,9 +179,15 @@ static const char *check_action(const cJSON *x)
     }
     const char *svc = str(x, "service");
     if (!svc || !strchr(svc, '.') || strlen(svc) > 48) return "an action needs \"service\": \"domain.service\" or \"delay_s\"";
-    if (!id_ok(str(x, "entity_id"))) return "the action needs an entity_id";
     const cJSON *data = cJSON_GetObjectItemCaseSensitive(x, "data");
     if (data && !cJSON_IsObject(data)) return "data must be an object";
+    if (is_notify(svc)) {
+        const char *m = str(data, "message"), *t = str(data, "title");
+        if (!m || !*m || strlen(m) > 200) return "a notification needs a message (up to 200 characters)";
+        if (t && strlen(t) > 47) return "a notification title is up to 47 characters";
+        return NULL;
+    }
+    if (!id_ok(str(x, "entity_id"))) return "the action needs an entity_id";
     return NULL;
 }
 
@@ -461,22 +472,36 @@ static void run_actions(hub_auto_t *a, int i)
             continue;
         }
         const char *ent = str(x, "entity_id"), *svc = str(x, "service");
-        hub_result_t res = a->hooks.call ? a->hooks.call(a->hooks.ctx, ent, svc, cJSON_GetObjectItemCaseSensitive(x, "data"))
-                                         : HUB_ERR_NOT_SUPPORTED;
+        const cJSON *data = cJSON_GetObjectItemCaseSensitive(x, "data");
+        cJSON *filled = NULL;
+        if (is_notify(svc)) {
+            /* what it's about, for the text */
+            filled = data ? cJSON_Duplicate(data, true) : cJSON_CreateObject();
+            cJSON_AddStringToObject(filled, "_automation", str(def, "name") ? str(def, "name") : "");
+            cJSON_AddStringToObject(filled, "_trigger", r->trig_entity);
+            cJSON_AddStringToObject(filled, "_state", r->trig_state);
+            data = filled;
+            if (!ent) ent = "";
+        }
+        hub_result_t res = a->hooks.call ? a->hooks.call(a->hooks.ctx, ent, svc, data) : HUB_ERR_NOT_SUPPORTED;
+        cJSON_Delete(filled);
         if (res != HUB_OK) logf_(a, "automation \"%s\": %s on %s failed: %s", str(def, "name"), svc, ent, hub_result_str(res));
     }
     r->next_action = -1;
     r->resume_at = 0;
 }
 
-static void fire(hub_auto_t *a, int i, const char *why)
+/* trigger: the entity that set it off (NULL for a time), what: its state, the event or the time */
+static void fire(hub_auto_t *a, int i, const char *trigger, const char *what)
 {
     const cJSON *def = cJSON_GetArrayItem(a->list, i);
     hub_auto_run_t *r = &a->run[i];
     if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(def, "enabled"))) return;
     if (r->next_action >= 0) return; /* still running (in a delay) */
     if (!conditions_hold(a, def)) return;
-    logf_(a, "automation \"%s\" ran (%s)", str(def, "name"), why);
+    snprintf(r->trig_entity, sizeof(r->trig_entity), "%s", trigger ? trigger : "");
+    snprintf(r->trig_state, sizeof(r->trig_state), "%s", what ? what : "");
+    logf_(a, "automation \"%s\" ran (%s)", str(def, "name"), trigger ? trigger : what);
     r->last_triggered = a->epoch;
     r->next_action = 0;
     run_actions(a, i);
@@ -489,6 +514,8 @@ bool hub_auto_run(hub_auto_t *a, const char *id)
     hub_auto_run_t *r = &a->run[i];
     if (r->next_action >= 0) return true;
     logf_(a, "automation \"%s\" ran (by hand)", str(cJSON_GetArrayItem(a->list, i), "name"));
+    r->trig_entity[0] = 0;
+    snprintf(r->trig_state, sizeof(r->trig_state), "by hand");
     r->last_triggered = a->epoch;
     r->next_action = 0;
     run_actions(a, i);
@@ -559,7 +586,7 @@ void hub_auto_on_state(hub_auto_t *a, const char *entity_id, const char *state, 
                         r->pending[k] = true;
                         r->pending_until[k] = a->now_ms + (uint32_t)f;
                     } else {
-                        fire(a, i, entity_id);
+                        fire(a, i, entity_id, state);
                     }
                 }
             }
@@ -586,7 +613,7 @@ void hub_auto_on_event(hub_auto_t *a, const char *entity_id, const char *event_t
         {
             const char *et = str(t, "event_type"), *ent = str(t, "entity_id");
             if (!strcmp(str(t, "type"), "event") && ent && !strcmp(ent, entity_id) && (!et || !strcmp(et, event_type))) {
-                fire(a, i, event_type);
+                fire(a, i, entity_id, event_type);
                 break;
             }
         }
@@ -606,7 +633,7 @@ static void time_triggers(hub_auto_t *a, int32_t key)
         cJSON_ArrayForEach(t, cJSON_GetObjectItemCaseSensitive(def, "triggers"))
         {
             if (!strcmp(str(t, "type"), "time") && parse_hhmm(str(t, "at")) == minute && day_ok(t, wday)) {
-                fire(a, i, str(t, "at"));
+                fire(a, i, NULL, str(t, "at"));
                 break;
             }
         }
@@ -627,7 +654,10 @@ void hub_auto_tick(hub_auto_t *a, uint32_t now_ms, int64_t epoch, int32_t local_
         for (int k = 0; k < HUB_AUTO_MAX_TRIGGERS; k++) {
             if (r->pending[k] && due(now_ms, r->pending_until[k])) {
                 r->pending[k] = false;
-                fire(a, i, "held");
+                const cJSON *t = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(a->list, i), "triggers"), k);
+                const char *ent = str(t, "entity_id");
+                const cJSON *seen = ent ? cJSON_GetObjectItemCaseSensitive(a->last, ent) : NULL;
+                fire(a, i, ent, seen ? str(seen, "s") : "held");
             }
         }
         if (r->next_action >= 0 && r->resume_at && due(now_ms, r->resume_at)) {

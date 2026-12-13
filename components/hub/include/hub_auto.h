@@ -10,7 +10,12 @@
  *                  {"type":"numeric", "entity_id":"...", "above":..., "below":...},
  *                  {"type":"time",    "after":"22:00", "before":"06:00", "days":[...]} ],
  *  "actions":    [ {"service":"siren.turn_on", "entity_id":"...", "data":{...}},
+ *                  {"service":"notify.notify", "data":{"title":"...", "message":"..."}},
  *                  {"delay_s":30} ]}
+ *
+ * Notify actions (notify.*, persistent_notification.*) need no entity; the call gets a copy of
+ * data with "_automation" (its name), "_trigger" (the entity that set it off, "" for a time)
+ * and "_state" (that entity's new state, the event type, or the time) for filling in the text.
  *
  * Any trigger starts the actions when all conditions hold. A state / numeric trigger fires on a
  * change into the match (not on the first state seen after a start), after for_s if given and
@@ -54,6 +59,8 @@ typedef struct {
     int8_t next_action;                            /* running: the action to do next, -1 = idle */
     uint32_t resume_at;                            /* ms: end of a delay */
     int64_t last_triggered;                        /* unix time, 0 = never (or no clock) */
+    char trig_entity[HUB_ID_LEN];                  /* what set off the current run */
+    char trig_state[24];
 } hub_auto_run_t;
 
 typedef struct hub_auto {

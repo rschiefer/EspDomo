@@ -466,6 +466,40 @@ def main():
     check(ctx.eval('document.getElementById("scStatus").textContent').startswith("Done"), "done status")
     ctx.eval('document.getElementById("scClose").click()')
     check(errors() == [], "no errors in scan")
+
+    # notifications: the bell counts unread ones, opening it marks them read, push settings save
+    now = int(ctx.eval("Math.floor(Date.now() / 1000)"))
+    notes = {"seq": 3, "unread": 1, "notifications": [{"id": 2, "t": now - 60, "title": "Door", "message": "Back door is open", "read": False}],
+             "push": {"kind": "ntfy", "target": "ntfy.sh/…", "last_ok": now - 30}}
+    ctx.eval(f'__api["/api/notify"] = {json.dumps(notes)}; loadNotes(false)')
+    settle()
+    check(ctx.eval('document.getElementById("bellCount").textContent') == "1" and
+          "show" in ctx.eval('document.getElementById("bellCount").className'), "bell shows 1 unread")
+    posts()
+    ctx.eval('document.getElementById("btnBell").click()')
+    settle()
+    nl = ctx.eval('document.getElementById("notesList").textContent')
+    check("Back door is open" in nl, f"notification listed ({nl[:80]})")
+    check(any(x["path"] == "/api/notify/read" for x in posts()), "opening the bell marks them read")
+    check("ntfy.sh/…" in ctx.eval('document.getElementById("pushState").textContent'), "push target shown")
+    check(ctx.eval('document.getElementById("pushUrl").value') == "", "the saved address isn't shown back")
+    ctx.eval('document.getElementById("pushUrl").value = "https://ntfy.sh/abc"; document.getElementById("pushSave").click()')
+    settle()
+    p = [x for x in posts() if x["path"] == "/api/notify"]
+    check(p and p[-1]["body"] == {"kind": "ntfy", "url": "https://ntfy.sh/abc"}, f"push settings saved -> {p}")
+    # a new one arriving through the change feed: toast and reload
+    notes2 = dict(notes, seq=4, unread=1, notifications=[{"id": 3, "t": now, "title": "Leak", "message": "Basement is wet", "read": False}] + notes["notifications"])
+    ctx.eval(f'__api["/api/notify"] = {json.dumps(notes2)}; loadNotes(true)')
+    settle()
+    check("Basement is wet" in ctx.eval('document.getElementById("toast").textContent'), "a new notification pops up")
+    ctx.eval('document.getElementById("notesClose").click()')
+    # the automation editor's Notify action
+    row = ctx.eval('(() => { const r = actionRow({service: "notify.notify", data: {title: "Door", message: "{{entity}} is {{state}}"}});'
+                   ' return JSON.stringify(r.get()); })()')
+    check(json.loads(row) == {"service": "notify.notify", "data": {"message": "{{entity}} is {{state}}", "title": "Door"}}, f"notify action ({row})")
+    d = ctx.eval('describe({triggers: [{type: "time", at: "22:00"}], actions: [{service: "notify.notify", data: {title: "Night", message: "x"}}]})')
+    check('notify "Night"' in d, f"described ({d})")
+    check(errors() == [], "no errors in notifications")
     sys.exit(1 if failures else 0)
 
 

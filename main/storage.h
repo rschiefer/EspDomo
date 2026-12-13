@@ -33,6 +33,9 @@ char *storage_load_kasa(void);
 void storage_save_kasa(const char *json);
 char *storage_load_presence(void);
 void storage_save_presence(const char *json);
+/* small JSON blobs in the hub namespace by key (up to 15 characters) */
+char *storage_load_blob(const char *key);
+void storage_save_blob(const char *key, const char *json);
 char *storage_load_mesh(void);
 void storage_save_mesh(const char *json);
 char *storage_load_groups(void);

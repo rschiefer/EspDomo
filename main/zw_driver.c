@@ -5,6 +5,8 @@
 #include "hub_group.h"
 #include "hub_history.h"
 #include "history.h"
+#include "notify.h"
+#include "hub_notify.h"
 
 #include "backup.h"
 
@@ -207,9 +209,103 @@ static void feed_clock(void)
     hub_auto_tick(&s_auto, now_ms(), (int64_t)now, day, tm.tm_hour * 60 + tm.tm_min);
 }
 
+/* ---- notifications: an entity's name and state in words ---- */
+
+/* the entity and its device by id; false = not found. Driver task. */
+static bool lookup_entity(const char *id, hub_entity_t *e, hub_device_t *d)
+{
+    hub_entity_t *list = malloc(sizeof(hub_entity_t) * ZW_ENTITY_MAX);
+    if (!list) return false;
+    bool found = false;
+    const hub_provider_t *p = hub_provider_for(s_api.providers, s_api.provider_count, id);
+    int nd = p ? p->device_count(p->ctx) : s_ctrl.node_count;
+    for (int i = 0; i < nd && !found; i++) {
+        int k = p ? p->device(p->ctx, i, d, list, ZW_ENTITY_MAX) : zw_entity_list(&s_ctrl, s_ctrl.nodes[i], list, ZW_ENTITY_MAX);
+        for (int j = 0; j < k && !found; j++) {
+            if (strcmp(list[j].unique_id, id)) continue;
+            *e = list[j];
+            if (!p) zw_entity_device(&s_ctrl, s_ctrl.nodes[i], d);
+            found = true;
+        }
+    }
+    free(list);
+    return found;
+}
+
+/* "Back Deck Door": the user's name for the entity, else its device's name */
+static void entity_label(const hub_entity_t *e, const hub_device_t *d, char *out, size_t len)
+{
+    const char *n = hub_registry_entity_name(&s_reg, e), *dn = hub_registry_device_name(&s_reg, d);
+    snprintf(out, len, "%s", strcmp(n, e->name) || !dn || !*dn ? n : dn);
+}
+
+/* "open", "detected", "away", "21.5 °C" */
+static void state_words(const hub_entity_t *e, const char *st, char *out, size_t len)
+{
+    const char *cls = hub_registry_entity_class(&s_reg, e);
+    bool on = !strcmp(st, "on");
+    if (e->domain && !strcmp(e->domain, "binary_sensor") && (on || !strcmp(st, "off"))) {
+        static const struct { const char *cls, *on, *off; } W[] = {
+            {"door", "open", "closed"},       {"window", "open", "closed"},   {"opening", "open", "closed"},
+            {"garage_door", "open", "closed"}, {"motion", "detected", "clear"}, {"occupancy", "detected", "clear"},
+            {"presence", "home", "away"},     {"moisture", "wet", "dry"},     {"smoke", "detected", "clear"},
+            {"gas", "detected", "clear"},     {"carbon_monoxide", "detected", "clear"}, {"battery", "low", "normal"},
+            {"tamper", "tampered", "clear"},  {"lock", "unlocked", "locked"}};
+        for (size_t i = 0; cls && i < sizeof(W) / sizeof(W[0]); i++) {
+            if (!strcmp(cls, W[i].cls)) {
+                snprintf(out, len, "%s", on ? W[i].on : W[i].off);
+                return;
+            }
+        }
+    }
+    if (e->domain && !strcmp(e->domain, "device_tracker")) {
+        snprintf(out, len, "%s", !strcmp(st, "home") ? "home" : !strcmp(st, "not_home") ? "away" : st);
+        return;
+    }
+    snprintf(out, len, "%s%s%s", st, e->unit ? " " : "", e->unit ? e->unit : "");
+}
+
+/* notify.* / persistent_notification.*: the text filled in and sent; NOT_FOUND = not one */
+static hub_result_t notify_service(void *ctx, const char *svc, const cJSON *data)
+{
+    if (strncmp(svc, "notify.", 7) && strncmp(svc, "persistent_notification.", 24)) return HUB_ERR_NOT_FOUND;
+    if (!strcmp(svc, "persistent_notification.dismiss")) return HUB_OK;
+    const cJSON *m = cJSON_GetObjectItemCaseSensitive(data, "message"), *t = cJSON_GetObjectItemCaseSensitive(data, "title");
+    if (!cJSON_IsString(m) || !*m->valuestring) return HUB_ERR_INVALID;
+    const cJSON *au = cJSON_GetObjectItemCaseSensitive(data, "_automation");
+    const cJSON *tr = cJSON_GetObjectItemCaseSensitive(data, "_trigger");
+    const cJSON *ts = cJSON_GetObjectItemCaseSensitive(data, "_state");
+    const char *trig = cJSON_IsString(tr) ? tr->valuestring : "", *st = cJSON_IsString(ts) ? ts->valuestring : "";
+    char who[HUB_NAME_LEN] = "", what[48] = "", when[8] = "";
+    hub_entity_t *e = malloc(sizeof(*e));
+    hub_device_t *d = malloc(sizeof(*d));
+    if (*trig && e && d && lookup_entity(trig, e, d)) {
+        entity_label(e, d, who, sizeof(who));
+        state_words(e, st, what, sizeof(what));
+    } else {
+        snprintf(who, sizeof(who), "%s", trig);
+        snprintf(what, sizeof(what), "%s", st);
+    }
+    free(e);
+    free(d);
+    time_t now = time(NULL);
+    struct tm tm;
+    if (now > 1700000000 && localtime_r(&now, &tm)) snprintf(when, sizeof(when), "%02d:%02d", tm.tm_hour, tm.tm_min);
+    const char *aut = cJSON_IsString(au) ? au->valuestring : "";
+    char title[HUB_NOTIFY_TITLE_LEN], msg[HUB_NOTIFY_MSG_LEN];
+    hub_notify_fill(title, sizeof(title), cJSON_IsString(t) ? t->valuestring : "", aut, who, what, when);
+    hub_notify_fill(msg, sizeof(msg), m->valuestring, aut, who, what, when);
+    notify_send(title, msg);
+    return HUB_OK;
+}
+
 /* ---- automations: hooks into the Z-Wave provider ---- */
 static hub_result_t auto_call(void *ctx, const char *id, const char *svc, const cJSON *data)
 {
+    if (!id || !*id) {
+        hub_result_t r = notify_service(ctx, svc, data);
+        return r == HUB_ERR_NOT_FOUND ? HUB_ERR_NOT_SUPPORTED : r;
+    }
     const hub_provider_t *p = hub_provider_for(s_api.providers, s_api.provider_count, id);
     if (p) return p->service(p->ctx, id, svc, data);
     return zw_entity_service(&s_ctrl, id, svc, data);
@@ -467,6 +563,8 @@ esp_err_t zw_driver_start(const zw_driver_app_hooks_t *app)
     if (saved && !hub_registry_load(&s_reg, saved)) ESP_LOGW(TAG, "hub settings unreadable, starting empty");
     free(saved);
     s_api.registry = &s_reg;
+    s_api.free_service = notify_service;
+    s_api.notify_seq = notify_seq;
     const hub_auto_hooks_t ah = {.call = auto_call, .state = auto_state, .save = storage_save_autos, .log = auto_log};
     hub_auto_init(&s_auto, &ah);
     saved = storage_load_autos();

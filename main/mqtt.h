@@ -19,6 +19,8 @@ esp_err_t mqtt_configure(const char *uri, const char *user, const char *pass, co
  * them with ESP_ERR_INVALID_ARG. */
 const char *mqtt_config_problem(const char *uri, const char *user, const char *pass, const char *prefix);
 void mqtt_status_json(struct cJSON *o);
+/* a notification as JSON to <prefix>/notify (not retained), when connected */
+void mqtt_publish_notification(const char *json);
 /* Controller event hook: runs in the driver task, never blocks. */
 void mqtt_on_event(zw_ctrl_t *c, const zw_event_t *ev);
 /* A node is leaving the registry (driver task): clear its retained discovery configs, states
