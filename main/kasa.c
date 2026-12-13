@@ -11,6 +11,7 @@
 #include "cJSON.h"
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_netif.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -159,6 +160,14 @@ done:
 
 /* ---- the task ---- */
 
+/* the hub has an address on the home network (else every plug would look offline) */
+static bool have_ip(void)
+{
+    esp_netif_ip_info_t ip;
+    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    return sta && esp_netif_get_ip_info(sta, &ip) == ESP_OK && ip.ip.addr;
+}
+
 static void kasa_task(void *arg)
 {
     char *reply = malloc(REPLY_MAX);
@@ -167,6 +176,10 @@ static void kasa_task(void *arg)
         vTaskDelete(NULL);
     }
     for (;;) {
+        if (!have_ip()) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
+        }
         char id[16] = "", host[KASA_HOST_LEN];
         int want = -1;
         bool emeter = false;
@@ -208,8 +221,11 @@ static void kasa_task(void *arg)
         if (k && !strcmp(k->host, host)) {
             if (*err) ch = kasa_set_offline(k, err);
             else {
+                char before[HUB_NAME_LEN];
+                snprintf(before, sizeof(before), "%s", k->alias);
                 ch = kasa_set_reply(k, reply);
                 if (ch < 0) ch = kasa_set_offline(k, "not a Kasa plug");
+                else if (strcmp(before, k->alias)) save(); /* its own name, kept for the next start */
             }
         }
         unlock();

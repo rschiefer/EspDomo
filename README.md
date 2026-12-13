@@ -1,8 +1,14 @@
-# EspDomo
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/espdomo-logo-on-dark.svg">
+    <img src="docs/brand/espdomo-logo-on-light.svg" alt="EspDomo" width="360">
+  </picture>
+</h1>
 
 A small, self-contained smart-home hub on an ESP32-S3, shaped like Home
 Assistant (devices, entities, rooms, automations, MQTT discovery) and built to
-take several radios. Today: Z-Wave through a USB stick, and IP cameras.
+take several radios. Today: Z-Wave through a USB stick, IP cameras and TP-Link
+Kasa Wi-Fi plugs.
 
 Standalone Z-Wave smart-home controller: ESP32-S3-DevKitC-1 acting as USB host
 for a Zooz ZST39 (800-series Z-Wave LR stick in Serial API mode). The stick
@@ -683,6 +689,16 @@ pip install mini-racer
 make -C test/ui
 ```
 
+## Brand
+
+The logo, icons, colours and their use are in [docs/brand](docs/brand)
+([colours and sizes](docs/brand/espdomo-colours.md)): navy `#14284B`, ink
+`#F3F5F7`, steel `#8FA9C4` (on navy) / `#3E6A9A` (on light), IBM Plex Sans.
+`tools/gen_brand.py` makes the web UI's copies in `main/web/brand/` (favicon on
+its navy ground, header logo, app icons for phones); the hub serves them at
+`/brand/…` and `/manifest.webmanifest`, so **Add to Home screen** opens the
+dashboard like an app with the EspDomo icon.
+
 ## License and credits
 
 EspDomo is released under the [MIT License](LICENSE).
@@ -694,6 +710,9 @@ It builds on, without including their source in this repository:
 - Espressif components `usb_host_cdc_acm` and `mdns` (Apache-2.0), fetched by
   the IDF component manager at build time.
 - Apache NimBLE (Apache-2.0), the Bluetooth stack inside ESP-IDF, for the scan.
+
+The wordmark in the logo files is IBM Plex Sans (SIL Open Font License 1.1),
+converted to outlines; no font files are included.
 
 `components/netscan/src/oui_table.c` is generated from the public IEEE MA-L
 registry (manufacturer prefixes of hardware addresses), keeping only makers of

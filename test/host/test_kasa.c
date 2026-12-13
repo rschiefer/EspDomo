@@ -98,6 +98,12 @@ TEST(kasa_replies_and_entities)
     CHECK(kasa_state(&l, "kasa_1_switch", st, sizeof(st), NULL));
     CHECK_STR(st, "on");
     CHECK(!kasa_state(&l, "kasa_1_power", st, sizeof(st), NULL));
+    /* its own name is kept across a restart */
+    cJSON *saved = kasa_list_json(&l, true);
+    kasa_list_t back;
+    CHECK(kasa_list_load(&back, saved));
+    cJSON_Delete(saved);
+    CHECK_STR(kasa_name(&back.plugs[0]), "Lamp");
     /* not a plug */
     CHECK_EQ(kasa_set_reply(k, "{\"system\":{\"get_sysinfo\":{\"err_code\":-1}}}"), -1);
     CHECK_EQ(kasa_set_reply(k, "{\"system\":{\"get_sysinfo\":{\"alias\":\"Bulb\",\"light_state\":{}}}}"), -1);

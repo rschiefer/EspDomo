@@ -116,9 +116,9 @@ cJSON *kasa_list_json(const kasa_list_t *l, bool stored)
         cJSON_AddStringToObject(o, "id", k->id);
         cJSON_AddStringToObject(o, "name", k->name);
         cJSON_AddStringToObject(o, "host", k->host);
+        add_opt(o, "alias", k->alias);
         if (!stored) {
             cJSON_AddBoolToObject(o, "online", k->online);
-            add_opt(o, "alias", k->alias);
             add_opt(o, "model", k->model);
             add_opt(o, "mac", k->mac);
             if (k->checked && k->online) cJSON_AddBoolToObject(o, "on", k->on);
@@ -147,6 +147,8 @@ bool kasa_list_load(kasa_list_t *l, const cJSON *arr)
         copy(k->id, sizeof(k->id), id);
         copy(k->host, sizeof(k->host), host);
         if (name && strlen(name) < HUB_NAME_LEN) copy(k->name, sizeof(k->name), name);
+        const char *alias = str_of(x, "alias");
+        if (alias && strlen(alias) < HUB_NAME_LEN) copy(k->alias, sizeof(k->alias), alias);
         if (num >= n->next_n) n->next_n = num + 1;
     }
     *l = *n;

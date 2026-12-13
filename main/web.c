@@ -562,6 +562,56 @@ static esp_err_t ota_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+/* ---- brand files (docs/brand, made by tools/gen_brand.py): public, nothing secret in them ---- */
+
+#define BRAND_FILE(sym) extern const uint8_t _binary_##sym##_start[] asm("_binary_" #sym "_start"); \
+                        extern const uint8_t _binary_##sym##_end[] asm("_binary_" #sym "_end");
+BRAND_FILE(logo_svg)
+BRAND_FILE(favicon_svg)
+BRAND_FILE(icon_svg)
+BRAND_FILE(apple_touch_icon_png)
+BRAND_FILE(icon_512_png)
+
+static const struct {
+    const char *name, *type;
+    const uint8_t *start, *end;
+} BRAND[] = {
+    {"logo.svg", "image/svg+xml", _binary_logo_svg_start, _binary_logo_svg_end},
+    {"favicon.svg", "image/svg+xml", _binary_favicon_svg_start, _binary_favicon_svg_end},
+    {"icon.svg", "image/svg+xml", _binary_icon_svg_start, _binary_icon_svg_end},
+    {"apple-touch-icon.png", "image/png", _binary_apple_touch_icon_png_start, _binary_apple_touch_icon_png_end},
+    {"icon-512.png", "image/png", _binary_icon_512_png_start, _binary_icon_512_png_end},
+};
+
+/* GET /brand/<file>, and /favicon.ico (browsers that ask for it get the SVG icon) */
+static esp_err_t brand_get(httpd_req_t *req)
+{
+    const char *name = !strncmp(req->uri, "/brand/", 7) ? req->uri + 7 : "favicon.svg";
+    size_t n = strcspn(name, "?");
+    for (size_t i = 0; i < sizeof(BRAND) / sizeof(BRAND[0]); i++) {
+        if (strlen(BRAND[i].name) != n || strncmp(BRAND[i].name, name, n)) continue;
+        httpd_resp_set_type(req, BRAND[i].type);
+        httpd_resp_set_hdr(req, "Cache-Control", "public, max-age=86400");
+        return httpd_resp_send(req, (const char *)BRAND[i].start, BRAND[i].end - BRAND[i].start);
+    }
+    httpd_resp_send_404(req);
+    return ESP_OK;
+}
+
+/* GET /manifest.webmanifest: "Add to Home screen" opens the dashboard as an app */
+static esp_err_t manifest_get(httpd_req_t *req)
+{
+    static const char M[] =
+        "{\"name\":\"EspDomo\",\"short_name\":\"EspDomo\",\"start_url\":\"/\",\"display\":\"standalone\","
+        "\"background_color\":\"#14284B\",\"theme_color\":\"#14284B\",\"icons\":["
+        "{\"src\":\"/brand/icon.svg\",\"sizes\":\"any\",\"type\":\"image/svg+xml\",\"purpose\":\"any\"},"
+        "{\"src\":\"/brand/icon-512.png\",\"sizes\":\"512x512\",\"type\":\"image/png\",\"purpose\":\"maskable\"},"
+        "{\"src\":\"/brand/apple-touch-icon.png\",\"sizes\":\"180x180\",\"type\":\"image/png\",\"purpose\":\"any\"}]}";
+    httpd_resp_set_type(req, "application/manifest+json");
+    httpd_resp_set_hdr(req, "Cache-Control", "public, max-age=86400");
+    return httpd_resp_send(req, M, sizeof(M) - 1);
+}
+
 /* the dashboard: entities by room (hub model, any radio) */
 static esp_err_t home_get(httpd_req_t *req);
 
@@ -584,7 +634,7 @@ esp_err_t web_start(void)
     load_auth();
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 8192;
-    cfg.max_uri_handlers = 24;
+    cfg.max_uri_handlers = 28;
     cfg.lru_purge_enable = true;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     httpd_handle_t srv = NULL;
@@ -596,6 +646,9 @@ esp_err_t web_start(void)
         {.uri = "/zwave", .method = HTTP_GET, .handler = index_get},
         {.uri = "/index.html", .method = HTTP_GET, .handler = index_get},
         {.uri = "/home", .method = HTTP_GET, .handler = home_get},
+        {.uri = "/brand/*", .method = HTTP_GET, .handler = brand_get},
+        {.uri = "/favicon.ico", .method = HTTP_GET, .handler = brand_get},
+        {.uri = "/manifest.webmanifest", .method = HTTP_GET, .handler = manifest_get},
         {.uri = "/api/system/ota", .method = HTTP_POST, .handler = ota_handler},
         {.uri = "/api/controller/nvm-backup.bin", .method = HTTP_GET, .handler = nvm_download},
         {.uri = "/api/controller/nvm-restore", .method = HTTP_POST, .handler = nvm_restore_handler},
