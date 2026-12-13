@@ -17,6 +17,7 @@
 #include "backup.h"
 #include "cam.h"
 #include "scan.h"
+#include "kasa.h"
 #include "cJSON.h"
 #include "cam_model.h"
 #include "fullbackup.h"
@@ -227,6 +228,30 @@ static esp_err_t cams_handler(httpd_req_t *req)
     char *out = NULL;
     int code = cam_api(req->method == HTTP_GET ? "GET" : "POST", path, body, &out);
     free(body);
+    esp_err_t err = json_reply(req, status_line(code), out ? out : "{}");
+    free(out);
+    return err;
+}
+
+/* /api/kasa...: TP-Link Kasa plugs (kasa.c) */
+static esp_err_t kasa_handler(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    if (!post_type_ok(req, "application/json")) return ESP_OK;
+    char path[64];
+    size_t ul = strcspn(req->uri, "?");
+    if (ul >= sizeof(path)) return json_reply(req, "404 Not Found", "{\"error\":\"unknown plug request\"}");
+    memcpy(path, req->uri, ul);
+    path[ul] = 0;
+    char body[256] = "";
+    if (req->content_len >= sizeof(body)) return json_reply(req, "400 Bad Request", "{\"error\":\"body too large\"}");
+    for (size_t got = 0; got < req->content_len;) {
+        int r = httpd_req_recv(req, body + got, req->content_len - got);
+        if (r <= 0) return ESP_FAIL;
+        got += (size_t)r;
+    }
+    char *out = NULL;
+    int code = kasa_api(req->method == HTTP_GET ? "GET" : "POST", path, req->content_len ? body : NULL, &out);
     esp_err_t err = json_reply(req, status_line(code), out ? out : "{}");
     free(out);
     return err;
@@ -580,6 +605,8 @@ esp_err_t web_start(void)
         {.uri = "/api/backups*", .method = HTTP_POST, .handler = backups_handler},
         {.uri = "/api/cams*", .method = HTTP_GET, .handler = cams_handler},
         {.uri = "/api/cams*", .method = HTTP_POST, .handler = cams_handler},
+        {.uri = "/api/kasa*", .method = HTTP_GET, .handler = kasa_handler},
+        {.uri = "/api/kasa*", .method = HTTP_POST, .handler = kasa_handler},
         {.uri = "/api/scan", .method = HTTP_GET, .handler = scan_handler},
         {.uri = "/api/scan", .method = HTTP_POST, .handler = scan_handler},
         {.uri = "/api/*", .method = HTTP_GET, .handler = api_handler},

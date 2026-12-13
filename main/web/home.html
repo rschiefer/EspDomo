@@ -218,6 +218,7 @@ label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px
       <button class="primary" id="scStart">Scan</button>
     </div>
     <div class="dev" id="scStatus"></div>
+    <div id="scPlugs"></div>
     <div id="scResults"></div>
     <div class="actions"><button id="scClose">Close</button></div>
   </div>
@@ -549,7 +550,40 @@ $("battClose").addEventListener("click", () => $("battDlg").classList.remove("sh
 
 /* ---- scan: devices on the network, Wi-Fi networks, Bluetooth ---- */
 
-let scanTimer = null;
+let scanTimer = null, kasaPlugs = [], lastScan = null;
+async function loadPlugs() {
+  try { kasaPlugs = (await api("GET", "/api/kasa")).plugs || []; } catch (e) { kasaPlugs = []; }
+  renderPlugs();
+  if (lastScan) renderScan(lastScan);
+}
+function renderPlugs() {
+  if (!kasaPlugs.length) { $("scPlugs").replaceChildren(); return; }
+  $("scPlugs").replaceChildren(el("h4", { text: "Kasa plugs in EspDomo" }), ...kasaPlugs.map((k) => el("div", { class: "row" },
+    el("span", {}, k.name || k.alias || "Plug", sub(`${k.host}${k.model ? " · " + k.model : ""}${k.online ? "" : " · offline"}`)),
+    el("button", { text: "Remove", onclick: async () => {
+      if (!confirm(`Remove ${k.name || k.alias || "this plug"} from EspDomo? (The plug itself is not changed.)`)) return;
+      try { await api("POST", `/api/kasa/${k.id}/delete`); } catch (e) { toast(e.message); }
+      await loadPlugs();
+      loadDevices().catch(() => {});
+    } }))));
+}
+async function addPlug(h, btn) {
+  btn.disabled = true;
+  btn.textContent = "Adding…";
+  try {
+    await api("POST", "/api/kasa", { host: h.ip });
+    toast(`${h.name || "Plug"} added to the dashboard`);
+  } catch (e) { toast(`Add: ${e.message}`); }
+  await loadPlugs();
+  loadDevices().catch(() => {});
+}
+function plugCell(h) {
+  if (h.kind !== "TP-Link Kasa device") return h.protocol;
+  if (kasaPlugs.some((k) => k.host === h.ip)) return [h.protocol, el("div", {}, el("small", { text: "in EspDomo" }))];
+  const b = el("button", { text: "Add" });
+  b.addEventListener("click", () => addPlug(h, b));
+  return [h.protocol, el("div", {}, b)];
+}
 function scanTable(title, heads, rows, empty) {
   const t = el("table", { class: "scantbl" });
   t.append(el("tr", {}, ...heads.map((h) => el("th", { text: h }))));
@@ -559,6 +593,7 @@ function scanTable(title, heads, rows, empty) {
 function signal(rssi) { return rssi >= -60 ? "strong" : rssi >= -75 ? "fair" : "weak"; }
 function sub(text) { return text ? el("small", { text: ` ${text}` }) : null; }
 function renderScan(r) {
+  lastScan = r;
   const errs = r.errors || {};
   const when = r.finished ? new Date(r.finished * 1000).toLocaleString() : "";
   $("scStatus").textContent = r.running ? `Scanning: ${r.phase}…` : r.phase === "done" ? `Done${when ? " " + when : ""}.` : "";
@@ -568,7 +603,7 @@ function renderScan(r) {
     out.push(...scanTable("Home network", ["Address", "What it is", "Protocol", "Maker"],
       hosts.map((h) => [[h.ip, h.mac ? el("div", {}, el("small", { text: h.mac })) : null],
         [h.name ? el("b", { text: h.name }) : null, h.name ? el("br") : null, h.kind],
-        h.protocol, h.vendor || "—"]), errs.network || "Nothing found."));
+        plugCell(h), h.vendor || "—"]), errs.network || "Nothing found."));
   }
   if (wifi.length || errs.wifi) {
     out.push(...scanTable("Nearby Wi-Fi networks", ["Network", "Signal", "Channel", "Security", "Maker"],
@@ -592,7 +627,7 @@ async function pollScan() {
     if (r.running && $("scanDlg").classList.contains("show")) scanTimer = setTimeout(pollScan, 2000);
   } catch (e) { $("scStatus").textContent = `Scan: ${e.message}`; }
 }
-$("btnScan").addEventListener("click", () => { $("scanDlg").classList.add("show"); pollScan(); });
+$("btnScan").addEventListener("click", () => { $("scanDlg").classList.add("show"); loadPlugs(); pollScan(); });
 $("scClose").addEventListener("click", () => { clearTimeout(scanTimer); $("scanDlg").classList.remove("show"); });
 $("scStart").addEventListener("click", async () => {
   const body = { network: $("scNet").checked, wifi: $("scWifi").checked, bluetooth: $("scBle").checked };

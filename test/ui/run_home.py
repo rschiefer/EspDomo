@@ -327,7 +327,7 @@ def main():
                  "wifi": [{"ssid": "Home", "bssid": "02:00:00:00:00:01", "rssi": -40, "channel": 6, "security": "WPA2", "connected": True},
                           {"ssid": "", "bssid": "02:00:00:00:00:02", "rssi": -80, "channel": 1, "security": "open"}],
                  "bluetooth": [], "errors": {"bluetooth": "Bluetooth would not start (3)"}}
-    ctx.eval(f'__api["/api/scan"] = {json.dumps(scan_run)}; document.getElementById("btnScan").click()')
+    ctx.eval(f'__api["/api/scan"] = {json.dumps(scan_run)}; __api["/api/kasa"] = {{plugs: []}}; document.getElementById("btnScan").click()')
     settle()
     check(ctx.eval('document.getElementById("scanDlg").classList.contains("show")'), "Scan opens its dialog")
     check("finding devices" in ctx.eval('document.getElementById("scStatus").textContent'), "shows the running phase")
@@ -345,6 +345,22 @@ def main():
     check("Home network (1)" in res and "Lamp" in res and "TP-Link Kasa device" in res and "Wi-Fi (Kasa local)" in res, f"network table ({res[:160]})")
     check("Nearby Wi-Fi networks (2)" in res and "this hub" in res and "hidden" in res and "strong" in res and "weak" in res, "Wi-Fi table")
     check("Bluetooth would not start" in res, "Bluetooth error shown")
+    # a Kasa plug found by the scan: Add puts it in EspDomo
+    ctx.eval('__api["/api/kasa"] = {plugs: [{id: "kasa_1", name: "", alias: "Lamp", host: "192.168.1.21", online: true, model: "HS100(US)"}]}')
+    ctx.eval('__find(document.getElementById("scResults"), (e) => e.tagName === "BUTTON" && e.textContent === "Add")[0].click()')
+    settle()
+    p = [x for x in posts() if x["path"] == "/api/kasa"]
+    check(p and p[0]["body"] == {"host": "192.168.1.21"}, f"Add plug -> {p}")
+    for _ in range(4):
+        settle()
+    res = ctx.eval('document.getElementById("scResults").textContent')
+    plugs = ctx.eval('document.getElementById("scPlugs").textContent')
+    check("in EspDomo" in res and "Lamp" in plugs and "HS100(US)" in plugs, f"plug shown as added ({plugs})")
+    ctx.eval('globalThis.confirm = () => true; __find(document.getElementById("scPlugs"), (e) => e.tagName === "BUTTON" && e.textContent === "Remove")[0].click()')
+    for _ in range(4):
+        settle()
+    p = posts()
+    check(any(x["path"] == "/api/kasa/kasa_1/delete" for x in p), f"Remove plug -> {p}")
     check(ctx.eval('document.getElementById("scStatus").textContent').startswith("Done"), "done status")
     ctx.eval('document.getElementById("scClose").click()')
     check(errors() == [], "no errors in scan")

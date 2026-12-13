@@ -356,6 +356,26 @@ that turns off 30 s after the last event. The camera must already have a
 motion event that notifies (Vera sets one up). After a restart the hub checks
 the address and fixes it if its own IP changed.
 
+### Kasa plugs (Home → Scan → Add)
+
+TP-Link Kasa Wi-Fi plugs and switches (HS100, HS103, HS105, HS110, KP115,
+HS200 …) are a third provider, controlled on the home network with no cloud
+account: JSON over TCP port 9999 (the Kasa local protocol). Run a scan and
+press **Add** next to a "TP-Link Kasa device"; the hub checks that a plug
+answers there and takes its name. Each plug is a switch (device `kasa_<n>`,
+entity `kasa_<n>_switch`); plugs with energy monitoring also get Power (W)
+and Energy (kWh). The `kasa` task reads every plug every 10 s and sends on /
+off as soon as it is asked. They work in rooms, groups, automations, history
+and MQTT like any other switch, and are in the one-file backup. Power strips
+(HS300, KP303) and Kasa bulbs are not handled yet, nor plugs on the newer
+"KLAP" firmware that turned the local protocol off.
+
+```
+GET  /api/kasa                 {"plugs":[{id,name,host,online,alias,model,mac,on,energy,error?}]}
+POST /api/kasa                 {"host","name"?} adds (checks it first); {"id","name"} renames
+POST /api/kasa/{id}/delete
+```
+
 ### Scan (Home → Scan)
 
 Finds what is around the hub and guesses what each thing is and how it talks:

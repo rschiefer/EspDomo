@@ -3,6 +3,7 @@
 #include "fullbackup.h"
 #include "hub_registry.h"
 #include "cam.h"
+#include "kasa.h"
 #include "hub_group.h"
 #include "hub_auto.h"
 
@@ -55,6 +56,7 @@ static void export_fn(zw_ctrl_t *c, void *arg)
     cJSON_AddItemToObject(p, "hub", cJSON_Duplicate(hub_registry_root(zw_driver_registry()), true));
     cJSON_AddItemToObject(p, "automations", cJSON_Duplicate(hub_auto_list(zw_driver_autos()), true));
     cJSON_AddItemToObject(p, "cameras", cam_backup_json());
+    cJSON_AddItemToObject(p, "kasa", kasa_backup_json());
     cJSON_AddItemToObject(p, "groups", cJSON_Duplicate(hub_group_list(zw_driver_groups()), true));
     e->out = cJSON_PrintUnformatted(doc);
     cJSON_Delete(doc);
@@ -220,6 +222,8 @@ int fullbackup_restore(char *json, char *msg, size_t msg_len)
         apply_mqtt(platform);
         const cJSON *cams = cJSON_GetObjectItemCaseSensitive(platform, "cameras");
         if (cJSON_IsArray(cams) && !cam_restore_json(cams)) ESP_LOGW(TAG, "cameras not restored");
+        const cJSON *plugs = cJSON_GetObjectItemCaseSensitive(platform, "kasa");
+        if (cJSON_IsArray(plugs) && !kasa_restore_json(plugs)) ESP_LOGW(TAG, "plugs not restored");
         cJSON_Delete(platform);
     }
     snprintf(msg, msg_len, "ok");
