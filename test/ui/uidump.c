@@ -149,6 +149,7 @@ int main(void)
     ml_bulb_t *mb = ml_add(&MESH, uuid, 5, 1, "Colour bulb");
     mb->feat = ML_FEAT_ONOFF | ML_FEAT_LIGHTNESS | ML_FEAT_HSL | ML_FEAT_CTL;
     mb->configured = true;
+    mb->cid = 0x08B4;
     mb->mode = 'h';
     ml_got_hsl(mb, 65535, 0, 65535);
     cJSON *all = cJSON_CreateObject();

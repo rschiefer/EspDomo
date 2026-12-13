@@ -1,4 +1,5 @@
 #include <ctype.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "zw_internal.h"
@@ -170,6 +171,24 @@ const char *zw_manufacturer_name(uint16_t id)
     case 0x0371: return "Aeotec";
     default: return NULL;
     }
+}
+
+/* Product names for a few devices, NULL when not known. Aeotec (Aeon Labs) Gen5 devices use
+ * the ZW catalogue number as their product id, so ZW089 is product id 89 (0x0059). */
+const char *zw_product_name(uint16_t manufacturer_id, uint16_t product_id, char *buf, size_t len)
+{
+    if (manufacturer_id != 0x0086 || !product_id || product_id > 999) return NULL;
+    static const struct { uint16_t id; const char *name; } aeotec[] = {
+        {80, "Siren Gen5"},
+        {89, "Recessed Door Sensor Gen5"},
+        {100, "MultiSensor 6"},
+    };
+    const char *name = NULL;
+    for (size_t i = 0; i < sizeof(aeotec) / sizeof(aeotec[0]); i++)
+        if (aeotec[i].id == product_id) name = aeotec[i].name;
+    if (name) snprintf(buf, len, "%s (ZW%03u)", name, product_id);
+    else snprintf(buf, len, "ZW%03u", product_id);
+    return buf;
 }
 
 bool zw_tz_valid(const char *tz)

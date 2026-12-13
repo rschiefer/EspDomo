@@ -48,6 +48,7 @@ h2.room:first-child { margin-top: 0; }
 .tile .name { font-weight: 600; cursor: pointer; flex: 1; }
 .tile .name:hover { color: var(--accent); }
 .tile .dev { color: var(--muted); font-size: 12px; }
+.tile .make { font-size: 11px; }
 .tile .state { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .tile .state small { font-size: 13px; color: var(--muted); font-weight: 500; }
 .tile .row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
@@ -548,13 +549,23 @@ function controls(e) {
   }
 }
 
+/* "Sengled · Colour bulb": only for devices that name their maker (not groups or phones) */
+function makeModel(d) {
+  if (!d || !d.manufacturer) return "";
+  const model = d.model || "";
+  /* a model that already starts with the maker's name stands alone */
+  if (model.toLowerCase().startsWith(d.manufacturer.toLowerCase())) return model;
+  return [d.manufacturer, model].filter(Boolean).join(" · ");
+}
+
 function tile(e, dev) {
   const t = el("div", { class: e.domain === "camera" ? "tile cam" : "tile" });
   if (isOn(e)) t.classList.add("on");
   if (e.state === "unavailable") t.classList.add("dim");
   const name = el("span", { class: "name", text: e.name, title: "Settings", onclick: () => openEntity(e, dev) });
-  t.append(el("div", { class: "head" }, el("span", { class: "icon", text: icon(e) }), el("div", { style: "flex:1" }, name,
-    dev.name && dev.name !== e.name ? el("div", { class: "dev", text: dev.name }) : null),
+  t.append(el("div", { class: "head" }, el("span", { class: "icon", text: icon(e) }), el("div", { style: "flex:1;min-width:0" }, name,
+    dev.name && dev.name !== e.name ? el("div", { class: "dev", text: dev.name }) : null,
+    makeModel(dev) ? el("div", { class: "dev make", text: makeModel(dev) }) : null),
     e.hidden ? el("span", { class: "badge", text: "hidden" }) : null));
   for (const c of controls(e)) t.append(c);
   return t;

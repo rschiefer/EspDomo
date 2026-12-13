@@ -227,7 +227,8 @@ TEST(meshlight_replies_and_state)
     CHECK_EQ(ml_device(&l, 0, &d, e, 2), 1);
     CHECK_STR(e[0].unique_id, "mesh_1_light");
     CHECK_STR(e[0].domain, "light");
-    CHECK(strstr(d.model, "1234") != NULL);
+    CHECK(strstr(d.manufacturer, "1234") != NULL); /* unknown maker: its company id */
+    CHECK_STR(d.model, "Colour bulb (Bluetooth Mesh)");
     CHECK_EQ(ml_device(&l, 1, &d, e, 2), -1);
 }
 
@@ -244,4 +245,13 @@ TEST(meshlight_conversions)
     CHECK(h == 180);
     ml_rgb_to_hs(255, 255, 255, &h, &s);
     CHECK(s == 0);
+}
+
+TEST(meshlight_maker_and_kind)
+{
+    CHECK_STR(ml_company_name(0x08B4), "Sengled");
+    CHECK(ml_company_name(0x1234) == NULL);
+    CHECK_STR(ml_kind(ML_FEAT_ONOFF | ML_FEAT_LIGHTNESS | ML_FEAT_HSL | ML_FEAT_CTL), "Colour bulb (Bluetooth Mesh)");
+    CHECK_STR(ml_kind(ML_FEAT_ONOFF | ML_FEAT_LIGHTNESS | ML_FEAT_CTL), "Tunable white bulb (Bluetooth Mesh)");
+    CHECK_STR(ml_kind(ML_FEAT_ONOFF), "Light (Bluetooth Mesh)");
 }

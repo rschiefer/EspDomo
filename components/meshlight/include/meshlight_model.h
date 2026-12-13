@@ -131,6 +131,11 @@ int ml_device(void *list, int i, hub_device_t *dev, hub_entity_t *entities, int 
 bool ml_state(void *list, const char *unique_id, char *state, size_t len, struct cJSON *attrs);
 hub_result_t ml_service(void *list, const char *unique_id, const char *service, const struct cJSON *data);
 
+/* Maker by Bluetooth SIG company id, NULL if not known. */
+const char *ml_company_name(uint16_t cid);
+/* "Colour bulb (Bluetooth Mesh)" etc. from ML_FEAT_* */
+const char *ml_kind(uint8_t feat);
+
 #ifdef __cplusplus
 }
 #endif

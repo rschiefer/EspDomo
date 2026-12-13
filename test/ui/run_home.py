@@ -86,6 +86,12 @@ def main():
     check(p and p[0]["body"] == {"entity_id": "mesh_1_light", "color_temp_kelvin": 3000}, f"white warmth -> {p}")
     check(ctx.eval(f'__find({tile("Dimmer")}, (e) => e.attrs.type === "color").length') == 0, "no colour on a plain dimmer")
 
+    # maker and model under the name, only for devices that name a maker
+    def make(name):
+        return ctx.eval(f'(__find({tile(name)}, (e) => e.className === "dev make")[0] || {{}}).textContent || ""')
+    check(make("Colour bulb") == "Sengled · Colour bulb (Bluetooth Mesh)", f"bulb maker and model ({make('Colour bulb')!r})")
+    check(make("Switch").startswith("0x") or " · " in make("Switch"), f"Z-Wave maker and model ({make('Switch')!r})")
+
     # siren with sounds: the chosen sound and volume go with turn_on
     ctx.eval(f'(() => {{ const t = {tile("Siren")}; const s = __find(t, (e) => e.tagName === "SELECT");'
              f' s[0].value = "4"; s[1].value = "0.33"; const i = __find(t, (e) => e.attrs.type === "checkbox")[0];'

@@ -487,6 +487,8 @@ const char *zw_incl_result_str(zw_incl_result_t r);
 const char *zw_cc_name(uint8_t cc);
 /* Common manufacturers by Z-Wave manufacturer id, NULL if not in the table. */
 const char *zw_manufacturer_name(uint16_t id);
+/* Product name ("Siren Gen5 (ZW080)") written to buf, or NULL if not known. */
+const char *zw_product_name(uint16_t manufacturer_id, uint16_t product_id, char *buf, size_t len);
 const char *zw_region_str(uint8_t region);
 const char *zw_interview_stage_str(uint8_t stage);
 /* A POSIX TZ string newlib's tzset accepts (zone name, then a UTC offset): IANA names like

@@ -124,8 +124,9 @@ static cJSON *entity_base(const zw_ctrl_t *c, const char *prefix, const zw_node_
     snprintf(buf, sizeof(buf), "0x%04x", n->info.manufacturer_id);
     const char *mname = zw_manufacturer_name(n->info.manufacturer_id);
     cJSON_AddStringToObject(dev, "manufacturer", mname ? mname : buf);
-    snprintf(buf, sizeof(buf), "%s 0x%04x/0x%04x", zw_generic_class_name(n->info.generic), n->info.product_type,
-             n->info.product_id);
+    if (!zw_product_name(n->info.manufacturer_id, n->info.product_id, buf, sizeof(buf)))
+        snprintf(buf, sizeof(buf), "%s 0x%04x/0x%04x", zw_generic_class_name(n->info.generic), n->info.product_type,
+                 n->info.product_id);
     cJSON_AddStringToObject(dev, "model", buf);
     snprintf(buf, sizeof(buf), "%u.%u", n->info.app_major, n->info.app_minor);
     cJSON_AddStringToObject(dev, "sw_version", buf);

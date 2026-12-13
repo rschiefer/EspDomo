@@ -1150,3 +1150,13 @@ TEST(api_hub_history_routes)
     hub_history_free(&hist);
     h_deinit(h);
 }
+
+TEST(zwave_product_names)
+{
+    char b[48];
+    CHECK_STR(zw_product_name(0x0086, 0x0059, b, sizeof(b)), "Recessed Door Sensor Gen5 (ZW089)");
+    CHECK_STR(zw_product_name(0x0086, 0x0050, b, sizeof(b)), "Siren Gen5 (ZW080)");
+    CHECK_STR(zw_product_name(0x0086, 0x0070, b, sizeof(b)), "ZW112");
+    CHECK(zw_product_name(0x027A, 0x0059, b, sizeof(b)) == NULL);
+    CHECK(zw_product_name(0x0086, 0, b, sizeof(b)) == NULL);
+}

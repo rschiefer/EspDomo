@@ -387,6 +387,24 @@ void ml_rgb_to_hs(int r, int g, int b, double *h, double *s)
 
 /* ---- provider ---- */
 
+/* Bluetooth SIG company ids of mesh light makers, NULL if not in the table. */
+const char *ml_company_name(uint16_t cid)
+{
+    switch (cid) {
+    case 0x08B4: return "Sengled";
+    default: return NULL;
+    }
+}
+
+/* what kind of light, from the models it has */
+const char *ml_kind(uint8_t feat)
+{
+    if (feat & ML_FEAT_HSL) return "Colour bulb (Bluetooth Mesh)";
+    if (feat & ML_FEAT_CTL) return "Tunable white bulb (Bluetooth Mesh)";
+    if (feat & ML_FEAT_LIGHTNESS) return "Dimmable bulb (Bluetooth Mesh)";
+    return "Light (Bluetooth Mesh)";
+}
+
 int ml_device_count(void *list) { return ((ml_list_t *)list)->count; }
 
 int ml_device(void *list, int i, hub_device_t *dev, hub_entity_t *ents, int max)
@@ -397,8 +415,10 @@ int ml_device(void *list, int i, hub_device_t *dev, hub_entity_t *ents, int max)
     memset(dev, 0, sizeof(*dev));
     copy(dev->id, sizeof(dev->id), b->id);
     copy(dev->name, sizeof(dev->name), b->name);
-    copy(dev->manufacturer, sizeof(dev->manufacturer), "Bluetooth Mesh");
-    snprintf(dev->model, sizeof(dev->model), "Light (company %04X, product %04X)", b->cid, b->pid);
+    const char *maker = ml_company_name(b->cid);
+    if (maker) copy(dev->manufacturer, sizeof(dev->manufacturer), maker);
+    else if (b->configured) snprintf(dev->manufacturer, sizeof(dev->manufacturer), "Company 0x%04X", b->cid);
+    copy(dev->model, sizeof(dev->model), ml_kind(b->feat));
     if (max < 1) return 0;
     hub_entity_t *e = &ents[0];
     memset(e, 0, sizeof(*e));

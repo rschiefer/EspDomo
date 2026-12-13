@@ -222,8 +222,12 @@ void zw_entity_device(const zw_ctrl_t *c, const zw_node_t *n, hub_device_t *d)
     const char *m = zw_manufacturer_name(n->info.manufacturer_id);
     if (m) copy(d->manufacturer, sizeof(d->manufacturer), m);
     else snprintf(d->manufacturer, sizeof(d->manufacturer), "0x%04x", n->info.manufacturer_id);
-    snprintf(d->model, sizeof(d->model), "%s 0x%04x/0x%04x", zw_generic_class_name(n->info.generic),
-             n->info.product_type, n->info.product_id);
+    char prod[48];
+    if (zw_product_name(n->info.manufacturer_id, n->info.product_id, prod, sizeof(prod)))
+        copy(d->model, sizeof(d->model), prod);
+    else
+        snprintf(d->model, sizeof(d->model), "%s 0x%04x/0x%04x", zw_generic_class_name(n->info.generic),
+                 n->info.product_type, n->info.product_id);
     snprintf(d->sw_version, sizeof(d->sw_version), "%u.%u", n->info.app_major, n->info.app_minor);
     copy(d->area, sizeof(d->area), n->info.location);
     dev_id(c, 0, d->via_device, sizeof(d->via_device));
@@ -234,8 +238,9 @@ void zw_entity_gateway_device(const zw_ctrl_t *c, hub_device_t *d)
     memset(d, 0, sizeof(*d));
     dev_id(c, 0, d->id, sizeof(d->id));
     copy(d->name, sizeof(d->name), "Z-Wave controller");
-    copy(d->manufacturer, sizeof(d->manufacturer), "EspDomo");
-    snprintf(d->model, sizeof(d->model), "Serial API stick (%s)", c->info.version[0] ? c->info.version : "?");
+    const char *m = c->info.manufacturer_id ? zw_manufacturer_name(c->info.manufacturer_id) : NULL;
+    copy(d->manufacturer, sizeof(d->manufacturer), m ? m : "");
+    snprintf(d->model, sizeof(d->model), "USB stick (%s)", c->info.version[0] ? c->info.version : "Z-Wave");
 }
 
 typedef struct {
