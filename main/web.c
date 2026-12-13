@@ -8,6 +8,8 @@
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "lwip/sockets.h"
+#include <time.h>
 #include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
@@ -309,6 +311,102 @@ static esp_err_t notify_handler(httpd_req_t *req)
     return err;
 }
 
+/* ---- who asks for pages the hub doesn't have (other devices probing for cameras, routers...) ---- */
+
+typedef struct {
+    char ip[40];
+    char ua[96];
+    char path[64]; /* the first one asked for */
+    char last[64]; /* the latest */
+    uint32_t count;
+    int64_t first, seen;
+} probe_t;
+#define PROBE_SLOTS 16
+static probe_t s_probes[PROBE_SLOTS];
+static portMUX_TYPE s_probe_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static void peer_ip(httpd_req_t *req, char *out, size_t len)
+{
+    struct sockaddr_storage a;
+    socklen_t al = sizeof(a);
+    snprintf(out, len, "?");
+    if (getpeername(httpd_req_to_sockfd(req), (struct sockaddr *)&a, &al) != 0) return;
+    if (a.ss_family == AF_INET) {
+        inet_ntop(AF_INET, &((struct sockaddr_in *)&a)->sin_addr, out, len);
+    } else if (a.ss_family == AF_INET6) {
+        struct sockaddr_in6 *a6 = (struct sockaddr_in6 *)&a;
+        const uint8_t *b = (const uint8_t *)&a6->sin6_addr;
+        static const uint8_t v4map[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+        if (!memcmp(b, v4map, 12)) snprintf(out, len, "%u.%u.%u.%u", b[12], b[13], b[14], b[15]);
+        else inet_ntop(AF_INET6, &a6->sin6_addr, out, len);
+    }
+}
+
+static esp_err_t not_found(httpd_req_t *req, httpd_err_code_t code)
+{
+    (void)code;
+    char ip[40], ua[96] = "";
+    peer_ip(req, ip, sizeof(ip));
+    httpd_req_get_hdr_value_str(req, "User-Agent", ua, sizeof(ua));
+    const char *m = http_method_str(req->method);
+    int64_t now = (int64_t)time(NULL);
+    bool fresh = false;
+    portENTER_CRITICAL(&s_probe_mux);
+    probe_t *p = NULL, *slot = NULL;
+    for (size_t i = 0; i < PROBE_SLOTS; i++) {
+        probe_t *x = &s_probes[i];
+        if (x->count && !strcmp(x->ip, ip) && !strcmp(x->ua, ua)) p = x;
+        /* a free slot, else the one heard from longest ago */
+        if (!slot || (slot->count && (!x->count || x->seen < slot->seen))) slot = x;
+    }
+    if (!p) {
+        p = slot;
+        memset(p, 0, sizeof(*p));
+        snprintf(p->ip, sizeof(p->ip), "%s", ip);
+        snprintf(p->ua, sizeof(p->ua), "%s", ua);
+        snprintf(p->path, sizeof(p->path), "%.7s %.55s", m, req->uri);
+        p->first = now;
+        fresh = true;
+    }
+    p->count++;
+    p->seen = now;
+    snprintf(p->last, sizeof(p->last), "%.7s %.55s", m, req->uri);
+    portEXIT_CRITICAL(&s_probe_mux);
+    /* one line per new asker, not per request (some ask hundreds of times) */
+    if (fresh) ESP_LOGW("probe", "%s asks for %s %s (User-Agent: %s)", ip, m, req->uri, ua[0] ? ua : "none");
+    httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Not found");
+    return ESP_FAIL; /* close the connection */
+}
+
+/* {"probes":[{ip,user_agent,first_path,last_path,count,first,seen}]} most recent first */
+static char *probes_json(void)
+{
+    static probe_t copy[PROBE_SLOTS];
+    portENTER_CRITICAL(&s_probe_mux);
+    memcpy(copy, s_probes, sizeof(copy));
+    portEXIT_CRITICAL(&s_probe_mux);
+    cJSON *o = cJSON_CreateObject(), *arr = cJSON_AddArrayToObject(o, "probes");
+    for (;;) {
+        probe_t *b = NULL;
+        for (size_t i = 0; i < PROBE_SLOTS; i++)
+            if (copy[i].count && (!b || copy[i].seen > b->seen)) b = &copy[i];
+        if (!b) break;
+        cJSON *x = cJSON_CreateObject();
+        cJSON_AddStringToObject(x, "ip", b->ip);
+        cJSON_AddStringToObject(x, "user_agent", b->ua);
+        cJSON_AddStringToObject(x, "first_path", b->path);
+        cJSON_AddStringToObject(x, "last_path", b->last);
+        cJSON_AddNumberToObject(x, "count", b->count);
+        cJSON_AddNumberToObject(x, "first", (double)b->first);
+        cJSON_AddNumberToObject(x, "seen", (double)b->seen);
+        cJSON_AddItemToArray(arr, x);
+        b->count = 0;
+    }
+    char *s = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    return s;
+}
+
 /* /api/diag...: the System page (diag.c); coredump.elf is the crash report as a file */
 static esp_err_t diag_handler(httpd_req_t *req)
 {
@@ -336,6 +434,12 @@ static esp_err_t diag_handler(httpd_req_t *req)
         }
         free(buf);
         if (err == ESP_OK) err = httpd_resp_send_chunk(req, NULL, 0);
+        return err;
+    }
+    if (req->method == HTTP_GET && !strcmp(path, "/api/diag/probes")) {
+        char *j = probes_json();
+        esp_err_t err = json_reply(req, "200 OK", j ? j : "{\"probes\":[]}");
+        cJSON_free(j);
         return err;
     }
     /* no body needed: drain whatever came */
@@ -794,6 +898,7 @@ esp_err_t web_start(void)
         {.uri = "/api/*", .method = HTTP_POST, .handler = api_handler},
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(srv, &uris[i]);
+    httpd_register_err_handler(srv, HTTPD_404_NOT_FOUND, not_found);
     ESP_LOGI(TAG, "web server on port 80%s", s_auth[0] ? " (password protected)" : "");
     return ESP_OK;
 }

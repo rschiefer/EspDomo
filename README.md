@@ -329,6 +329,8 @@ GET  /api/diag/log?since=N            {"seq":N,"lines":[[seq, unix time or 0, "I
 GET  /api/diag/coredump               {"present",task,pc,backtrace:[...],exc_cause?,app_sha}
 GET  /api/diag/coredump.elf           the crash report file
 POST /api/diag/coredump/erase
+GET  /api/diag/probes                 {"probes":[{ip,user_agent,first_path,last_path,count,first,seen}]}: other devices
+                                       asking for pages the hub does not have (camera/router scanners)
 ```
 
 ### Batteries and attention
