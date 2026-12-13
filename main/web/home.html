@@ -54,6 +54,16 @@ header .addbtn .count.show { display: inline-block; }
 .addcard { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line);
   border-radius: 10px; margin: 8px 0; flex-wrap: wrap; }
 .addcard.new { border-color: var(--ok); }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.tabs .seg { font-size: 13px; padding: 5px 12px; }
+.stab { display: none; flex-direction: column; gap: 10px; }
+.stab.on { display: flex; }
+.stab h4 { margin: 6px 0 0; font-size: 14px; }
+.stab p { margin: 0; }
+.addcard.link { cursor: pointer; }
+.addcard .go { color: var(--muted); font-size: 20px; }
+.addcard .what .on { color: var(--ok); }
+.addcard .what .off { color: var(--muted); }
 .addcard .ic { font-size: 24px; width: 30px; text-align: center; }
 .addcard .what { flex: 1; min-width: 180px; }
 .addcard .what b { display: block; }
@@ -127,7 +137,7 @@ details#edSettings summary { cursor: pointer; font-weight: 600; margin-bottom: 6
 .panel h3 { margin: 0; font-size: 17px; }
 .panel label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .panel label.chk { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 14px; }
-.panel input[type=text], .panel select { font: inherit; padding: 6px 8px; border: 1px solid var(--line);
+.panel input[type=text], .panel input[type=password], .panel select { font: inherit; padding: 6px 8px; border: 1px solid var(--line);
          border-radius: 8px; background: var(--bg); color: var(--text); }
 .panel .actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .panel .sep { border-top: 1px solid var(--line); padding-top: 10px; font-weight: 600; font-size: 14px; }
@@ -261,7 +271,7 @@ header label.top { color: #D5DEE8; }
     <button id="btnCams">Cameras</button>
     <button id="btnScan">Scan the network</button>
     <button id="btnSystem">System</button>
-    <a class="btn" href="/zwave" id="linkZwave">Z-Wave and settings</a>
+    <button id="btnSettings">Settings</button>
     <label class="top"><input type="checkbox" id="showHidden"> Show hidden</label>
   </div>
 </header>
@@ -428,6 +438,83 @@ header label.top { color: #D5DEE8; }
       <label class="chk" style="margin:0"><input type="checkbox" id="sysLogWarn"> Warnings and errors only</label></div>
     <pre class="syslog" id="sysLog"></pre>
     <div class="actions"><button id="systemClose">Close</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="settingsDlg">
+  <div class="panel wide">
+    <h3>Settings</h3>
+    <div class="tabs" id="setTabs">
+      <button class="seg on" id="tabGeneral" data-tab="General">General</button>
+      <button class="seg" id="tabWifi" data-tab="Wifi">Wi-Fi</button>
+      <button class="seg" id="tabRemote" data-tab="Remote">Remote access</button>
+      <button class="seg" id="tabMqtt" data-tab="Mqtt">Home Assistant (MQTT)</button>
+      <button class="seg" id="tabProtocols" data-tab="Protocols">Protocols</button>
+    </div>
+
+    <div class="stab on" id="stGeneral">
+      <div class="dev" id="setHub"></div>
+      <h4>Time zone <span class="dev" id="timeState"></span></h4>
+      <label>Zone <select id="tzSel"></select></label>
+      <label>Other (POSIX rule) <input type="text" id="tzCustom" placeholder="e.g. EST5EDT,M3.2.0,M11.1.0" autocomplete="off"></label>
+      <div class="actions"><button class="primary" id="btnTz">Save time zone</button></div>
+      <h4>Location <span class="dev" id="locState"></span></h4>
+      <div class="dev">For sunrise and sunset automations.</div>
+      <label>Latitude <input type="text" id="locLat" inputmode="decimal" placeholder="e.g. 40.71 (north +, south -)" autocomplete="off"></label>
+      <label>Longitude <input type="text" id="locLon" inputmode="decimal" placeholder="e.g. -74.01 (east +, west -)" autocomplete="off"></label>
+      <div class="actions"><button id="btnLocHere">Use this device's location</button><button id="btnLocClear">Forget</button><button class="primary" id="btnLoc">Save location</button></div>
+      <h4>Web password</h4>
+      <div class="dev">Asked for when anyone opens the hub (user "admin"). Empty = no password.</div>
+      <label>Password <input type="password" id="webPass" maxlength="63" autocomplete="new-password"></label>
+      <div class="actions"><button class="primary" id="btnWebPass">Save password</button></div>
+      <h4>Backup</h4>
+      <div class="dev">Everything in one file: the Z-Wave stick's network, devices, names, rooms, automations, cameras, plugs, time zone and MQTT settings (with their passwords: keep the file safe).</div>
+      <div class="actions"><button id="btnFullDownload">Download backup</button></div>
+      <label>Restore from a file <input type="file" id="fullFile" accept=".json,application/json"></label>
+      <div class="actions"><button class="danger" id="btnFullRestore">Restore backup…</button></div>
+      <h4>Firmware update</h4>
+      <label>New firmware (espdomo.bin) <input type="file" id="otaFile" accept=".bin"></label>
+      <div class="actions"><span class="dev" id="otaStatus"></span><button id="btnOta">Upload and install</button></div>
+      <h4>Restart</h4>
+      <div class="actions"><button id="btnSetSystem">System health and log</button><button class="danger" id="btnReboot">Restart the hub</button></div>
+    </div>
+
+    <div class="stab" id="stWifi">
+      <div class="dev" id="wifiNow"></div>
+      <h4>Change network</h4>
+      <div class="dev">The hub restarts and joins the new network. If it can't (wrong password), it opens its own setup Wi-Fi network instead (named "EspDomo-" and 4 letters).</div>
+      <label>Network name <input type="text" id="wifiSsid" autocomplete="off"></label>
+      <label>Password <input type="password" id="wifiPass" autocomplete="new-password"></label>
+      <div class="actions"><button class="primary" id="btnWifi">Save and restart</button></div>
+    </div>
+
+    <div class="stab" id="stRemote">
+      <h4>Tailscale <span class="dev" id="tsState"></span></h4>
+      <p class="dev">Reach the hub from anywhere through your own Tailscale network (tailnet), with no router ports opened.</p>
+      <p id="tsInfo"></p>
+      <label class="chk"><input type="checkbox" id="tsOn"> Join my tailnet</label>
+      <label>Device name <input type="text" id="tsName" placeholder="espdomo" autocomplete="off"></label>
+      <label>Auth key <input type="password" id="tsKey" placeholder="optional: tskey-auth-… (empty: log in with a link)" autocomplete="new-password"></label>
+      <div class="actions"><button id="btnTsLogout">Log out</button><button class="primary" id="btnTs">Save</button></div>
+    </div>
+
+    <div class="stab" id="stMqtt">
+      <h4>MQTT broker <span class="dev" id="mqttState"></span></h4>
+      <p class="dev">Sends Z-Wave devices to Home Assistant (or anything else that speaks MQTT). Empty broker = off.</p>
+      <label>Broker <input type="text" id="mqttUri" placeholder="mqtt://192.168.1.10:1883" autocomplete="off"></label>
+      <label>User <input type="text" id="mqttUser" autocomplete="off"></label>
+      <label>Password <input type="password" id="mqttPass" placeholder="unchanged" autocomplete="new-password"></label>
+      <label>Topic prefix <input type="text" id="mqttPrefix" placeholder="zwave" autocomplete="off"></label>
+      <label class="chk"><input type="checkbox" id="mqttDisc" checked> Home Assistant discovery</label>
+      <div class="actions"><button class="primary" id="btnMqtt">Save MQTT</button></div>
+    </div>
+
+    <div class="stab" id="stProtocols">
+      <div id="protoList"></div>
+      <div id="protoPage"></div>
+    </div>
+
+    <div class="actions"><button id="settingsClose">Close</button></div>
   </div>
 </div>
 
@@ -2488,6 +2575,300 @@ $("sysReboot").addEventListener("click", async () => {
   if (!confirm("Restart the hub? It is back in about 15 seconds.")) return;
   try { await api("POST", "/api/system/reboot"); toast("Restarting…"); } catch (e) { toast(e.message); }
 });
+
+/* ---- Settings: the hub's own (General, Wi-Fi, remote access, MQTT) and one page per protocol ---- */
+
+let setStatus = null, setLoaded = {}, protoOpen = null;
+const TZ_PRESETS = [
+  ["US Eastern", "EST5EDT,M3.2.0,M11.1.0"], ["US Central", "CST6CDT,M3.2.0,M11.1.0"],
+  ["US Mountain", "MST7MDT,M3.2.0,M11.1.0"], ["Arizona", "MST7"], ["US Pacific", "PST8PDT,M3.2.0,M11.1.0"],
+  ["Alaska", "AKST9AKDT,M3.2.0,M11.1.0"], ["Hawaii", "HST10"], ["UK / Ireland", "GMT0BST,M3.5.0/1,M10.5.0"],
+  ["Central Europe", "CET-1CEST,M3.5.0,M10.5.0/3"], ["Eastern Europe", "EET-2EEST,M3.5.0/3,M10.5.0/4"],
+  ["Australia East", "AEST-10AEDT,M10.1.0,M4.1.0/3"], ["UTC", "UTC0"]];
+const TZ_BY_IANA = {
+  "America/New_York": TZ_PRESETS[0][1], "America/Detroit": TZ_PRESETS[0][1], "America/Toronto": TZ_PRESETS[0][1],
+  "America/Indiana/Indianapolis": TZ_PRESETS[0][1], "America/Kentucky/Louisville": TZ_PRESETS[0][1],
+  "America/Chicago": TZ_PRESETS[1][1], "America/Winnipeg": TZ_PRESETS[1][1], "America/Denver": TZ_PRESETS[2][1],
+  "America/Edmonton": TZ_PRESETS[2][1], "America/Boise": TZ_PRESETS[2][1], "America/Phoenix": TZ_PRESETS[3][1],
+  "America/Los_Angeles": TZ_PRESETS[4][1], "America/Vancouver": TZ_PRESETS[4][1], "America/Anchorage": TZ_PRESETS[5][1],
+  "Pacific/Honolulu": TZ_PRESETS[6][1], "Europe/London": TZ_PRESETS[7][1], "Europe/Dublin": TZ_PRESETS[7][1],
+  "Europe/Berlin": TZ_PRESETS[8][1], "Europe/Paris": TZ_PRESETS[8][1], "Europe/Amsterdam": TZ_PRESETS[8][1],
+  "Europe/Madrid": TZ_PRESETS[8][1], "Europe/Rome": TZ_PRESETS[8][1], "Europe/Vienna": TZ_PRESETS[8][1],
+  "Europe/Stockholm": TZ_PRESETS[8][1], "Europe/Warsaw": TZ_PRESETS[8][1], "Europe/Zurich": TZ_PRESETS[8][1],
+  "Europe/Helsinki": TZ_PRESETS[9][1], "Europe/Athens": TZ_PRESETS[9][1], "Australia/Sydney": TZ_PRESETS[10][1],
+  "Australia/Melbourne": TZ_PRESETS[10][1], "UTC": "UTC0" };
+$("tzSel").replaceChildren(...TZ_PRESETS.map(([n, v]) => el("option", { value: v, text: n })), el("option", { value: "custom", text: "Other (type the rule below)" }));
+$("tzSel").addEventListener("change", () => { if ($("tzSel").value !== "custom") $("tzCustom").value = $("tzSel").value; });
+
+/* POST with a toast; true when it worked */
+async function setPost(path, body, okText) {
+  try { await api("POST", path, body); if (okText) toast(okText); return true; }
+  catch (e) { toast(e.message); return false; }
+}
+function setTab(name) {
+  for (const t of SET_TABS) {
+    $("tab" + t).classList.toggle("on", t === name);
+    $("st" + t).classList.toggle("on", t === name);
+  }
+  if (name === "Protocols") renderProtocols();
+}
+const SET_TABS = ["General", "Wifi", "Remote", "Mqtt", "Protocols"];
+for (const t of SET_TABS) $("tab" + t).addEventListener("click", () => setTab(t));
+
+async function loadSettings() {
+  try { setStatus = await api("GET", "/api/status"); } catch (e) { toast(e.message); return; }
+  renderSettings();
+}
+function renderSettings() {
+  const s = (setStatus && setStatus.system) || {}, w = s.wifi || {}, tm = s.time || {}, m = s.mqtt || {}, ts = s.tailscale || {};
+  $("setHub").textContent = `EspDomo ${s.firmware || ""}${s.uptime_s !== undefined ? " · up " + upText(s.uptime_s) : ""}`;
+  /* time zone and location */
+  $("timeState").textContent = tm.synced ? `(now ${tm.local})` : "(clock not set yet: needs internet access)";
+  if (!setLoaded.tz && tm.tz) {
+    setLoaded.tz = true;
+    let tz = tm.tz;
+    if (tz === "UTC0") {
+      const guess = TZ_BY_IANA[(Intl.DateTimeFormat().resolvedOptions() || {}).timeZone || ""];
+      if (guess && guess !== "UTC0") { tz = guess; $("timeState").textContent += " (suggested from this browser: save to use it)"; }
+    }
+    $("tzSel").value = TZ_PRESETS.some((z) => z[1] === tz) ? tz : "custom";
+    $("tzCustom").value = tz;
+  }
+  if (!setLoaded.loc && s.time) {
+    setLoaded.loc = true;
+    $("locLat").value = tm.lat !== undefined ? tm.lat : "";
+    $("locLon").value = tm.lon !== undefined ? tm.lon : "";
+  }
+  $("locState").textContent = tm.lat !== undefined ? "(set)" : "(not set)";
+  /* Wi-Fi */
+  $("wifiNow").textContent = w.connected ? `Connected to “${w.ssid}” · ${w.ip} · signal ${w.rssi} dBm` :
+    w.setup_ap ? `Not on a network: the setup network “${w.setup_ap_ssid}” is open` : "Not connected";
+  if (!$("wifiSsid").value && w.ssid) $("wifiSsid").value = w.ssid;
+  /* MQTT */
+  $("mqttState").textContent = !m.configured ? "(off)" : m.connected ? `(connected · ${m.published} sent)` :
+    m.error ? `(not connected: ${m.error})` : "(not connected)";
+  if (!setLoaded.mqtt && s.mqtt) {
+    setLoaded.mqtt = true;
+    $("mqttUri").value = m.uri || ""; $("mqttUser").value = m.user || "";
+    $("mqttPrefix").value = m.prefix || "zwave"; $("mqttDisc").checked = m.discovery !== false;
+  }
+  /* Tailscale */
+  $("tsState").textContent = !ts.enabled ? "(off)" : `(${ts.state || "off"}${ts.ip ? " · " + ts.ip : ""}${ts.error ? ": " + ts.error : ""})`;
+  const info = $("tsInfo");
+  info.replaceChildren();
+  if (ts.enabled && ts.login_url && /^https:\/\//.test(ts.login_url)) {
+    info.append("One more step: ", el("a", { href: ts.login_url, target: "_blank", rel: "noopener", text: "log in to Tailscale" }),
+      " and approve the hub (once).");
+  } else if (ts.state === "connected") {
+    const peers = (ts.peers || []).filter((p) => p.online);
+    info.textContent = `Open http://${ts.ip}/ from any device on your tailnet.` +
+      (peers.length ? " Online: " + peers.map((p) => p.name + (p.direct ? "" : " (relayed)")).join(", ") : "");
+  }
+  if (!setLoaded.ts && s.tailscale) {
+    setLoaded.ts = true;
+    $("tsOn").checked = !!ts.enabled; $("tsName").value = ts.name || "";
+    if (ts.has_key) $("tsKey").placeholder = "saved (type a new one to replace it)";
+  }
+  if ($("stProtocols").classList.contains("on")) renderProtocols();
+}
+function openSettings(tab) {
+  setLoaded = {};
+  protoOpen = null;
+  protoData = {};
+  $("settingsDlg").classList.add("show");
+  setTab(tab || "General");
+  loadSettings();
+}
+$("btnSettings").addEventListener("click", () => { $("menu").classList.remove("show"); openSettings(); });
+$("settingsClose").addEventListener("click", () => $("settingsDlg").classList.remove("show"));
+$("btnSetSystem").addEventListener("click", () => { $("settingsDlg").classList.remove("show"); $("btnSystem").click(); });
+
+$("btnTz").addEventListener("click", async () => {
+  let tz = $("tzCustom").value.trim();
+  if ($("tzSel").value !== "custom" && !tz) tz = $("tzSel").value;
+  if (!tz) return toast("Pick a time zone");
+  if (TZ_BY_IANA[tz]) tz = TZ_BY_IANA[tz]; /* "Europe/Berlin" -> its POSIX rule (the ESP only understands those) */
+  else if (tz.includes("/") && !/[0-9]/.test(tz)) return toast("Pick a zone from the list, or type a POSIX rule (e.g. CET-1CEST,M3.5.0,M10.5.0/3)");
+  if (await setPost("/api/system/time", { tz }, "Time zone saved")) loadSettings();
+});
+async function saveLocation(lat, lon) {
+  if (await setPost("/api/system/time", { lat, lon }, lat === null ? "Location forgotten" : "Location saved")) {
+    setLoaded.loc = false;
+    loadSettings();
+  }
+}
+$("btnLoc").addEventListener("click", () => {
+  const lat = parseFloat($("locLat").value), lon = parseFloat($("locLon").value);
+  if (!(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) return toast("Latitude is -90..90 and longitude -180..180 (decimal degrees)");
+  saveLocation(Math.round(lat * 1e4) / 1e4, Math.round(lon * 1e4) / 1e4);
+});
+$("btnLocClear").addEventListener("click", () => saveLocation(null, null));
+$("btnLocHere").addEventListener("click", () => {
+  /* browsers only give the location to https pages; the hub is plain http, so this often can't work */
+  if (!navigator.geolocation || !window.isSecureContext)
+    return toast("This browser only shares its location with https pages: type it in (a map app shows it)");
+  navigator.geolocation.getCurrentPosition((p) => {
+    $("locLat").value = p.coords.latitude.toFixed(4);
+    $("locLon").value = p.coords.longitude.toFixed(4);
+    toast("Filled in: press Save location");
+  }, (e) => toast(`No location: ${e.message}`), { timeout: 15000 });
+});
+$("btnWebPass").addEventListener("click", () =>
+  setPost("/api/system/password", { password: $("webPass").value }, $("webPass").value ? "Password set (user: admin)" : "Password removed"));
+$("btnFullDownload").addEventListener("click", async () => {
+  try {
+    const r = await fetch("/api/backup/full");
+    if (!r.ok) throw new Error(((await r.json().catch(() => null)) || {}).error || "HTTP " + r.status);
+    const blob = await r.blob();
+    const m = (r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+    const a = el("a", { href: URL.createObjectURL(blob), download: m ? m[1] : "espdomo-full.json" });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  } catch (e) { toast("Backup failed: " + e.message); }
+});
+$("btnFullRestore").addEventListener("click", async () => {
+  const f = $("fullFile").files[0];
+  if (!f) return toast("Choose a backup file (.json) first");
+  if (!confirm(`Restore everything from ${f.name}?\n\n` +
+               "This REPLACES the Z-Wave stick's network (devices, home ID) with the backup's, and the device names, " +
+               "rooms, automations, time zone and MQTT settings with the file's. The stick must run the same " +
+               "Z-Wave firmware version as the one the backup was taken from. The hub restarts the stick afterwards.")) return;
+  $("btnFullRestore").disabled = true;
+  try {
+    const r = await fetch("/api/backup/full/restore", { method: "POST", headers: { "Content-Type": "application/json" }, body: await f.text() });
+    if (!r.ok) throw new Error(((await r.json().catch(() => null)) || {}).error || "HTTP " + r.status);
+    toast("Restoring…");
+  } catch (e) { toast("Restore failed: " + e.message); }
+  finally { $("btnFullRestore").disabled = false; }
+});
+$("btnOta").addEventListener("click", async () => {
+  const f = $("otaFile").files[0];
+  if (!f) return toast("Choose espdomo.bin first");
+  if (!confirm(`Install ${f.name} (${Math.round(f.size / 1024)} KB)? The hub restarts afterwards.`)) return;
+  $("otaStatus").textContent = "Uploading…";
+  $("btnOta").disabled = true;
+  try {
+    const r = await fetch("/api/system/ota", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f });
+    if (!r.ok) throw new Error(await r.text());
+    $("otaStatus").textContent = "Installed. Restarting…";
+    setTimeout(() => location.reload(), 15000);
+  } catch (e) { $("otaStatus").textContent = "Failed: " + e.message; }
+  finally { $("btnOta").disabled = false; }
+});
+$("btnReboot").addEventListener("click", async () => {
+  if (!confirm("Restart the hub? It is back in about 15 seconds.")) return;
+  setPost("/api/system/reboot", undefined, "Restarting…");
+});
+$("btnWifi").addEventListener("click", () => {
+  const ssid = $("wifiSsid").value.trim(), password = $("wifiPass").value;
+  if (!ssid) return toast("Type the Wi-Fi network's name");
+  /* a wrong password restarts the hub off the network, onto its setup network */
+  if (password.length > 0 && password.length < 8) return toast("Wi-Fi passwords are 8 to 63 characters");
+  if (!password && !confirm(`Save “${ssid}” with no password (an open network)? If the network has a password, ` +
+                            "the hub can't join it after restarting and opens its setup network instead.")) return;
+  if (confirm(`Join “${ssid}” and restart? Afterwards open http://espdomo.local (or the hub's new address).`))
+    setPost("/api/system/wifi", { ssid, password }, "Saved, restarting…");
+});
+$("btnMqtt").addEventListener("click", async () => {
+  const body = { uri: $("mqttUri").value.trim(), user: $("mqttUser").value.trim(),
+                 prefix: $("mqttPrefix").value.trim() || "zwave", discovery: $("mqttDisc").checked };
+  if ($("mqttPass").value) body.password = $("mqttPass").value;
+  if (await setPost("/api/system/mqtt", body, body.uri ? "MQTT saved, connecting…" : "MQTT turned off")) {
+    $("mqttPass").value = "";
+    setTimeout(loadSettings, 1500);
+  }
+});
+$("btnTs").addEventListener("click", async () => {
+  const body = { enabled: $("tsOn").checked, name: $("tsName").value.trim().toLowerCase() };
+  if ($("tsKey").value.trim()) body.auth_key = $("tsKey").value.trim();
+  if (await setPost("/api/system/tailscale", body, body.enabled ? "Tailscale saved, connecting…" : "Tailscale turned off")) {
+    $("tsKey").value = "";
+    setTimeout(loadSettings, 3000);
+  }
+});
+$("btnTsLogout").addEventListener("click", async () => {
+  if (!confirm("Log the hub out of Tailscale? It forgets its tailnet identity; joining again needs a new login.")) return;
+  if (await setPost("/api/system/tailscale", { logout: true }, "Logged out of Tailscale")) {
+    $("tsOn").checked = false;
+    setTimeout(loadSettings, 3000);
+  }
+});
+
+/* Protocols: what each radio or network protocol is doing, and its own settings */
+let protoData = {};
+async function loadProtocols() {
+  const get = (p) => api("GET", p).catch(() => null);
+  const [mesh, kasa, plugs, cams] = await Promise.all([get("/api/mesh"), get("/api/kasa"), get("/api/plugs"), get("/api/cams")]);
+  protoData = { loaded: true, mesh, kasa, plugs, cams };
+  renderProtocols();
+}
+function protoRows(rows) {
+  return el("table", {}, ...rows.map(([k, v]) => el("tr", {}, el("td", { text: k }), el("td", { text: String(v) }))));
+}
+const PROTOCOLS = [
+  { id: "zwave", icon: "📡", name: "Z-Wave", state() {
+      const c = (setStatus || {}).controller;
+      if (!c) return ["Checking…", ""];
+      if (!(setStatus.system || {}).stick_connected && c.state !== "ready") return ["Stick not connected", "off"];
+      return [`${c.nodes || 0} device${c.nodes === 1 ? "" : "s"} · ${c.region_name || ""}`, "on"];
+    }, page() {
+      const c = (setStatus || {}).controller || {};
+      return [el("p", { class: "dev", text: "Z-Wave devices talk to the hub through the USB stick: a mesh network of its own, apart from Wi-Fi." }),
+        protoRows([["State", c.state || "?"], ["Stick", `${c.version || "?"} (firmware ${c.firmware || "?"})`], ["Network (home ID)", c.home_id || "?"],
+          ["Region", c.region_name || "?"], ["Devices", c.nodes || 0]]),
+        el("div", { class: "actions" }, el("button", { text: "Add a Z-Wave device", onclick: () => { $("settingsDlg").classList.remove("show"); $("btnAdd").click(); } }),
+          el("a", { class: "btn primary", href: "/zwave", text: "Z-Wave settings" })),
+        el("p", { class: "dev", text: "Z-Wave settings: the radio region, repairing routes (heal), backing up the stick, removing and re-pairing devices." })];
+    } },
+  { id: "bluetooth", icon: "💡", name: "Bluetooth", state() {
+      const m = protoData.mesh;
+      if (!m) return ["Checking…", ""];
+      const n = (m.lights || []).length;
+      return [`${n} light${n === 1 ? "" : "s"}${m.running ? " · on" : n ? " · off" : ""}`, m.running ? "on" : "off"];
+    }, page() {
+      const m = protoData.mesh || {}, lights = m.lights || [];
+      return [el("p", { class: "dev", text: "Bluetooth Mesh lights (for example Sengled bulbs), and the Bluetooth part of the device scan. Bluetooth is on only while lights are added or used, to save memory." }),
+        protoRows([["Bluetooth Mesh", m.running ? "on" : "off"], ["Lights", lights.length ? lights.map((l) => `${l.name}${l.online === false ? " (not answering)" : ""}`).join(", ") : "none"]]),
+        el("div", { class: "actions" }, el("button", { class: "primary", text: "Add a light", onclick: () => { $("settingsDlg").classList.remove("show"); $("btnAdd").click(); } }))];
+    } },
+  { id: "wifi", icon: "🔌", name: "Wi-Fi devices", state() {
+      const n = ((protoData.kasa || {}).plugs || []).length + ((protoData.plugs || {}).plugs || []).length + ((protoData.cams || {}).cameras || []).length;
+      return protoData.kasa || protoData.plugs || protoData.cams ? [`${n} device${n === 1 ? "" : "s"}`, n ? "on" : "off"] : ["Checking…", ""];
+    }, page() {
+      const k = (protoData.kasa || {}).plugs || [], p = (protoData.plugs || {}).plugs || [], c = (protoData.cams || {}).cameras || [];
+      return [el("p", { class: "dev", text: "Devices on your home Wi-Fi that the hub controls directly, with no cloud account: TP-Link Kasa plugs, Tasmota and Shelly switches, and IP cameras." }),
+        protoRows([["Kasa plugs", k.length], ["Tasmota and Shelly switches", p.length], ["Cameras", c.length]]),
+        el("p", { class: "dev", text: "Tuya / Smart Life plugs need new firmware (Tasmota) first." }),
+        el("div", { class: "actions" }, el("button", { text: "Cameras", onclick: () => { $("settingsDlg").classList.remove("show"); $("btnCams").click(); } }),
+          el("button", { class: "primary", text: "Add a device", onclick: () => { $("settingsDlg").classList.remove("show"); $("btnAdd").click(); } }))];
+    } },
+  { id: "thread", icon: "🧵", name: "Thread", state: () => ["Not available yet", "off"], page() {
+      return [el("p", { text: "Thread is a low-power mesh network used by many Matter devices (sensors, locks, blinds)." }),
+        el("p", { class: "dev", text: "It needs an 802.15.4 radio, which the hub's ESP32-S3 doesn't have. A small ESP32-C6 board added to the hub (planned) brings Thread, and Zigbee too." })];
+    } },
+  { id: "matter", icon: "🔷", name: "Matter", state: () => ["Not available yet", "off"], page() {
+      return [el("p", { text: "Matter is the common smart-home standard: devices work with any brand's hub, over Wi-Fi or Thread." }),
+        el("p", { class: "dev", text: "Planned after Thread. Until then the scan still finds Matter devices waiting to be set up, and lists them under “Found, but not supported yet”." })];
+    } },
+];
+function renderProtocols() {
+  if (!protoData.loaded) { protoData.loaded = true; loadProtocols(); }
+  const open = PROTOCOLS.find((p) => p.id === protoOpen);
+  $("protoList").style.display = open ? "none" : "";
+  $("protoList").replaceChildren(...PROTOCOLS.map((p) => {
+    const [text, cls] = p.state();
+    const card = el("div", { class: "addcard link" }, el("span", { class: "ic", text: p.icon }),
+      el("div", { class: "what" }, el("b", { text: p.name }), el("div", { class: cls, text })), el("span", { class: "go", text: "›" }));
+    card.addEventListener("click", () => { protoOpen = p.id; renderProtocols(); });
+    return card;
+  }));
+  $("protoPage").replaceChildren(...(open ? [
+    el("div", { class: "actions", style: "justify-content:flex-start" }, el("button", { text: "‹ Protocols", onclick: () => { protoOpen = null; renderProtocols(); } })),
+    el("h4", { text: open.name }), ...open.page()] : []));
+}
+if (location.hash === "#settings") openSettings();
 
 /* ---- alarm ---- */
 

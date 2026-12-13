@@ -162,7 +162,6 @@ def main():
 
     used = set(json.loads(ctx.eval("JSON.stringify(Object.keys(__ids))")))
     check(used <= ids, f"all element ids used by the script exist in the HTML {sorted(used - ids)}")
-    check(re.search(r'id="webPass"[^>]*maxlength="63"', html) is not None, "web password limited to 63 characters")
     print(ctx.eval('__dump(document.getElementById("nodes"))'))
     check(errors() == [], "no errors while loading")
     ncards = ctx.eval('__find(document.getElementById("nodes"), (e) => e.className === "card").length')
@@ -623,28 +622,6 @@ def main():
     ctx.eval("0")
     p = posts()
     check(p and p[0]["path"] == "/api/controller/nvm-restore", f"restore -> {p}")
-    # one-file backup: download (error, then a file), restore
-    ctx.eval('document.getElementById("btnFullDownload").click()')
-    for _ in range(3):
-        ctx.eval("0")
-    t = ctx.eval('document.getElementById("toast").textContent')
-    check("Full backup failed: HTTP 404" in t, f"full backup error shown -> {t}")
-    ctx.eval("""__api["/api/backup/full"] = { format: "espdomo-backup" };
-      __headers["/api/backup/full"] = { "content-disposition": 'attachment; filename="espdomo-00c0ffee-full.json"' };
-      Node_.prototype.click = function () { if (this.tagName === "A") __downloads.push(this.attrs.download); this.fire("click"); };
-      document.getElementById("btnFullDownload").click()""")
-    for _ in range(3):
-        ctx.eval("0")
-    dl = ctx.eval("JSON.stringify(__downloads)")
-    check(dl == '["espdomo-00c0ffee-full.json"]', f"full backup downloaded with its name -> {dl}")
-    ctx.eval("""(() => { const $ = (i) => document.getElementById(i);
-      $("fullFile").files = [{ name: "espdomo-full.json", size: 60000, text: async () => '{"format":"espdomo-backup","version":1}' }];
-      $("btnFullRestore").click(); })()""")
-    for _ in range(3):
-        ctx.eval("0")
-    p = posts()
-    check(p and p[0]["path"] == "/api/backup/full/restore" and p[0]["body"].get("format") == "espdomo-backup"
-          and p[0]["ctype"] == "application/json", f"full restore -> {p}")
     for _ in range(3):
         ctx.eval("__runTimers(); 0")
     saved = ctx.eval('document.getElementById("savedBackups").textContent')
@@ -668,39 +645,6 @@ def main():
         ctx.eval("0")
     p = posts()
     check(p and p[0]["path"] == "/api/import" and p[0]["body"]["nodes"][0]["name"] == "X", f"import -> {p}")
-    ctx.eval("""(() => { const $ = (i) => document.getElementById(i);
-      $("mqttUri").value = "mqtt://10.0.0.2:1883"; $("mqttUser").value = "ha"; $("mqttPass").value = "pw";
-      $("btnMqtt").click(); })()""")
-    ctx.eval("0")
-    p = posts()
-    check(p and p[0]["path"] == "/api/system/mqtt" and p[0]["body"] == {"uri": "mqtt://10.0.0.2:1883", "user": "ha",
-          "prefix": "zwave", "discovery": True, "password": "pw"}, f"mqtt settings -> {p}")
-    check("now 2026-12-12 07:30" in ctx.eval('document.getElementById("timeState").textContent'), "clock shown")
-    ctx.eval("""(() => { const $ = (i) => document.getElementById(i);
-      $("tzSel").value = "CST6CDT,M3.2.0,M11.1.0"; $("tzSel").fire("change"); $("btnTz").click(); })()""")
-    ctx.eval("0")
-    p = posts()
-    check(p and p[0]["path"] == "/api/system/time" and p[0]["body"] == {"tz": "CST6CDT,M3.2.0,M11.1.0"}, f"time zone -> {p}")
-    # an IANA name typed in becomes its POSIX rule; unknown ones are refused (the ESP would stay on UTC)
-    ctx.eval('document.getElementById("tzCustom").value = "Europe/Berlin"; document.getElementById("btnTz").click()')
-    ctx.eval("0")
-    p = posts()
-    check(p and p[0]["body"] == {"tz": "CET-1CEST,M3.5.0,M10.5.0/3"}, f"IANA time zone mapped -> {p}")
-    ctx.eval('document.getElementById("tzCustom").value = "Asia/Kolkata"; document.getElementById("btnTz").click()')
-    ctx.eval("0")
-    check(posts() == [] and "POSIX" in ctx.eval('document.getElementById("toast").textContent'), "unknown IANA name refused")
-    # location for sunrise / sunset
-    ctx.eval('document.getElementById("locLat").value = "40.71234"; document.getElementById("locLon").value = "-74.0061"; document.getElementById("btnLoc").click()')
-    ctx.eval("0")
-    p = posts()
-    check(p and p[0]["path"] == "/api/system/time" and p[0]["body"] == {"lat": 40.7123, "lon": -74.0061}, f"location -> {p}")
-    ctx.eval('document.getElementById("locLat").value = "100"; document.getElementById("btnLoc").click()')
-    ctx.eval("0")
-    check(posts() == [] and "Latitude" in ctx.eval('document.getElementById("toast").textContent'), "bad latitude refused")
-    ctx.eval('document.getElementById("btnLocClear").click()')
-    ctx.eval("0")
-    p = posts()
-    check(p and p[0]["body"] == {"lat": None, "lon": None}, f"location forgotten -> {p}")
     # region: unknown (255) never sends the first list entry (Europe)
     ctx.eval('document.activeElement = null; __api["/api/status"].controller.region = 255; refreshStatus()')
     for _ in range(3):
@@ -718,15 +662,6 @@ def main():
     for _ in range(3):
         ctx.eval("0")
     check(str(ctx.eval('document.getElementById("region").value')) == "1", "known region selected")
-    # WiFi: a too-short password would reboot the ESP32 off the network
-    ctx.eval("""(() => { const $ = (i) => document.getElementById(i);
-      $("wifiSsid").value = "Home"; $("wifiPass").value = "abcde"; $("btnWifi").click(); })()""")
-    ctx.eval("0")
-    check(posts() == [], "no WiFi POST for a 5-character password")
-    ctx.eval('document.getElementById("wifiPass").value = "abcdefgh"; document.getElementById("btnWifi").click()')
-    ctx.eval("0")
-    p = posts()
-    check(p and p[0]["path"] == "/api/system/wifi" and p[0]["body"] == {"ssid": "Home", "password": "abcdefgh"}, f"wifi -> {p}")
     # a controller backup is running: Add/Remove wait, and the header says why
     ctx.eval('__api["/api/status"].controller.nvm_backup = { state: "running", op: "backup", size: 65536, read: 1024 }; refreshStatus()')
     for _ in range(3):
@@ -737,40 +672,6 @@ def main():
     for _ in range(3):
         ctx.eval("0")
     check(ctx.eval('document.getElementById("btnInclude").disabled') is False, "add device enabled after the backup")
-    # why MQTT isn't connected, and a failed backup save
-    ctx.eval("""__api["/api/status"].system.mqtt = { configured: true, connected: false, uri: "mqtts://b:8883", prefix: "zwave",
-      error: "can't connect: ESP_ERR_MBEDTLS_SSL_HANDSHAKE_FAILED" }; refreshStatus()""")
-    for _ in range(3):
-        ctx.eval("0")
-    check("SSL_HANDSHAKE" in ctx.eval('document.getElementById("mqttState").textContent'), "mqtt error shown")
-    # Tailscale: a pending login shows the link (https only), a connection shows the address
-    ctx.eval("""__api["/api/status"].system.tailscale = { enabled: true, name: "espdomo", has_key: false,
-      state: "needs login", login_url: "https://login.tailscale.com/a/abc123", peers: [] }; refreshStatus()""")
-    for _ in range(3):
-        ctx.eval("0")
-    links = json.loads(ctx.eval('JSON.stringify(__find(document.getElementById("tsInfo"), (e) => e.tagName === "A").map((e) => e.href))'))
-    check(links == ["https://login.tailscale.com/a/abc123"] and
-          "needs login" in ctx.eval('document.getElementById("tsState").textContent'), f"tailscale login link shown {links}")
-    check(ctx.eval('document.getElementById("tsOn").checked') is True, "tailscale switch loaded")
-    ctx.eval("""__api["/api/status"].system.tailscale.login_url = "javascript:alert(1)"; refreshStatus()""")
-    for _ in range(3):
-        ctx.eval("0")
-    check(ctx.eval('__find(document.getElementById("tsInfo"), (e) => e.tagName === "A").length') == 0, "tailscale non-https link not shown")
-    ctx.eval("""__api["/api/status"].system.tailscale = { enabled: true, name: "espdomo", has_key: true, state: "connected",
-      ip: "100.64.1.2", peers: [{ name: "phone", ip: "100.64.1.3", online: true, direct: false },
-                                { name: "nas", ip: "100.64.1.4", online: false, direct: true }] }; refreshStatus()""")
-    for _ in range(3):
-        ctx.eval("0")
-    info = ctx.eval('document.getElementById("tsInfo").textContent')
-    check("http://100.64.1.2/" in info and "phone (relayed)" in info and "nas" not in info, f"tailscale connected info {info!r}")
-    posts()
-    ctx.eval('document.getElementById("tsName").value = "Hub-1"; document.getElementById("tsKey").value = " tskey-auth-x "; '
-             'document.getElementById("btnTs").click()')
-    for _ in range(3):
-        ctx.eval("0")
-    p = posts()
-    check(p and p[0]["path"] == "/api/system/tailscale" and p[0]["body"] == {"enabled": True, "name": "hub-1", "auth_key": "tskey-auth-x"},
-          f"tailscale save posts settings {p}")
     ctx.eval('__api["/api/backups"].last_error = "saving the automatic backup failed (flash full?)"; refreshSavedBackups()')
     for _ in range(3):
         ctx.eval("0")

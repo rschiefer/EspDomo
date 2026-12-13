@@ -853,6 +853,134 @@ def main():
     check(any(x["path"] == "/api/scan" for x in posts()), "a stale look starts a new scan")
     ctx.eval('document.getElementById("adClose").click()')
     check(errors() == [], "no errors in add device")
+
+    # ---- Settings: General, Wi-Fi, remote access, MQTT, protocols ----
+    ctx.eval('__api["/api/mesh"] = {running: true, lights: [{id: "mesh_1", name: "Lamp", online: true}], found: []};'
+             '__api["/api/kasa"] = {plugs: [{id: "kasa_1"}]}; __api["/api/plugs"] = {plugs: []}; __api["/api/cams"] = {cameras: [{id: "cam_1"}]};'
+             '__api["/api/status"].system.tailscale = {enabled: true, name: "espdomo", has_key: false, state: "needs login",'
+             ' login_url: "https://login.tailscale.com/a/abc123", peers: []};')
+    ctx.eval('document.getElementById("btnMenu").click(); document.getElementById("btnSettings").click()')
+    settle()
+    check(ctx.eval('document.getElementById("settingsDlg").classList.contains("show")'), "Settings opens from the menu")
+    check(not ctx.eval('document.getElementById("menu").classList.contains("show")'), "menu closes")
+    check(ctx.eval('document.getElementById("stGeneral").classList.contains("on")'), "General first")
+    check("now 2026-12-12 07:30" in ctx.eval('document.getElementById("timeState").textContent'), "clock shown")
+    check(ctx.eval('document.getElementById("wifiSsid").value') == "Home", "current Wi-Fi filled in")
+    check("Home" in ctx.eval('document.getElementById("wifiNow").textContent'), "Wi-Fi connection shown")
+    posts()
+    ctx.eval('(() => { const $ = (i) => document.getElementById(i);'
+             ' $("tzSel").value = "CST6CDT,M3.2.0,M11.1.0"; $("tzSel").fire("change"); $("btnTz").click(); })()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/system/time" and p[0]["body"] == {"tz": "CST6CDT,M3.2.0,M11.1.0"}, f"time zone -> {p}")
+    ctx.eval('document.getElementById("tzCustom").value = "Europe/Berlin"; document.getElementById("btnTz").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["body"] == {"tz": "CET-1CEST,M3.5.0,M10.5.0/3"}, f"IANA time zone mapped -> {p}")
+    ctx.eval('document.getElementById("tzCustom").value = "Asia/Kolkata"; document.getElementById("btnTz").click()')
+    settle()
+    check(posts() == [] and "POSIX" in ctx.eval('document.getElementById("toast").textContent'), "unknown IANA name refused")
+    ctx.eval('document.getElementById("locLat").value = "40.71234"; document.getElementById("locLon").value = "-74.0061"; document.getElementById("btnLoc").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/system/time" and p[0]["body"] == {"lat": 40.7123, "lon": -74.0061}, f"location -> {p}")
+    ctx.eval('document.getElementById("locLat").value = "100"; document.getElementById("btnLoc").click()')
+    settle()
+    check(posts() == [] and "Latitude" in ctx.eval('document.getElementById("toast").textContent'), "bad latitude refused")
+    ctx.eval('document.getElementById("btnLocClear").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["body"] == {"lat": None, "lon": None}, f"location forgotten -> {p}")
+    ctx.eval('document.getElementById("webPass").value = "s3cret"; document.getElementById("btnWebPass").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/system/password" and p[0]["body"] == {"password": "s3cret"}, f"web password -> {p}")
+    check(re.search(r'id="webPass"[^>]*maxlength="63"', html) is not None, "web password limited to 63 characters")
+    # one-file backup: download (error, then a file), restore
+    ctx.eval('document.getElementById("btnFullDownload").click()')
+    settle()
+    t = ctx.eval('document.getElementById("toast").textContent')
+    check("Backup failed: HTTP 404" in t, f"backup error shown -> {t}")
+    ctx.eval("""__api["/api/backup/full"] = { format: "espdomo-backup" };
+      __headers["/api/backup/full"] = { "content-disposition": 'attachment; filename="espdomo-00c0ffee-full.json"' };
+      Node_.prototype.click = function () { if (this.tagName === "A") __downloads.push(this.attrs.download); this.fire("click"); };
+      document.getElementById("btnFullDownload").click()""")
+    settle()
+    dl = ctx.eval("JSON.stringify(__downloads)")
+    check(dl == '["espdomo-00c0ffee-full.json"]', f"backup downloaded with its name -> {dl}")
+    ctx.eval("""(() => { const $ = (i) => document.getElementById(i);
+      $("fullFile").files = [{ name: "espdomo-full.json", size: 60000, text: async () => '{"format":"espdomo-backup","version":1}' }];
+      $("btnFullRestore").click(); })()""")
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/backup/full/restore" and p[0]["body"].get("format") == "espdomo-backup"
+          and p[0]["ctype"] == "application/json", f"full restore -> {p}")
+    ctx.eval("""(() => { const $ = (i) => document.getElementById(i);
+      $("otaFile").files = [{ name: "espdomo.bin", size: 2400000 }]; $("btnOta").click(); })()""")
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/system/ota" and p[0]["ctype"] == "application/octet-stream", f"firmware update -> {p}")
+    # Wi-Fi: a too-short password would restart the hub off the network
+    ctx.eval('document.getElementById("tabWifi").click()')
+    check(ctx.eval('document.getElementById("stWifi").classList.contains("on") && !document.getElementById("stGeneral").classList.contains("on")'), "Wi-Fi tab")
+    ctx.eval('document.getElementById("wifiPass").value = "abcde"; document.getElementById("btnWifi").click()')
+    settle()
+    check(posts() == [], "no Wi-Fi POST for a 5-character password")
+    ctx.eval('document.getElementById("wifiPass").value = "abcdefgh"; document.getElementById("btnWifi").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/system/wifi" and p[0]["body"] == {"ssid": "Home", "password": "abcdefgh"}, f"wifi -> {p}")
+    # Tailscale: a pending login shows the link (https only), a connection shows the address
+    ctx.eval('document.getElementById("tabRemote").click()')
+    links = json.loads(ctx.eval('JSON.stringify(__find(document.getElementById("tsInfo"), (e) => e.tagName === "A").map((e) => e.getAttribute("href")))'))
+    check(links == ["https://login.tailscale.com/a/abc123"] and
+          "needs login" in ctx.eval('document.getElementById("tsState").textContent'), f"tailscale login link shown {links}")
+    check(ctx.eval('document.getElementById("tsOn").checked') is True, "tailscale switch loaded")
+    ctx.eval('setStatus.system.tailscale.login_url = "javascript:alert(1)"; renderSettings()')
+    check(ctx.eval('__find(document.getElementById("tsInfo"), (e) => e.tagName === "A").length') == 0, "tailscale non-https link not shown")
+    ctx.eval("""setStatus.system.tailscale = { enabled: true, name: "espdomo", has_key: true, state: "connected",
+      ip: "100.64.1.2", peers: [{ name: "phone", ip: "100.64.1.3", online: true, direct: false },
+                                { name: "nas", ip: "100.64.1.4", online: false, direct: true }] }; renderSettings()""")
+    info = ctx.eval('document.getElementById("tsInfo").textContent')
+    check("http://100.64.1.2/" in info and "phone (relayed)" in info and "nas" not in info, f"tailscale connected info {info!r}")
+    ctx.eval('document.getElementById("tsName").value = "Hub-1"; document.getElementById("tsKey").value = " tskey-auth-x "; '
+             'document.getElementById("btnTs").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/system/tailscale" and p[0]["body"] == {"enabled": True, "name": "hub-1", "auth_key": "tskey-auth-x"},
+          f"tailscale save posts settings {p}")
+    # MQTT
+    ctx.eval('document.getElementById("tabMqtt").click()')
+    ctx.eval("""(() => { const $ = (i) => document.getElementById(i);
+      $("mqttUri").value = "mqtt://10.0.0.2:1883"; $("mqttUser").value = "ha"; $("mqttPass").value = "pw"; $("btnMqtt").click(); })()""")
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/system/mqtt" and p[0]["body"] == {"uri": "mqtt://10.0.0.2:1883", "user": "ha",
+          "prefix": "zwave", "discovery": True, "password": "pw"}, f"mqtt settings -> {p}")
+    ctx.eval('setStatus.system.mqtt = { configured: true, connected: false, error: "can\'t connect: SSL_HANDSHAKE" }; renderSettings()')
+    check("SSL_HANDSHAKE" in ctx.eval('document.getElementById("mqttState").textContent'), "mqtt error shown")
+    # Protocols: one card each, each opens its own page
+    ctx.eval('document.getElementById("tabProtocols").click()')
+    settle()
+    plist = ctx.eval('document.getElementById("protoList").textContent')
+    check(all(w in plist for w in ("Z-Wave", "Bluetooth", "Wi-Fi devices", "Thread", "Matter")), f"protocol list {plist!r}")
+    check("1 light · on" in plist and "2 devices" in plist and "Not available yet" in plist, f"protocol states {plist!r}")
+    card = '(t) => __find(document.getElementById("protoList"), (e) => e.className === "addcard link" && e.textContent.includes(t))[0]'
+    ctx.eval(f'({card})("Z-Wave").click()')
+    page = ctx.eval('document.getElementById("protoPage").textContent')
+    check("Z-Wave settings" in page and "Region" in page, f"Z-Wave page {page!r}")
+    zl = json.loads(ctx.eval('JSON.stringify(__find(document.getElementById("protoPage"), (e) => e.tagName === "A").map((e) => e.getAttribute("href")))'))
+    check(zl == ["/zwave"], f"Z-Wave page links to the Z-Wave settings {zl}")
+    ctx.eval('__find(document.getElementById("protoPage"), (e) => e.tagName === "BUTTON" && e.textContent === "‹ Protocols")[0].click()')
+    check(ctx.eval('document.getElementById("protoPage").textContent') == "", "back to the list")
+    ctx.eval(f'({card})("Thread").click()')
+    check("802.15.4" in ctx.eval('document.getElementById("protoPage").textContent'), "Thread page explains the radio")
+    ctx.eval('__find(document.getElementById("protoPage"), (e) => e.tagName === "BUTTON" && e.textContent === "‹ Protocols")[0].click()')
+    ctx.eval(f'({card})("Wi-Fi devices").click()')
+    check("Kasa plugs1" in ctx.eval('document.getElementById("protoPage").textContent'), "Wi-Fi devices page counts")
+    ctx.eval('document.getElementById("settingsClose").click()')
+    check(not ctx.eval('document.getElementById("settingsDlg").classList.contains("show")'), "Settings closes")
+    check(errors() == [], "no errors in settings")
     sys.exit(1 if failures else 0)
 
 

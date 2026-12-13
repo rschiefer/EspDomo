@@ -48,7 +48,7 @@ Working today (v0.3.0), verified on the real ZST39 unless noted:
 - Network heal (neighbor rediscovery) for one device or the whole network.
   A whole-network heal pauses while a device is added or removed or a
   controller backup runs, then carries on
-- Controller NVM backup: Settings → Back up controller, then Download (40 KB,
+- Controller NVM backup: Z-Wave settings (⚙ on the Z-Wave page) → Back up controller, then Download (40 KB,
   about 6 s, read-only; verified on the ZST39)
 - Settings export/import: device names, rooms and automations as a JSON file
   (these live on the ESP32, not in the stick backup); verified on the board
@@ -56,7 +56,7 @@ Working today (v0.3.0), verified on the real ZST39 unless noted:
   flash (newest 5 per network), and one is made automatically 5 minutes after
   devices are added or removed (held off for 2 minutes after any action in the
   web UI; a save that fails is retried after 30 minutes and shown under
-  Settings → Backup). Listed under Settings → Backup with
+  Z-Wave settings → Backup). Listed under Z-Wave settings → Backup with
   Download / Restore / Delete, this network's backups first, newest first
   (saving, pruning and download verified on the board). Restoring another
   network's backup also drops the old network's automations.
@@ -64,17 +64,17 @@ Working today (v0.3.0), verified on the real ZST39 unless noted:
   are greyed out meanwhile, and the header shows *Backing up controller…*
   If the ESP32 restarts in the middle, the controller start-up turns the
   stick's radio back on (and closes its memory).
-- One-file backup: Settings → Backup → Download full backup gives one JSON file
+- One-file backup: dashboard ☰ More → Settings → General → Download backup gives one JSON file
   with the newest saved stick backup, every device record (so devices need no
   new interview after a restore), names, rooms, automations, the time zone and
   the MQTT settings (including the MQTT password: keep the file private).
-  Restore full backup… writes it to the stick (same Z-Wave firmware version
+  Restore backup… writes it to the stick (same Z-Wave firmware version
   needed) and brings the rest back when the controller restarts, so it also
   rebuilds the hub on a spare ESP32. The download refuses while devices were
   added or removed since the last controller backup. Download and the checks
   that refuse a wrong file were verified on the board; the restore itself is
   tested against the simulator only. WiFi settings are not in the file.
-- NVM restore: Settings → Restore backup… writes a backup back to the stick and
+- NVM restore: Z-Wave settings → Restore backup… writes a backup back to the stick and
   restarts the controller. Tested against the simulator only (it uses the same
   open/close sequence as the verified backup). The backup must come from a
   stick with the same firmware version.
@@ -187,7 +187,7 @@ reboot) opens the setup access point only after 15 minutes without your
 network; until then it just keeps retrying (the serial console can change
 WiFi at any time). Either:
 
-- join that network, open http://192.168.4.1, then Settings → WiFi, **or**
+- join that network, open http://192.168.4.1, then ☰ More → Settings → Wi-Fi, **or**
 - on the serial console (`idf.py -p /dev/ttyACM0 monitor`), type
   `wifi MySSID MyPassword`.
 
@@ -250,11 +250,31 @@ too, since it has the WiFi form.
   and sensor readings
 - Details (⋯): rename, all values, command classes, configuration
   parameters, raw commands, refresh, ping, re-interview
-- Settings (⚙): controller info, RF region, stick restart, WiFi, web
-  password (user `admin`), firmware upload (OTA), reboot. A new firmware is
-  kept once it has run for 60 s, or when you reboot or change WiFi yourself;
-  a crash before then boots the previous firmware again.
+- Z-Wave settings (⚙): controller info, RF region, stick restart, heal, stick
+  backups, names and automations export / import. The hub's own settings are
+  on the dashboard (below).
 - Activity log at the bottom
+
+### Settings (dashboard ☰ More → Settings)
+
+One page for the hub itself, in tabs:
+
+- **General**: time zone, location (for sunrise / sunset), web password, the
+  one-file backup (download / restore), firmware update, restart, and a link
+  to System health. A new firmware is kept once it has run for 60 s, or when
+  you restart or change Wi-Fi yourself; a crash before then boots the
+  previous firmware again.
+- **Wi-Fi**: the current connection, and joining another network (the hub
+  restarts; a wrong password lands on its setup network).
+- **Remote access**: Tailscale (below).
+- **Home Assistant (MQTT)**: the broker (section 5).
+- **Protocols**: a page per protocol with what it is doing: **Z-Wave** (stick,
+  region, devices, and a link to the Z-Wave settings), **Bluetooth** (Mesh
+  lights), **Wi-Fi devices** (Kasa, Tasmota / Shelly, cameras), and
+  **Thread** and **Matter**, not available yet (Thread needs an 802.15.4 radio:
+  an ESP32-C6, planned).
+
+`http://<hub>/#settings` opens it directly.
 
 ### Dashboard (`/`)
 
@@ -291,7 +311,7 @@ a number goes above / below, a button press (Central Scene / Scene
 Activation), a time on chosen weekdays, sunrise / sunset (with an offset of up
 to ±3 h, e.g. "30 min before sunset"). Conditions: a device's state, a number,
 a time window / weekdays, the sun up / down. Sun triggers need the hub's
-location (Z-Wave → Settings → Location, decimal degrees); the automations list
+location (☰ More → Settings → General → Location, decimal degrees); the automations list
 shows today's sunrise and sunset once it is set. Actions: control an entity (on / off / toggle,
 brightness, position, mode, temperature, value, press) or wait. They are kept
 on the device and in the one-file backup. The older Z-Wave rules below still
@@ -703,8 +723,8 @@ values: a rule on *Power W* ignores the voltage reports. Rules run on the ESP32,
 and they're saved per Z-Wave network.
 
 Choose **Trigger: a time of day** for schedules (e.g. *At 07:00 on weekdays
-→ set Kitchen light to 1*). Set your time zone under **Settings → Time
-zone** (a preset, or a POSIX TZ string such as `CET-1CEST,M3.5.0,M10.5.0/3`;
+→ set Kitchen light to 1*). Set your time zone under **☰ More → Settings →
+General → Time zone** (a preset, or a POSIX TZ string such as `CET-1CEST,M3.5.0,M10.5.0/3`;
 names like `Europe/Berlin` are turned into that for the common zones, others
 are refused because the ESP32 would silently stay on UTC). The clock comes from internet time (pool.ntp.org). If the network
 has no internet, opening the web UI lends the device the browser's clock.
@@ -722,11 +742,11 @@ ignores the window and the rule fires. **Run** ignores the window.
 
 ### 5. MQTT / Home Assistant
 
-Settings → MQTT, or on the console: `mqtt mqtt://192.168.1.10:1883 user password`.
+☰ More → Settings → Home Assistant (MQTT), or on the console: `mqtt mqtt://192.168.1.10:1883 user password`.
 Devices then appear in Home Assistant automatically, through MQTT discovery.
 `mqtts://` works with brokers whose certificate is signed by a public CA (it
 is checked against the built-in CA bundle); a self-signed broker certificate
-is refused. If the client can't connect, Settings → MQTT shows why.
+is refused. If the client can't connect, the MQTT tab shows why.
 Turning MQTT off or changing the topic prefix publishes `offline` on the old
 `<prefix>/status`, so Home Assistant marks the old entities unavailable.
 Binary sensors get their Home Assistant class (door, motion, moisture, smoke…).
@@ -776,7 +796,7 @@ When a device is removed (excluded, removed as failed), its entities are
 removed from Home Assistant too. This only happens if MQTT is connected at
 the time.
 
-### Tailscale remote access (Z-Wave → Settings → Tailscale)
+### Tailscale remote access (☰ More → Settings → Remote access)
 
 The hub can join your [Tailscale](https://tailscale.com) tailnet, so its web
 page and API are reachable at its tailnet address (`http://100.x.y.z/`) from
@@ -784,7 +804,7 @@ your phone or laptop anywhere, without opening ports on your router. It uses
 [MicroLink](https://github.com/CamM2325/microlink), a Tailscale-compatible
 WireGuard client for the ESP32.
 
-1. Tick **join my tailnet** and save. Without an auth key, the section shows a
+1. Tick **Join my tailnet** and save. Without an auth key, the section shows a
    **log in to Tailscale** link: open it and approve the hub. This is needed
    once; the hub keeps its keys.
    Or paste an auth key (`tskey-auth-…`, from the Tailscale admin console →

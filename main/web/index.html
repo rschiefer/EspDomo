@@ -114,7 +114,7 @@ header label.top { color: #D5DEE8; }
   <a href="/" class="btn" style="font:inherit;border:1px solid;padding:6px 12px;border-radius:8px;text-decoration:none">Home</a>
   <button class="primary" id="btnInclude">+ Add device</button>
   <button id="btnExclude">Remove device</button>
-  <button id="btnSettings" title="Settings">⚙</button>
+  <button id="btnSettings" title="Z-Wave settings">⚙</button>
 </header>
 <main>
   <div class="banner" id="banner">
@@ -186,7 +186,7 @@ header label.top { color: #D5DEE8; }
 
 <div class="modal" id="settingsModal"><div class="dialog">
   <button class="close" data-close>✕</button>
-  <h3>Settings</h3>
+  <h3>Z-Wave settings</h3>
   <div class="muted" id="sysInfo"></div>
   <h4>Z-Wave controller</h4>
   <table id="ctrlTable"></table>
@@ -215,59 +215,8 @@ header label.top { color: #D5DEE8; }
     <input type="file" id="importFile" accept=".json,application/json">
     <button id="btnImport">Import</button>
   </div>
-  <h4>Everything in one file <span class="muted">(newest saved stick backup + device records, names, rooms, automations, time zone, MQTT settings including its password)</span></h4>
-  <div class="actions">
-    <button id="btnFullDownload">Download full backup</button>
-    <input type="file" id="fullFile" accept=".json,application/json">
-    <button class="danger" id="btnFullRestore">Restore full backup…</button>
-  </div>
-  <h4>WiFi</h4>
-  <div class="form">
-    <label for="wifiSsid">Network</label><input type="text" id="wifiSsid" autocomplete="off">
-    <label for="wifiPass">Password</label><input type="password" id="wifiPass" autocomplete="new-password">
-  </div>
-  <div class="actions"><button class="primary" id="btnWifi">Save &amp; reboot</button></div>
-  <h4>MQTT <span class="muted" id="mqttState"></span></h4>
-  <div class="form">
-    <label for="mqttUri">Broker</label><input type="text" id="mqttUri" placeholder="mqtt://192.168.1.10:1883 (empty = off)" autocomplete="off">
-    <label for="mqttUser">User</label><input type="text" id="mqttUser" autocomplete="off">
-    <label for="mqttPass">Password</label><input type="password" id="mqttPass" placeholder="unchanged" autocomplete="new-password">
-    <label for="mqttPrefix">Topic prefix</label><input type="text" id="mqttPrefix" placeholder="zwave">
-    <label for="mqttDisc">Home Assistant</label><label><input type="checkbox" id="mqttDisc" checked> publish discovery</label>
-  </div>
-  <div class="actions"><button class="primary" id="btnMqtt">Save MQTT</button></div>
-  <h4>Tailscale <span class="muted" id="tsState"></span></h4>
-  <p class="muted">Reach this page from anywhere at the hub's tailnet address, without opening router ports.</p>
-  <div class="form">
-    <label for="tsOn">Remote access</label><label><input type="checkbox" id="tsOn"> join my tailnet</label>
-    <label for="tsName">Device name</label><input type="text" id="tsName" placeholder="espdomo" autocomplete="off">
-    <label for="tsKey">Auth key</label><input type="password" id="tsKey" placeholder="optional: tskey-auth-… (empty: log in with a link)" autocomplete="new-password">
-  </div>
-  <p id="tsInfo"></p>
-  <div class="actions"><button class="primary" id="btnTs">Save Tailscale</button><button id="btnTsLogout">Log out</button></div>
-  <h4>Time zone <span class="muted" id="timeState"></span></h4>
-  <div class="form">
-    <label for="tzSel">Zone</label><select id="tzSel"></select>
-    <label for="tzCustom">POSIX TZ</label><input type="text" id="tzCustom" placeholder="e.g. EST5EDT,M3.2.0,M11.1.0" autocomplete="off">
-  </div>
-  <div class="actions"><button class="primary" id="btnTz">Save time zone</button></div>
-  <h4>Location <span class="muted" id="locState">(for sunrise / sunset automations)</span></h4>
-  <div class="form">
-    <label for="locLat">Latitude</label><input type="text" id="locLat" inputmode="decimal" placeholder="e.g. 40.71 (north +, south -)" autocomplete="off">
-    <label for="locLon">Longitude</label><input type="text" id="locLon" inputmode="decimal" placeholder="e.g. -74.01 (east +, west -)" autocomplete="off">
-  </div>
-  <div class="actions"><button class="primary" id="btnLoc">Save location</button><button id="btnLocHere">Use this device's location</button><button id="btnLocClear">Forget</button></div>
-  <h4>Web password <span class="muted">(user "admin"; empty = no password)</span></h4>
-  <div class="form"><label for="webPass">Password</label><input type="password" id="webPass" maxlength="63" autocomplete="new-password"></div>
-  <div class="actions"><button id="btnWebPass">Save</button></div>
-  <h4>Firmware update</h4>
-  <div class="actions">
-    <input type="file" id="otaFile" accept=".bin">
-    <button id="btnOta">Upload &amp; install</button>
-    <span class="muted" id="otaStatus"></span>
-  </div>
-  <h4>System</h4>
-  <div class="actions"><button id="btnReboot">Reboot ESP32</button></div>
+  <h4>The hub's own settings</h4>
+  <p class="muted">Wi-Fi, remote access (Tailscale), MQTT, time zone, location, the web password, the one-file backup and firmware updates are on the dashboard: <a href="/#settings">☰ More → Settings</a>.</p>
 </div></div>
 
 <div class="toast" id="toast"></div>
@@ -682,54 +631,6 @@ function renderSettings() {
     renderSettings.timer = setTimeout(() => { renderSettings.timer = null; refreshStatus(); }, 700);
   }
   if (document.activeElement !== $("region")) renderRegion(c.region);
-  if (!$("wifiSsid").value && w.ssid) $("wifiSsid").value = w.ssid;
-  const tm = s.time || {};
-  $("timeState").textContent = tm.synced ? `(now ${tm.local})` : "(clock not synced yet: needs WiFi internet access)";
-  if (!renderSettings.tzLoaded && tm.tz) {
-    renderSettings.tzLoaded = true;
-    let tz = tm.tz, hint = "";
-    if (tz === "UTC0") {
-      const guess = TZ_BY_IANA[Intl.DateTimeFormat().resolvedOptions().timeZone || ""];
-      if (guess) { tz = guess; hint = " (suggested from this browser: save to use it)"; }
-    }
-    $("tzSel").value = TZ_PRESETS.some((z) => z[1] === tz) ? tz : "custom";
-    $("tzCustom").value = tz;
-    if (hint) $("timeState").textContent += hint;
-  }
-  if (!renderSettings.locLoaded && s.time) {
-    renderSettings.locLoaded = true;
-    $("locLat").value = tm.lat !== undefined ? tm.lat : "";
-    $("locLon").value = tm.lon !== undefined ? tm.lon : "";
-    $("locState").textContent = tm.lat !== undefined ? "(set: sunrise / sunset automations use it)" : "(not set: needed for sunrise / sunset automations)";
-  }
-  const m = s.mqtt || {};
-  $("mqttState").textContent = !m.configured ? "(off)" : m.connected ? `(connected · ${m.published} sent)` :
-    m.error ? `(not connected: ${m.error})` : "(not connected)";
-  const ts = s.tailscale || {};
-  $("tsState").textContent = !ts.enabled ? "(off)" :
-    `(${ts.state || "off"}${ts.ip ? " · " + ts.ip : ""}${ts.error ? ": " + ts.error : ""})`;
-  const info = $("tsInfo");
-  info.replaceChildren();
-  if (ts.login_url && /^https:\/\//.test(ts.login_url)) {
-    info.append("Not logged in yet: ");
-    const a = document.createElement("a");
-    a.href = ts.login_url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "log in to Tailscale";
-    info.append(a, " to add the hub to your tailnet (once).");
-  } else if (ts.state === "connected") {
-    const peers = (ts.peers || []).filter(p => p.online);
-    info.textContent = `Open http://${ts.ip}/ from any device on your tailnet.` +
-      (peers.length ? " Online: " + peers.map(p => p.name + (p.direct ? "" : " (relayed)")).join(", ") : "");
-  }
-  if (!renderSettings.tsLoaded && s.tailscale) {
-    renderSettings.tsLoaded = true;
-    $("tsOn").checked = !!ts.enabled; $("tsName").value = ts.name || "";
-    $("tsKey").placeholder = ts.has_key ? "saved (enter a new one to replace it)" : $("tsKey").placeholder;
-  }
-  if (!renderSettings.mqttLoaded && s.mqtt) {
-    renderSettings.mqttLoaded = true;
-    $("mqttUri").value = m.uri || ""; $("mqttUser").value = m.user || "";
-    $("mqttPrefix").value = m.prefix || "zwave"; $("mqttDisc").checked = m.discovery !== false;
-  }
 }
 
 /* ---------- node details ---------- */
@@ -986,79 +887,6 @@ $("btnRegion").addEventListener("click", () => {
     action("POST", "/api/controller/region", { region: r[0] }, "Region set, stick restarting");
   }
 });
-$("btnMqtt").addEventListener("click", async () => {
-  const body = { uri: $("mqttUri").value.trim(), user: $("mqttUser").value.trim(),
-                 prefix: $("mqttPrefix").value.trim() || "zwave", discovery: $("mqttDisc").checked };
-  if ($("mqttPass").value) body.password = $("mqttPass").value;
-  if (await action("POST", "/api/system/mqtt", body, body.uri ? "MQTT saved, connecting…" : "MQTT turned off")) {
-    $("mqttPass").value = "";
-    setTimeout(refreshStatus, 1500);
-  }
-});
-$("btnTs").addEventListener("click", async () => {
-  const body = { enabled: $("tsOn").checked, name: $("tsName").value.trim().toLowerCase() };
-  if ($("tsKey").value.trim()) body.auth_key = $("tsKey").value.trim();
-  if (await action("POST", "/api/system/tailscale", body, body.enabled ? "Tailscale saved, connecting…" : "Tailscale turned off")) {
-    $("tsKey").value = "";
-    setTimeout(refreshStatus, 3000);
-  }
-});
-$("btnTsLogout").addEventListener("click", async () => {
-  if (!confirm("Log the hub out of Tailscale? It forgets its tailnet identity; joining again needs a new login.")) return;
-  if (await action("POST", "/api/system/tailscale", { logout: true }, "Logged out of Tailscale")) {
-    $("tsOn").checked = false;
-    setTimeout(refreshStatus, 3000);
-  }
-});
-const TZ_PRESETS = [
-  ["US Eastern", "EST5EDT,M3.2.0,M11.1.0"], ["US Central", "CST6CDT,M3.2.0,M11.1.0"],
-  ["US Mountain", "MST7MDT,M3.2.0,M11.1.0"], ["Arizona", "MST7"], ["US Pacific", "PST8PDT,M3.2.0,M11.1.0"],
-  ["Alaska", "AKST9AKDT,M3.2.0,M11.1.0"], ["Hawaii", "HST10"], ["UK / Ireland", "GMT0BST,M3.5.0/1,M10.5.0"],
-  ["Central Europe", "CET-1CEST,M3.5.0,M10.5.0/3"], ["Eastern Europe", "EET-2EEST,M3.5.0/3,M10.5.0/4"],
-  ["Australia East", "AEST-10AEDT,M10.1.0,M4.1.0/3"], ["UTC", "UTC0"]];
-const TZ_BY_IANA = {
-  "America/New_York": TZ_PRESETS[0][1], "America/Detroit": TZ_PRESETS[0][1], "America/Toronto": TZ_PRESETS[0][1],
-  "America/Indiana/Indianapolis": TZ_PRESETS[0][1], "America/Kentucky/Louisville": TZ_PRESETS[0][1],
-  "America/Chicago": TZ_PRESETS[1][1], "America/Winnipeg": TZ_PRESETS[1][1], "America/Denver": TZ_PRESETS[2][1],
-  "America/Edmonton": TZ_PRESETS[2][1], "America/Boise": TZ_PRESETS[2][1], "America/Phoenix": TZ_PRESETS[3][1],
-  "America/Los_Angeles": TZ_PRESETS[4][1], "America/Vancouver": TZ_PRESETS[4][1], "America/Anchorage": TZ_PRESETS[5][1],
-  "Pacific/Honolulu": TZ_PRESETS[6][1], "Europe/London": TZ_PRESETS[7][1], "Europe/Dublin": TZ_PRESETS[7][1],
-  "Europe/Berlin": TZ_PRESETS[8][1], "Europe/Paris": TZ_PRESETS[8][1], "Europe/Amsterdam": TZ_PRESETS[8][1],
-  "Europe/Madrid": TZ_PRESETS[8][1], "Europe/Rome": TZ_PRESETS[8][1], "Europe/Vienna": TZ_PRESETS[8][1],
-  "Europe/Stockholm": TZ_PRESETS[8][1], "Europe/Warsaw": TZ_PRESETS[8][1], "Europe/Zurich": TZ_PRESETS[8][1],
-  "Europe/Helsinki": TZ_PRESETS[9][1], "Europe/Athens": TZ_PRESETS[9][1], "Australia/Sydney": TZ_PRESETS[10][1],
-  "Australia/Melbourne": TZ_PRESETS[10][1], "UTC": "UTC0" };
-$("tzSel").replaceChildren(...TZ_PRESETS.map(([n, v]) => el("option", { value: v }, n)), el("option", { value: "custom" }, "Other (POSIX TZ)"));
-$("tzSel").addEventListener("change", () => { if ($("tzSel").value !== "custom") $("tzCustom").value = $("tzSel").value; });
-$("btnTz").addEventListener("click", async () => {
-  let tz = $("tzCustom").value.trim();
-  if (!tz) return toast("Enter a time zone");
-  if (TZ_BY_IANA[tz]) tz = TZ_BY_IANA[tz]; // "Europe/Berlin" -> its POSIX rule (the ESP only understands those)
-  else if (tz.includes("/") && !/[0-9]/.test(tz)) return toast("Use a POSIX TZ string (e.g. CET-1CEST,M3.5.0,M10.5.0/3) or pick a preset");
-  if (await action("POST", "/api/system/time", { tz }, "Time zone saved")) refreshStatus();
-});
-async function saveLocation(lat, lon) {
-  if (await action("POST", "/api/system/time", { lat, lon }, lat === null ? "Location forgotten" : "Location saved")) {
-    renderSettings.locLoaded = false;
-    refreshStatus();
-  }
-}
-$("btnLoc").addEventListener("click", () => {
-  const lat = parseFloat($("locLat").value), lon = parseFloat($("locLon").value);
-  if (!(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) return toast("Latitude is -90..90 and longitude -180..180 (decimal degrees)");
-  saveLocation(Math.round(lat * 1e4) / 1e4, Math.round(lon * 1e4) / 1e4);
-});
-$("btnLocClear").addEventListener("click", () => saveLocation(null, null));
-$("btnLocHere").addEventListener("click", () => {
-  // browsers only give the location to https pages; the hub is plain http, so this often can't work
-  if (!navigator.geolocation || !window.isSecureContext)
-    return toast("This browser only shares its location with https pages: type it in (a map app shows it)");
-  navigator.geolocation.getCurrentPosition((p) => {
-    $("locLat").value = p.coords.latitude.toFixed(4);
-    $("locLon").value = p.coords.longitude.toFixed(4);
-    toast("Filled in: press Save location");
-  }, (e) => toast(`No location: ${e.message}`), { timeout: 15000 });
-});
 $("btnHeal").addEventListener("click", async () => {
   if (await action("POST", "/api/network/heal", undefined, "Network heal started")) refreshStatus();
 });
@@ -1066,22 +894,6 @@ $("btnBackup").addEventListener("click", async () => {
   if (await action("POST", "/api/controller/nvm-backup", undefined, "Backup started")) refreshStatus();
 });
 $("btnSoftReset").addEventListener("click", () => action("POST", "/api/controller/soft-reset", undefined, "Stick restarting"));
-$("btnWifi").addEventListener("click", () => {
-  const ssid = $("wifiSsid").value.trim(), password = $("wifiPass").value;
-  if (!ssid) return toast("Enter the WiFi network name");
-  // a wrong password reboots the ESP32 off the network, onto its setup AP
-  if (password.length > 0 && password.length < 8) return toast("WiFi password must be 8–63 characters");
-  if (!password && !confirm(`Save “${ssid}” with no password (an open network)? If the network has a password, ` +
-                            "the ESP32 can't join it after the reboot and opens its setup AP instead.")) return;
-  if (confirm(`Save WiFi “${ssid}” and reboot? Afterwards open http://espdomo.local or the address shown on the serial console.`)) {
-    action("POST", "/api/system/wifi", { ssid, password }, "Saved, rebooting…");
-  }
-});
-$("btnWebPass").addEventListener("click", () =>
-  action("POST", "/api/system/password", { password: $("webPass").value }, $("webPass").value ? "Password set (user: admin)" : "Password removed"));
-$("btnReboot").addEventListener("click", () => {
-  if (confirm("Reboot the ESP32?")) action("POST", "/api/system/reboot", undefined, "Rebooting…");
-});
 $("btnImport").addEventListener("click", async () => {
   const f = $("importFile").files[0];
   if (!f) return toast("Choose an export file (.json) first");
@@ -1139,57 +951,6 @@ $("btnRestore").addEventListener("click", async () => {
   } catch (e) {
     toast("Restore failed: " + e.message);
     $("btnRestore").disabled = false;
-  }
-});
-$("btnFullDownload").addEventListener("click", async () => {
-  try {
-    const r = await fetch("/api/backup/full");
-    if (!r.ok) throw new Error(((await r.json().catch(() => null)) || {}).error || "HTTP " + r.status);
-    const blob = await r.blob();
-    const m = (r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
-    const a = el("a", { href: URL.createObjectURL(blob), download: m ? m[1] : "espdomo-full.json" });
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  } catch (e) {
-    toast("Full backup failed: " + e.message);
-  }
-});
-$("btnFullRestore").addEventListener("click", async () => {
-  const f = $("fullFile").files[0];
-  if (!f) return toast("Choose a full backup file (.json) first");
-  if (!confirm(`Restore everything from ${f.name}?\n\n` +
-               "This REPLACES the stick's network (devices, home ID) with the backup's, and the device names, " +
-               "rooms, automations, time zone and MQTT settings with the file's. The stick must run the same " +
-               "Z-Wave firmware version as the one the backup was taken from. The controller restarts afterwards.")) return;
-  $("btnFullRestore").disabled = true;
-  try {
-    const r = await fetch("/api/backup/full/restore", { method: "POST", headers: { "Content-Type": "application/json" }, body: await f.text() });
-    if (!r.ok) throw new Error(((await r.json().catch(() => null)) || {}).error || "HTTP " + r.status);
-    toast("Restoring…");
-    refreshStatus();
-  } catch (e) {
-    toast("Restore failed: " + e.message);
-  } finally {
-    $("btnFullRestore").disabled = false;
-  }
-});
-$("btnOta").addEventListener("click", async () => {
-  const f = $("otaFile").files[0];
-  if (!f) return toast("Choose espdomo.bin first");
-  if (!confirm(`Install ${f.name} (${Math.round(f.size / 1024)} KB)? The ESP32 reboots afterwards.`)) return;
-  $("otaStatus").textContent = "Uploading…";
-  $("btnOta").disabled = true;
-  try {
-    const r = await fetch("/api/system/ota", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f });
-    if (!r.ok) throw new Error(await r.text());
-    $("otaStatus").textContent = "Installed. Rebooting…";
-    setTimeout(() => location.reload(), 15000);
-  } catch (e) {
-    $("otaStatus").textContent = "Failed: " + e.message;
-  } finally {
-    $("btnOta").disabled = false;
   }
 });
 
