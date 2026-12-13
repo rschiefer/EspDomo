@@ -47,6 +47,22 @@ header .bell { position: relative; font-size: 16px; padding: 4px 9px; }
 header .bell .count { position: absolute; top: -6px; right: -6px; background: #d9534f; color: #fff; border-radius: 9px;
   font-size: 11px; min-width: 18px; padding: 1px 4px; line-height: 16px; display: none; }
 header .bell .count.show { display: inline-block; }
+header .addbtn { position: relative; }
+header .addbtn .count { position: absolute; top: -6px; right: -6px; background: #d9534f; color: #fff; border-radius: 9px;
+  font-size: 11px; min-width: 18px; padding: 1px 4px; line-height: 16px; display: none; }
+header .addbtn .count.show { display: inline-block; }
+.addcard { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 10px; margin: 8px 0; flex-wrap: wrap; }
+.addcard.new { border-color: var(--ok); }
+.addcard .ic { font-size: 24px; width: 30px; text-align: center; }
+.addcard .what { flex: 1; min-width: 180px; }
+.addcard .what b { display: block; }
+.addcard .what .dev { font-size: 13px; }
+.addcard .fields { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.addcard .fields input { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--card); color: var(--text); width: 160px; }
+.addcard .err { color: var(--bad); font-size: 13px; }
+#addDlg h4 { margin: 16px 0 4px; }
 .note { display: flex; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); align-items: flex-start; }
 .note .body { flex: 1; }
 .note .body b { display: block; }
@@ -231,6 +247,7 @@ header label.top { color: #D5DEE8; }
   <span class="pill" id="live"><span class="dot"></span><span>connecting…</span></span>
   <span class="spacer"></span>
   <button id="btnBell" class="bell" title="Notifications">🔔<span id="bellCount" class="count"></span></button>
+  <button id="btnAdd" class="primary addbtn" title="Find and add devices">＋ Add device<span id="addCount" class="count"></span></button>
   <button id="btnAutos">Automations</button>
   <button id="btnLog">Logbook</button>
   <button id="btnMenu" title="More" aria-haspopup="true">☰ More</button>
@@ -362,6 +379,20 @@ header label.top { color: #D5DEE8; }
     <div id="scMesh"></div>
     <div id="scResults"></div>
     <div class="actions"><button id="scClose">Close</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="addDlg">
+  <div class="panel wide">
+    <h3>Add a device</h3>
+    <div class="dev" id="adStatus"></div>
+    <div id="adNew"></div>
+    <div id="adFound"></div>
+    <h4>Z-Wave sensors, switches and locks</h4>
+    <div id="adZw"></div>
+    <div id="adPhones"></div>
+    <div id="adOther"></div>
+    <div class="actions"><button id="adAgain">Look again</button><button class="primary" id="adClose">Done</button></div>
   </div>
 </div>
 
@@ -1088,6 +1119,223 @@ $("scStart").addEventListener("click", async () => {
     renderScan(await api("POST", "/api/scan", body));
     scanTimer = setTimeout(pollScan, 1500);
   } catch (e) { toast(`Scan: ${e.message}`); }
+});
+
+/* ---- Add device: one place that finds everything the hub can add ---- */
+
+let addTimer = null, addScan = null, addMesh = null, addSeen = null, addZw = null;
+const addDone = new Set(); /* added from this dialog (the scan still lists them until it runs again) */
+const NOT_YET = {
+  tuya: ["Tuya / Smart Life device", "The hub can't control these yet: they need their local key, or new firmware."],
+  shelly: ["Shelly device", "Not supported yet."],
+  esphome: ["ESPHome device", "Not supported yet."],
+  hue: ["Philips Hue bridge", "Not supported yet."],
+  matter: ["Matter device", "Not supported yet: the hub doesn't speak Matter."],
+};
+/* how many new things the hub could add, from the last look (the badge on the button) */
+function addableCount(r) {
+  if (!r) return 0;
+  return (r.hosts || []).filter((h) => (h.add === "kasa" || h.add === "camera") && !h.known && !addDone.has(h.ip)).length +
+    ((r.bluetooth || []).some((b) => b.add === "mesh_light") ? 1 : 0);
+}
+async function refreshAddCount() {
+  try { addScan = await api("GET", "/api/scan"); } catch (e) { return; }
+  const n = addableCount(addScan), c = $("addCount");
+  c.textContent = n ? String(n) : "";
+  c.classList.toggle("show", n > 0);
+}
+function addCard(icon, title, detail, ...rest) {
+  return el("div", { class: "addcard" }, el("span", { class: "ic", text: icon }),
+    el("div", { class: "what" }, el("b", { text: title }), detail ? el("div", { class: "dev", text: detail }) : null), ...rest);
+}
+/* a button that runs fn, shows progress, and moves on to naming what was added */
+function addButton(label, fn, key) {
+  const b = el("button", { class: "primary", text: label });
+  b.addEventListener("click", async () => {
+    b.disabled = true;
+    const was = b.textContent;
+    b.textContent = "Adding…";
+    try {
+      if ((await fn()) === false) { b.disabled = false; b.textContent = was; return; }
+      if (key) addDone.add(key);
+      await afterAdd();
+    } catch (e) {
+      toast(e.message);
+      b.disabled = false;
+      b.textContent = was;
+    }
+  });
+  return b;
+}
+async function afterAdd() {
+  await loadDevices().catch(() => {});
+  renderAddNew();
+  renderAdd();
+  refreshAddCount();
+}
+/* just added: give it a name and a room */
+function renderAddNew() {
+  if (!addSeen) return;
+  const fresh = devices.filter((d) => !addSeen.has(d.id));
+  const rooms = el("datalist", { id: "adRooms" }, ...areas.map((a) => el("option", { value: a })));
+  $("adNew").replaceChildren(...(fresh.length ? [rooms] : []), ...fresh.map((d) => {
+    const name = el("input", { type: "text", value: d.name || "", placeholder: "Name" });
+    const room = el("input", { type: "text", value: d.area || "", placeholder: "Room, e.g. Kitchen", list: "adRooms" });
+    const save = el("button", { class: "primary", text: "Save" });
+    save.addEventListener("click", async () => {
+      try {
+        await api("POST", `/api/hub/devices/${d.id}`, { name: name.value.trim() || null, area: room.value.trim() || null });
+        addSeen.add(d.id);
+        toast(`${name.value.trim() || d.name} is ready`);
+        await loadDevices().catch(() => {});
+        renderAddNew();
+      } catch (e) { toast(`Not saved: ${e.message}`); }
+    });
+    const later = el("button", { text: "Later" });
+    later.addEventListener("click", () => { addSeen.add(d.id); renderAddNew(); });
+    return el("div", { class: "addcard new" }, el("span", { class: "ic", text: "✅" }),
+      el("div", { class: "what" }, el("b", { text: `Added: ${[d.manufacturer, d.model].filter(Boolean).join(" ") || d.name}` }),
+        el("div", { class: "dev", text: "Give it a name and say which room it's in." }), el("div", { class: "fields" }, name, room)),
+      save, later);
+  }));
+}
+function camCard(h) {
+  const user = el("input", { type: "text", value: "admin", placeholder: "User", autocomplete: "off" });
+  const pass = el("input", { type: "password", placeholder: "Camera password", autocomplete: "new-password" });
+  const err = el("div", { class: "err" });
+  const fields = el("div", { class: "fields" }, user, pass);
+  fields.style.display = "none";
+  const go = addButton("Add", async () => {
+    if (fields.style.display === "none") { fields.style.display = ""; pass.focus && pass.focus(); return false; }
+    err.textContent = "";
+    const body = { host: h.ip, user: user.value.trim(), pass: pass.value };
+    const t = await api("POST", "/api/cams/test", body);
+    if (!t || !t.ok) { err.textContent = (t && t.error) || "The camera didn't answer"; return false; }
+    await api("POST", "/api/cams", Object.assign({ name: (t.model ? t.model : "Camera") }, body));
+  }, h.ip);
+  return el("div", { class: "addcard" }, el("span", { class: "ic", text: "📷" }),
+    el("div", { class: "what" }, el("b", { text: h.name || "Camera" }),
+      el("div", { class: "dev", text: `${h.vendor ? h.vendor + " camera" : "Camera"} · ${h.ip} · needs its password` }), fields, err), go);
+}
+function renderAdd() {
+  const r = addScan || {}, m = addMesh || {};
+  const zwBusy = addZw && addZw.busy;
+  $("adStatus").textContent = r.running ? "Looking around the house for devices… (about a minute)"
+    : r.finished ? `Looked ${whenText(r.finished)}. Plug in or switch on a new device, then press “Look again”.` : "";
+  const cards = [];
+  for (const h of (r.hosts || []).filter((x) => !x.known && !addDone.has(x.ip))) {
+    if (h.add === "kasa")
+      cards.push(addCard("🔌", h.name || "Smart plug", `TP-Link Kasa plug · ${h.ip}`,
+        addButton("Add", () => api("POST", "/api/kasa", { host: h.ip }), h.ip)));
+    else if (h.add === "camera") cards.push(camCard(h));
+  }
+  /* Bluetooth lights: the mesh's own list once it listens, else what the scan heard */
+  const adding = m.adding && m.adding.active ? m.adding : null;
+  if (m.running) {
+    for (const f of m.found || []) {
+      cards.push(addCard("💡", "New light", `Bluetooth light · ${signal(f.rssi)} signal`,
+        adding ? el("span", { class: "dev", text: `${adding.step}…` }) :
+          addButton("Add", () => api("POST", "/api/mesh", { uuid: f.uuid, name: "Light" }))));
+    }
+    if (adding && !(m.found || []).length) cards.push(addCard("💡", adding.name || "Light", `Setting up: ${adding.step}…`));
+  } else if ((r.bluetooth || []).some((b) => b.add === "mesh_light")) {
+    cards.push(addCard("💡", "Bluetooth light", "Ready to be set up",
+      addButton("Set up", async () => { await api("POST", "/api/mesh/find"); toast("Listening for the light…"); pollAdd(); })));
+  }
+  $("adFound").replaceChildren(...(cards.length ? [el("h4", { text: "Found" }), ...cards]
+    : r.running ? [] : [el("div", { class: "dev", text: "No new Wi-Fi or Bluetooth devices found." })]));
+  /* phones: show who's home */
+  const phones = (r.hosts || []).filter((h) => h.add === "presence" && !h.known && !addDone.has(h.ip)).slice(0, 8);
+  $("adPhones").replaceChildren(...(phones.length ? [el("h4", { text: "Phones: show who's home" }),
+    el("div", { class: "dev", text: "A phone on the home Wi-Fi shows as home; away a few minutes after it leaves." }),
+    ...phones.map((h) => {
+      const name = el("input", { type: "text", value: h.name || "", placeholder: "Whose? e.g. Alex's phone" });
+      return addCard("📱", h.name || (h.kind || "Phone or tablet"), h.ip, el("div", { class: "fields" }, name),
+        addButton("Track", async () => {
+          if (!name.value.trim()) { toast("Type whose phone it is first"); return false; }
+          await api("POST", "/api/presence", { name: name.value.trim(), mac: h.mac, ip: h.ip });
+        }, h.ip));
+    })] : []));
+  /* recognised, can't add yet */
+  const other = (r.hosts || []).filter((h) => NOT_YET[h.add]);
+  const kinds = [...new Set(other.map((h) => h.add))];
+  $("adOther").replaceChildren(...(kinds.length ? [el("h4", { text: "Found, but not supported yet" }),
+    ...kinds.map((k) => addCard("⏳", `${NOT_YET[k][0]}${other.filter((h) => h.add === k).length > 1 ? ` (${other.filter((h) => h.add === k).length})` : ""}`, NOT_YET[k][1]))] : []),
+    el("div", { class: "dev", text: "A camera that wasn't found? Add it by its address under ☰ More → Cameras." }));
+  $("adAgain").disabled = !!r.running || zwBusy;
+  renderAddZw();
+}
+function renderAddZw() {
+  const z = addZw || {};
+  let text = "Press Start, then press the button on your device (often 3 quick presses). Keep it near the hub.";
+  if (z.busy) text = `Now press the button on your device…${z.left ? ` (${z.left}s left)` : ""}`;
+  else if (z.result === "added") text = "Added. Name it above; it may take a minute to show everything it can do.";
+  else if (z.result === "timeout") text = "No device answered. If it was used with another hub before, remove it first on the Z-Wave page, then try again.";
+  else if (z.result === "failed") text = "Adding it failed. Bring it closer to the hub and try again.";
+  const b = el("button", { class: z.busy ? "" : "primary", text: z.busy ? "Stop" : z.result ? "Try again" : "Start" });
+  b.addEventListener("click", async () => {
+    b.disabled = true;
+    try {
+      if (z.busy) await api("POST", "/api/inclusion/stop");
+      else { await api("POST", "/api/inclusion/start"); addZw = { busy: true, since: Date.now(), seen: false }; }
+    } catch (e) { toast(e.message); }
+    renderAddZw();
+    pollAdd();
+  });
+  $("adZw").replaceChildren(addCard("📡", "Z-Wave device", text, b));
+}
+async function pollAdd() {
+  clearTimeout(addTimer);
+  if (!$("addDlg").classList.contains("show")) return;
+  try { addScan = await api("GET", "/api/scan"); } catch (e) { /* keep the last */ }
+  const meshWas = addMesh && addMesh.adding && addMesh.adding.active;
+  try { addMesh = await api("GET", "/api/mesh"); } catch (e) { addMesh = null; }
+  if (addZw && addZw.busy) {
+    try {
+      const c = (await api("GET", "/api/status")).controller || {};
+      addZw.left = c.inclusion_left_s;
+      if (["including", "adding", "stopping"].includes(c.inclusion)) addZw.seen = true;
+      /* the controller may not have started yet right after Start */
+      else if (addZw.seen || Date.now() - addZw.since > 5000) {
+        addZw = { busy: false, result: c.inclusion_result || "stopped" };
+        if (addZw.result === "added") await afterAdd();
+      }
+    } catch (e) { /* try again next time */ }
+  }
+  if (meshWas && !(addMesh && addMesh.adding && addMesh.adding.active)) await afterAdd();
+  renderAdd();
+  const m = addMesh || {};
+  if ((addScan && addScan.running) || (addZw && addZw.busy) || m.starting || (m.adding && m.adding.active) ||
+      (m.running && !(m.found || []).length && (addScan && (addScan.bluetooth || []).some((b) => b.add === "mesh_light"))))
+    addTimer = setTimeout(pollAdd, 2000);
+}
+async function lookAgain() {
+  try { await api("POST", "/api/scan", { network: true, wifi: false, bluetooth: true }); }
+  catch (e) { if (!/already running/.test(e.message)) toast(`Looking: ${e.message}`); }
+  addTimer = setTimeout(pollAdd, 1000);
+  if (addScan) addScan.running = true;
+  renderAdd();
+}
+async function openAdd() {
+  $("addDlg").classList.add("show");
+  addSeen = new Set(devices.map((d) => d.id));
+  addZw = null;
+  $("adNew").replaceChildren();
+  try { addScan = await api("GET", "/api/scan"); } catch (e) { addScan = null; }
+  try { addMesh = await api("GET", "/api/mesh"); } catch (e) { addMesh = null; }
+  const age = addScan && addScan.finished ? Date.now() / 1000 - addScan.finished : Infinity;
+  if (addScan && addScan.running) pollAdd();
+  else if (age > 600 || !(addScan.bluetooth || []).length) lookAgain(); /* stale, or never listened for Bluetooth */
+  else renderAdd();
+}
+$("btnAdd").addEventListener("click", openAdd);
+$("adAgain").addEventListener("click", lookAgain);
+$("adClose").addEventListener("click", async () => {
+  clearTimeout(addTimer);
+  if (addZw && addZw.busy) { try { await api("POST", "/api/inclusion/stop"); } catch (e) { /* it times out anyway */ } }
+  $("addDlg").classList.remove("show");
+  addSeen = null;
+  refreshAddCount();
 });
 
 function render() {
@@ -2545,6 +2793,8 @@ $("btnCams").addEventListener("click", async () => { await loadCams(); $("camsDl
 $("camsClose").addEventListener("click", () => $("camsDlg").classList.remove("show"));
 $("btnNewCam").addEventListener("click", () => openCam(null));
 
+setTimeout(refreshAddCount, 3000);
+setInterval(refreshAddCount, 10 * 60 * 1000);
 loadDevices().then(poll, (e) => { setLive(false, e.message); setTimeout(() => loadDevices().then(poll), 3000); });
 </script>
 </body>

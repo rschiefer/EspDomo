@@ -18,6 +18,8 @@ struct cJSON;
 
 /* Loads the saved cameras. Call before zw_driver_start (the provider is handed to it). */
 const struct hub_provider *cam_init(void);
+/* Is a camera at this address (or with this MAC, "" = unknown) already added? */
+bool cam_knows(const char *ip, const char *mac);
 /* Starts fetching (after Wi-Fi is up). */
 esp_err_t cam_start(void);
 

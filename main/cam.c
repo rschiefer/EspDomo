@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 #include "cJSON.h"
@@ -643,4 +644,19 @@ bool cam_restore_json(const cJSON *arr)
     for (int i = 0; i < nkept; i++) zw_driver_provider_changed(kept[i], ZW_PROVIDER_DEVICE);
     kick();
     return ok;
+}
+
+bool cam_knows(const char *ip, const char *mac)
+{
+    if (!s_lock) return false;
+    bool found = false;
+    size_t n = strlen(ip);
+    lock();
+    for (int i = 0; i < s_cams.count && !found; i++) {
+        const cam_t *c = &s_cams.cams[i];
+        /* host may carry a port: "192.168.1.10:8080" */
+        found = (!strncmp(c->host, ip, n) && (!c->host[n] || c->host[n] == ':')) || (mac[0] && !strcasecmp(c->mac, mac));
+    }
+    unlock();
+    return found;
 }

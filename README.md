@@ -479,6 +479,29 @@ Services: input_boolean.turn_on|turn_off|toggle, input_select.select_option {"op
           select_previous|select_first|select_last, timer.start {"duration"?}|pause|cancel|finish
 ```
 
+### Add device (the ＋ Add device button on the dashboard)
+
+One place to add anything, with no addresses to type:
+
+- It looks around the house (home network and Bluetooth, about a minute) and
+  lists what the hub can add: **TP-Link Kasa plugs** (one tap), **cameras**
+  (asks for the camera's password and checks it), **Bluetooth Mesh lights**
+  ("Set up" turns Bluetooth Mesh on, then Add), and **phones** for "who's home"
+  (type whose phone it is). Devices already in EspDomo are left out.
+- **Z-Wave**: press Start, then the button on the device. It explains what to
+  do when nothing answers.
+- Right after adding, it asks for a **name and a room**.
+- Things it recognises but can't control yet (Tuya / Smart Life, Shelly,
+  ESPHome, Hue, Matter devices) are listed with a short reason, so nobody
+  wonders why their plug isn't there.
+
+**By itself**, the hub looks at the home network 2 minutes after it starts and
+then every 6 hours (task `autoscan`, stack in PSRAM). When it finds a plug,
+camera or Bluetooth light it can add and hasn't mentioned before, it sends one
+notification (🔔, and push if set up), and the ＋ Add device button shows how
+many are waiting. It remembers the last 64 hardware addresses it told you about
+(NVS `disc`), so each device is mentioned once.
+
 ### Cameras (Home → Cameras)
 
 IP cameras that speak the Sercomm / VistaCam HTTP API (VistaCam 700 = Sercomm
@@ -613,6 +636,9 @@ ESP32-C6, planned).
 
 ```
 POST /api/scan   {"network","wifi","bluetooth": true|false (default true)}   starts one (409 while one runs)
+                 hosts and bluetooth entries EspDomo could take have "add": kasa | camera | presence | mesh_light
+                 (or tuya | shelly | esphome | hue | matter: recognised, not handled yet); hosts already
+                 in EspDomo also have "known": true
 GET  /api/scan   {"running","phase","started","finished","hosts":[{ip,mac,vendor,name,kind,protocol,ports,services}],
                   "wifi":[{ssid,bssid,vendor,rssi,channel,security,connected}],
                   "bluetooth":[{address,random,rssi,name,maker,kind,protocol,uuids}],"errors":{network,wifi,bluetooth}}

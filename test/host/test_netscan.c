@@ -198,3 +198,86 @@ TEST(netscan_json_output)
     free(s);
     free(r);
 }
+
+static bool known_kasa_21(const char *add, const char *ip, const char *mac, void *ctx)
+{
+    (*(int *)ctx)++;
+    return !strcmp(add, "kasa") && !strcmp(ip, "192.168.1.21") && !strcmp(mac, "00:03:93:aa:bb:01");
+}
+
+TEST(netscan_add_actions)
+{
+    netscan_result_t *r = calloc(1, sizeof(*r));
+    memcpy(r->self_ip, (uint8_t[4]){192, 168, 1, 50}, 4);
+    memcpy(r->gateway, (uint8_t[4]){192, 168, 1, 1}, 4);
+    struct { uint8_t last; uint32_t ports; const char *svc; bool priv; const char *add; } cases[] = {
+        {50, port_bit(9999), NULL, false, NULL},             /* the hub itself */
+        {1, port_bit(80), NULL, false, NULL},                /* the router */
+        {21, port_bit(9999) | port_bit(80), NULL, false, "kasa"},
+        {20, port_bit(6668), NULL, false, "tuya"},
+        {22, port_bit(80), "shelly", false, "shelly"},
+        {23, 0, "esphomelib", false, "esphome"},
+        {24, port_bit(554) | port_bit(80), NULL, false, "camera"},
+        {25, port_bit(62078), NULL, false, "presence"},
+        {26, 0, NULL, true, "presence"},                     /* private address, nothing else */
+        {27, port_bit(8009), NULL, true, NULL},              /* private address, but a Cast device */
+        {28, 0, "airplay", true, NULL},
+        {29, port_bit(3480) | port_bit(554), NULL, false, NULL}, /* a Vera with a camera port */
+        {30, 0, "matter", false, "matter"},
+        {32, port_bit(4070) | port_bit(55443), "matter", false, NULL}, /* an Echo: a Matter controller */
+        {33, port_bit(8009), "googlecast,matter", false, NULL},
+        {31, port_bit(80), NULL, false, NULL},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        netscan_host_t h = {.ip = {192, 168, 1, cases[i].last}, .ports = cases[i].ports};
+        if (cases[i].svc) snprintf(h.services, sizeof(h.services), "%s", cases[i].svc);
+        if (cases[i].priv) {
+            memcpy(h.mac, (uint8_t[6]){0x02, 0x11, 0x22, 0x33, 0x44, 0x55}, 6);
+            h.has_mac = true;
+        }
+        const char *a = netscan_host_add(r, &h);
+        if (cases[i].add) CHECK(a && !strcmp(a, cases[i].add));
+        else CHECK(a == NULL);
+    }
+    /* Bluetooth: a mesh beacon (AD type 0x2B, beacon type 0 = unprovisioned) and PB-GATT (0x1827) */
+    netscan_ble_t b = {.company = 0xFFFF};
+    const uint8_t beacon[] = {0x02, 0x01, 0x06, 0x14, 0x2B, 0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 0x00, 0x00};
+    netscan_ble_parse(&b, beacon, sizeof(beacon));
+    CHECK_STR(netscan_ble_add(&b), "mesh_light");
+    const char *k, *p;
+    netscan_ble_guess(&b, &k, &p);
+    CHECK_STR(k, "Bluetooth Mesh light waiting to be set up");
+    netscan_ble_t g = {.company = 0xFFFF};
+    const uint8_t gatt[] = {0x03, 0x03, 0x27, 0x18};
+    netscan_ble_parse(&g, gatt, sizeof(gatt));
+    CHECK_STR(netscan_ble_add(&g), "mesh_light");
+    netscan_ble_t s = {.company = 0xFFFF};
+    const uint8_t secure[] = {0x02, 0x2B, 0x01, 0};  /* a secure network beacon: already in a mesh */
+    netscan_ble_parse(&s, secure, 3);
+    CHECK(netscan_ble_add(&s) == NULL);
+    /* JSON: "add" on both, "known" from the callback */
+    netscan_host_t *h = netscan_host(r, (uint8_t[4]){192, 168, 1, 21});
+    h->ports = port_bit(9999);
+    memcpy(h->mac, (uint8_t[6]){0x00, 0x03, 0x93, 0xaa, 0xbb, 0x01}, 6);
+    h->has_mac = true;
+    netscan_host(r, (uint8_t[4]){192, 168, 1, 24})->ports = port_bit(554);
+    netscan_host(r, (uint8_t[4]){192, 168, 1, 40}); /* nothing to add: never asked */
+    *netscan_ble(r, (uint8_t[6]){9, 9, 9, 9, 9, 9}, false) = g;
+    int calls = 0;
+    char *js = netscan_json_ex(r, known_kasa_21, &calls);
+    cJSON *o = cJSON_Parse(js);
+    cJSON *hosts = cJSON_GetObjectItem(o, "hosts");
+    CHECK_EQ(cJSON_GetArraySize(hosts), 3);
+    CHECK_EQ(calls, 2);
+    cJSON *x = cJSON_GetArrayItem(hosts, 0);
+    CHECK_STR(cJSON_GetObjectItem(x, "add")->valuestring, "kasa");
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItem(x, "known")));
+    x = cJSON_GetArrayItem(hosts, 1);
+    CHECK_STR(cJSON_GetObjectItem(x, "add")->valuestring, "camera");
+    CHECK(!cJSON_GetObjectItem(x, "known"));
+    CHECK(!cJSON_GetObjectItem(cJSON_GetArrayItem(hosts, 2), "add"));
+    CHECK_STR(cJSON_GetObjectItem(cJSON_GetArrayItem(cJSON_GetObjectItem(o, "bluetooth"), 0), "add")->valuestring, "mesh_light");
+    cJSON_Delete(o);
+    free(js);
+    free(r);
+}

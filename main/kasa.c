@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "cJSON.h"
 #include "esp_attr.h"
@@ -383,4 +384,17 @@ bool kasa_restore_json(const cJSON *arr)
     for (int i = 0; i < nkept; i++) zw_driver_provider_changed(kept[i], ZW_PROVIDER_DEVICE);
     kick();
     return ok;
+}
+
+bool kasa_knows(const char *ip, const char *mac)
+{
+    if (!s_lock) return false;
+    bool found = false;
+    lock();
+    for (int i = 0; i < s_list.count && !found; i++) {
+        const kasa_t *k = &s_list.plugs[i];
+        found = !strcmp(k->host, ip) || (mac[0] && !strcasecmp(k->mac, mac));
+    }
+    unlock();
+    return found;
 }

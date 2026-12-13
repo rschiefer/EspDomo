@@ -13,6 +13,8 @@ struct cJSON;
 
 /* Loads the saved devices. Call before zw_driver_start (the provider is handed to it). */
 const struct hub_provider *presence_init(void);
+/* Is the device with this MAC already tracked? */
+bool presence_knows(const char *mac);
 /* Starts the task (needs the network). */
 esp_err_t presence_start(void);
 /* /api/presence...: returns the HTTP status, *out malloc'd JSON. Called on the web server task. */

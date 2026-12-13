@@ -725,6 +725,106 @@ def main():
     check(p and p[0]["path"] == "/api/diag/coredump/erase", f"delete crash report -> {p}")
     ctx.eval('document.getElementById("systemClose").click()')
     check(errors() == [], "no errors in system")
+
+    # ---- Add device: everything the hub can add, in one place ----
+    import time
+    now = int(time.time())
+    scan_add = {"running": False, "phase": "done", "finished": now - 60, "wifi": [], "errors": {},
+                "hosts": [{"ip": "192.168.1.21", "mac": "00:03:93:aa:bb:01", "name": "Desk plug", "kind": "TP-Link Kasa device", "add": "kasa"},
+                          {"ip": "192.168.1.22", "mac": "00:03:93:aa:bb:02", "name": "Old plug", "kind": "TP-Link Kasa device", "add": "kasa", "known": True},
+                          {"ip": "192.168.1.30", "mac": "00:03:93:aa:bb:03", "kind": "Camera (video stream)", "add": "camera", "vendor": "Sercomm"},
+                          {"ip": "192.168.1.40", "mac": "02:11:22:33:44:55", "kind": "iPhone or iPad", "add": "presence"},
+                          {"ip": "192.168.1.75", "mac": "2c:f4:32:00:00:01", "kind": "Tuya / Smart Life device", "add": "tuya"},
+                          {"ip": "192.168.1.76", "mac": "2c:f4:32:00:00:02", "kind": "Tuya / Smart Life device", "add": "tuya"},
+                          {"ip": "192.168.1.1", "kind": "Router"}],
+                "bluetooth": [{"address": "01:02:03:04:05:06", "kind": "Bluetooth Mesh light waiting to be set up", "add": "mesh_light", "rssi": -60}]}
+    ctx.eval(f'__api["/api/scan"] = {json.dumps(scan_add)}; __api["/api/mesh"] = {{running: false, lights: [], found: []}}; refreshAddCount()')
+    settle()
+    check(ctx.eval('document.getElementById("addCount").textContent') == "3", "badge: plug + camera + light (not the known plug, phones, Tuya)")
+    posts()
+    ctx.eval('document.getElementById("btnAdd").click()')
+    settle()
+    check(ctx.eval('document.getElementById("addDlg").classList.contains("show")'), "Add device opens")
+    check(not posts(), "a fresh look is reused: no new scan")
+    found = ctx.eval('document.getElementById("adFound").textContent')
+    check("Desk plug" in found and "Old plug" not in found and "Camera" in found and "Bluetooth light" in found, f"found cards {found!r}")
+    check("iPhone or iPad" in ctx.eval('document.getElementById("adPhones").textContent'), "phones offered for presence")
+    other = ctx.eval('document.getElementById("adOther").textContent')
+    check("Tuya / Smart Life device (2)" in other and "Router" not in other, f"not-yet list {other!r}")
+    # one tap adds the plug, then asks for a name and a room
+    devs = json.loads(ctx.eval('JSON.stringify(__api["/api/hub/devices"])'))
+    devs["devices"].append({"id": "kasa_9", "name": "Desk plug", "manufacturer": "TP-Link", "model": "HS103", "entities": []})
+    ctx.eval(f'__api["/api/hub/devices"] = {json.dumps(devs)}')
+    btn = '(t, label) => __find(document.getElementById("adFound"), (e) => e.tagName === "BUTTON" && e.textContent === label && e.parentNode.textContent.includes(t))[0]'
+    ctx.eval(f'({btn})("Desk plug", "Add").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/kasa" and p[0]["body"] == {"host": "192.168.1.21"}, f"Add plug -> {p}")
+    new = ctx.eval('document.getElementById("adNew").textContent')
+    check("Added: TP-Link HS103" in new, f"naming card for the new plug {new!r}")
+    check("Desk plug" not in ctx.eval('document.getElementById("adFound").textContent'), "added plug leaves the found list")
+    ctx.eval('(() => { const i = __find(document.getElementById("adNew"), (e) => e.tagName === "INPUT"); i[0].value = "Lamp"; i[1].value = "Office"; '
+             '__find(document.getElementById("adNew"), (e) => e.tagName === "BUTTON" && e.textContent === "Save")[0].click(); })()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/devices/kasa_9" and p[0]["body"] == {"name": "Lamp", "area": "Office"}, f"name and room -> {p}")
+    check(ctx.eval('document.getElementById("adNew").textContent') == "", "naming card goes once saved")
+    # a camera asks for its password, and says when it's wrong
+    ctx.eval(f'({btn})("Camera", "Add").click()')
+    settle()
+    check(not posts(), "first Add on a camera only asks for the password")
+    ctx.eval('__postReplies["/api/cams/test"] = {ok: false, error: "wrong user or password"};'
+             '__find(document.getElementById("adFound"), (e) => e.tagName === "INPUT")[1].value = "pw";'
+             f'({btn})("Camera", "Add").click()')
+    settle()
+    p = posts()
+    check([x["path"] for x in p] == ["/api/cams/test"] and p[0]["body"] == {"host": "192.168.1.30", "user": "admin", "pass": "pw"}, f"camera test -> {p}")
+    check("wrong user or password" in ctx.eval('document.getElementById("adFound").textContent'), "camera error shown")
+    ctx.eval('__postReplies["/api/cams/test"] = {ok: true, model: "RC8110"};'
+             f'({btn})("Camera", "Add").click()')
+    settle()
+    p = posts()
+    check([x["path"] for x in p] == ["/api/cams/test", "/api/cams"] and p[1]["body"]["name"] == "RC8110", f"camera added -> {p}")
+    # a Bluetooth light: Set up turns the mesh on
+    ctx.eval(f'({btn})("Bluetooth light", "Set up").click()')
+    settle()
+    check(any(x["path"] == "/api/mesh/find" for x in posts()), "Set up turns Bluetooth Mesh on")
+    # a phone needs a name before tracking
+    track = '__find(document.getElementById("adPhones"), (e) => e.tagName === "BUTTON" && e.textContent === "Track")[0]'
+    ctx.eval(f'{track}.click()')
+    settle()
+    check(not posts(), "Track without a name asks for one")
+    ctx.eval(f'__find(document.getElementById("adPhones"), (e) => e.tagName === "INPUT")[0].value = "Alex"; {track}.click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/presence" and p[0]["body"] == {"name": "Alex", "mac": "02:11:22:33:44:55", "ip": "192.168.1.40"}, f"track phone -> {p}")
+    # Z-Wave: start, then the controller says nobody answered
+    ctx.eval('__find(document.getElementById("adZw"), (e) => e.tagName === "BUTTON")[0].click()')
+    settle()
+    check(any(x["path"] == "/api/inclusion/start" for x in posts()), "Z-Wave Start pairs")
+    check("press the button" in ctx.eval('document.getElementById("adZw").textContent'), "says to press the device's button")
+    ctx.eval('__api["/api/status"].controller.inclusion = "including"; __api["/api/status"].controller.inclusion_left_s = 50; __runTimers()')
+    settle()
+    check("50s left" in ctx.eval('document.getElementById("adZw").textContent'), "Z-Wave countdown")
+    ctx.eval('__api["/api/status"].controller.inclusion = "idle"; __api["/api/status"].controller.inclusion_result = "timeout"; __runTimers()')
+    settle()
+    zt = ctx.eval('document.getElementById("adZw").textContent + " | " + JSON.stringify(addZw) + " | " + JSON.stringify(__api["/api/status"].controller.inclusion)')
+    check("No device answered" in zt, f"Z-Wave timeout explained {zt!r}")
+    # Look again starts a scan with Bluetooth, no Wi-Fi list
+    ctx.eval('document.getElementById("adAgain").click()')
+    settle()
+    p = [x for x in posts() if x["path"] == "/api/scan"]
+    check(p and p[0]["body"] == {"network": True, "wifi": False, "bluetooth": True}, f"look again -> {p}")
+    ctx.eval('document.getElementById("adClose").click()')
+    settle()
+    check(not ctx.eval('document.getElementById("addDlg").classList.contains("show")'), "Done closes")
+    # an old look: opening starts a new one
+    scan_add["finished"] = now - 3600
+    ctx.eval(f'__api["/api/scan"] = {json.dumps(scan_add)}; document.getElementById("btnAdd").click()')
+    settle()
+    check(any(x["path"] == "/api/scan" for x in posts()), "a stale look starts a new scan")
+    ctx.eval('document.getElementById("adClose").click()')
+    check(errors() == [], "no errors in add device")
     sys.exit(1 if failures else 0)
 
 

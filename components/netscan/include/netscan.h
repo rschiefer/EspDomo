@@ -81,5 +81,17 @@ void netscan_host_guess(const netscan_result_t *r, const netscan_host_t *h, cons
 void netscan_ble_guess(const netscan_ble_t *b, const char **kind, const char **protocol);
 const char *netscan_ble_company(uint16_t company);
 
-/* The results as JSON (caller frees) */
+/* What EspDomo can do with it, for the "Add device" list: "kasa", "camera", "presence" (a phone,
+ * home / away) can be added; "tuya", "shelly", "esphome", "hue", "matter" are recognised but
+ * not handled yet; NULL = nothing (the hub itself, the router, TVs, other hubs...). */
+const char *netscan_host_add(const netscan_result_t *r, const netscan_host_t *h);
+/* "mesh_light" (a Bluetooth Mesh light waiting to be set up), "matter", or NULL */
+const char *netscan_ble_add(const netscan_ble_t *b);
+
+/* Is this already in EspDomo? (add is netscan_host_add's answer; mac "" when unknown) */
+typedef bool (*netscan_known_fn)(const char *add, const char *ip, const char *mac, void *ctx);
+
+/* The results as JSON (caller frees). Hosts and Bluetooth devices EspDomo could take get
+ * "add"; with a known function, hosts already in EspDomo also get "known":true. */
 char *netscan_json(const netscan_result_t *r);
+char *netscan_json_ex(const netscan_result_t *r, netscan_known_fn known, void *ctx);

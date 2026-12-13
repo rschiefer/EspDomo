@@ -13,6 +13,8 @@ struct cJSON;
 
 /* Loads the saved plugs. Call before zw_driver_start (the provider is handed to it). */
 const struct hub_provider *kasa_init(void);
+/* Is the plug at this address (or with this MAC, "" = unknown) already added? */
+bool kasa_knows(const char *ip, const char *mac);
 /* Starts the task (needs the network). */
 esp_err_t kasa_start(void);
 /* /api/kasa...: returns the HTTP status, *out malloc'd JSON. Called on the web server task. */

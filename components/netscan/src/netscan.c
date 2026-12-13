@@ -117,6 +117,9 @@ void netscan_ble_parse(netscan_ble_t *b, const uint8_t *d, int len)
         case 0x03:
             for (int k = 0; k + 1 < vl; k += 2) add_uuid(b, (uint16_t)(v[k] | v[k + 1] << 8));
             break;
+        case 0x2B: /* Bluetooth Mesh beacon: type 0 = a device waiting to be set up (PB-ADV) */
+            if (vl >= 1 && v[0] == 0x00) add_uuid(b, 0x1827);
+            break;
         case 0x16: /* service data, 16-bit UUID */
             if (vl >= 2) add_uuid(b, (uint16_t)(v[0] | v[1] << 8));
             break;
@@ -166,6 +169,7 @@ void netscan_ble_guess(const netscan_ble_t *b, const char **kind, const char **p
 {
     *protocol = "Bluetooth LE";
     if (has_uuid(b, 0xFFF6)) { *kind = "Matter device waiting to be set up"; *protocol = "Bluetooth LE (Matter setup)"; return; }
+    if (has_uuid(b, 0x1827)) { *kind = "Bluetooth Mesh light waiting to be set up"; *protocol = "Bluetooth Mesh"; return; }
     if (has_uuid(b, 0xFCD2)) { *kind = "BTHome sensor"; return; }
     if (has_uuid(b, 0xFE95)) { *kind = "Xiaomi device"; return; }
     if (has_uuid(b, 0xFEED) || has_uuid(b, 0xFEEC)) { *kind = "Tile tracker"; return; }
@@ -229,6 +233,43 @@ void netscan_host_guess(const netscan_result_t *r, const netscan_host_t *h, cons
     *kind = "Unknown";
 }
 
+const char *netscan_host_add(const netscan_result_t *r, const netscan_host_t *h)
+{
+    if (!memcmp(h->ip, r->self_ip, 4) || !memcmp(h->ip, r->gateway, 4)) return NULL;
+    const char *v = h->has_mac ? netscan_vendor(h->mac) : NULL;
+    if (has_port(h, 9999)) return "kasa";
+    if (has_port(h, 6668)) return "tuya";
+    if (host_has_service(h, "shelly")) return "shelly";
+    if (host_has_service(h, "esphomelib")) return "esphome";
+    if (host_has_service(h, "hue")) return "hue";
+    if (has_port(h, 3480) || has_port(h, 8123)) return NULL; /* other hubs */
+    if (has_port(h, 554)) return "camera";
+    if (host_has_service(h, "matter")) {
+        /* Echos, Cast speakers and Apple TVs announce Matter as controllers: not devices to add */
+        const char *kind, *proto;
+        netscan_host_guess(r, h, &kind, &proto);
+        bool controller = has_port(h, 4070) || has_port(h, 8009) || has_port(h, 7000) ||
+                          (v && (!strcmp(v, "Amazon") || !strcmp(v, "Apple") || !strncmp(v, "Google", 6))) ||
+                          strstr(kind, "Echo") || strstr(kind, "Cast") || strstr(kind, "Apple TV");
+        return controller ? NULL : "matter";
+    }
+    /* a phone: answers like an iPhone, or uses a private (per-network) address and isn't
+     * a TV, speaker or printer */
+    if (has_port(h, 62078)) return "presence";
+    if (v && !strcmp(v, "Private address") && !has_port(h, 8009) && !has_port(h, 7000) &&
+        !has_port(h, 631) && !has_port(h, 9100) && !h->services[0]) {
+        return "presence";
+    }
+    return NULL;
+}
+
+const char *netscan_ble_add(const netscan_ble_t *b)
+{
+    if (has_uuid(b, 0x1827)) return "mesh_light";
+    if (has_uuid(b, 0xFFF6)) return "matter";
+    return NULL;
+}
+
 static void ip_str(const uint8_t ip[4], char *buf, size_t len)
 {
     snprintf(buf, len, "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
@@ -260,7 +301,9 @@ static void err_field(cJSON *errs, const char *key, const char *msg)
     if (msg[0]) cJSON_AddStringToObject(errs, key, msg);
 }
 
-char *netscan_json(const netscan_result_t *r)
+char *netscan_json(const netscan_result_t *r) { return netscan_json_ex(r, NULL, NULL); }
+
+char *netscan_json_ex(const netscan_result_t *r, netscan_known_fn known, void *ctx)
 {
     static const char *const AUTH[] = {"open", "WEP", "WPA", "WPA2", "WPA/WPA2", "WPA3", "WPA2/WPA3", "enterprise"};
     char buf[24];
@@ -296,6 +339,14 @@ char *netscan_json(const netscan_result_t *r)
             if ((h->ports >> k) & 1) cJSON_AddItemToArray(ports, cJSON_CreateNumber(NETSCAN_PORTS[k]));
         }
         if (h->services[0]) cJSON_AddStringToObject(x, "services", h->services);
+        const char *add = netscan_host_add(r, h);
+        if (add) {
+            cJSON_AddStringToObject(x, "add", add);
+            char ip[16], mac[18] = "";
+            ip_str(h->ip, ip, sizeof(ip));
+            if (h->has_mac) mac_str(h->mac, mac, sizeof(mac));
+            if (known && known(add, ip, mac, ctx)) cJSON_AddBoolToObject(x, "known", true);
+        }
         cJSON_AddItemToArray(ha, x);
     }
     free(hosts);
@@ -344,6 +395,8 @@ char *netscan_json(const netscan_result_t *r)
         }
         cJSON_AddStringToObject(x, "kind", kind);
         cJSON_AddStringToObject(x, "protocol", proto);
+        const char *add = netscan_ble_add(b);
+        if (add) cJSON_AddStringToObject(x, "add", add);
         if (b->n_uuids) {
             cJSON *u = cJSON_AddArrayToObject(x, "uuids");
             for (int k = 0; k < b->n_uuids; k++) {

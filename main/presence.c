@@ -299,3 +299,13 @@ bool presence_restore_json(const cJSON *arr)
     kick();
     return ok;
 }
+
+bool presence_knows(const char *mac)
+{
+    uint8_t m[6];
+    if (!s_lock || !pres_parse_mac(mac, m)) return false;
+    lock();
+    bool found = pres_by_mac(&s_list, m) != NULL;
+    unlock();
+    return found;
+}

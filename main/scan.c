@@ -24,8 +24,14 @@
 #include "lwip/tcpip.h"
 #include "mdns.h"
 #include "lan.h"
+#include "cam.h"
+#include "kasa.h"
 #include "mesh.h"
 #include "netscan.h"
+#include "notify.h"
+#include "presence.h"
+#include "storage.h"
+#include "zw_driver.h"
 
 #if CONFIG_BT_NIMBLE_ENABLED
 #include "host/ble_hs.h"
@@ -389,6 +395,110 @@ static void scan_ble(void)
 }
 #endif
 
+/* ---- discovery: new devices the hub could add ---- */
+
+/* already in EspDomo? (netscan_known_fn) */
+static bool known(const char *add, const char *ip, const char *mac, void *ctx)
+{
+    (void)ctx;
+    if (!strcmp(add, "kasa")) return kasa_knows(ip, mac);
+    if (!strcmp(add, "camera")) return cam_knows(ip, mac);
+    if (!strcmp(add, "presence")) return mac[0] && presence_knows(mac);
+    return false;
+}
+
+#define DISC_NS "disc"
+#define SEEN_MAX 64 /* hardware addresses already told about, newest last */
+
+/* Runs in the driver task after each scan: one notification for devices the hub can add that it
+ * hasn't told about before. Phones are left to the Add device list (no notification). */
+static void discover_fn(zw_ctrl_t *c, void *arg)
+{
+    (void)c;
+    (void)arg;
+    static char seen[SEEN_MAX * 13 + 1]; /* "aabbccddeeff," x n (driver task only) */
+    if (storage_get_str(DISC_NS, "seen", seen, sizeof(seen)) != ESP_OK) seen[0] = 0;
+    static char what[160], one_name[48]; /* driver task only: its stack is tight */
+    what[0] = one_name[0] = 0;
+    int n_new = 0;
+    bool changed = false;
+    LOCK();
+    for (int i = 0; i < s_res->n_hosts + s_res->n_ble; i++) {
+        const char *add, *label;
+        char key[13], ip[16] = "", mac[18] = "";
+        const char *name = "";
+        if (i < s_res->n_hosts) {
+            const netscan_host_t *h = &s_res->hosts[i];
+            add = netscan_host_add(s_res, h);
+            if (!add || !h->has_mac) continue;
+            snprintf(ip, sizeof(ip), "%u.%u.%u.%u", h->ip[0], h->ip[1], h->ip[2], h->ip[3]);
+            const uint8_t *m = h->mac;
+            snprintf(mac, sizeof(mac), "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
+            snprintf(key, sizeof(key), "%02x%02x%02x%02x%02x%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
+            name = h->name;
+        } else {
+            const netscan_ble_t *b = &s_res->ble[i - s_res->n_hosts];
+            add = netscan_ble_add(b);
+            if (!add) continue;
+            const uint8_t *m = b->addr;
+            snprintf(key, sizeof(key), "%02x%02x%02x%02x%02x%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
+        }
+        if (!strcmp(add, "kasa")) label = "a TP-Link Kasa plug";
+        else if (!strcmp(add, "camera")) label = "a camera";
+        else if (!strcmp(add, "mesh_light")) label = "a Bluetooth light";
+        else continue; /* phones, and kinds the hub can't add yet */
+        if (ip[0] && known(add, ip, mac, NULL)) continue;
+        if (strstr(seen, key)) continue;
+        /* remember it (dropping the oldest when full) */
+        size_t len = strlen(seen);
+        if (len + 13 >= sizeof(seen)) {
+            memmove(seen, seen + 13, len - 13 + 1);
+            len -= 13;
+        }
+        snprintf(seen + len, sizeof(seen) - len, "%s,", key);
+        changed = true;
+        if (n_new++ < 3) {
+            size_t wl = strlen(what);
+            snprintf(what + wl, sizeof(what) - wl, "%s%s", wl ? ", " : "", label);
+        }
+        if (n_new == 1) snprintf(one_name, sizeof(one_name), "%s", name);
+    }
+    UNLOCK();
+    if (changed) storage_set_str(DISC_NS, "seen", seen);
+    if (!n_new) return;
+    static char msg[320];
+    if (n_new == 1) {
+        snprintf(msg, sizeof(msg), "Found %s%s%s%s. Press + Add device on the dashboard to add it.", what,
+                 one_name[0] ? " (" : "", one_name, one_name[0] ? ")" : "");
+    } else {
+        snprintf(msg, sizeof(msg), "Found %d devices the hub can add: %s%s. Press + Add device on the dashboard.", n_new,
+                 what, n_new > 3 ? " and more" : "");
+    }
+    ESP_LOGI(TAG, "%s", msg);
+    notify_send(n_new == 1 ? "New device found" : "New devices found", msg);
+}
+
+/* the quiet network-only scan: 2 minutes after start, then every 6 hours. Its own small task,
+ * stack in PSRAM (it never writes flash): the timer task's 2 KB stack is too small for starting
+ * a scan. */
+static void autoscan_task(void *arg)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(120 * 1000));
+    for (;;) {
+        if (hubscan_start(true, false, false) == ESP_OK) ESP_LOGI(TAG, "looking for new devices");
+        vTaskDelay(pdMS_TO_TICKS(6 * 3600 * 1000));
+    }
+}
+
+esp_err_t hubscan_auto_start(void)
+{
+    if (!s_lock) s_lock = xSemaphoreCreateMutex();
+    if (!s_lock) return ESP_ERR_NO_MEM;
+    return xTaskCreatePinnedToCoreWithCaps(autoscan_task, "autoscan", 3072, NULL, 2, NULL, tskNO_AFFINITY,
+                                           MALLOC_CAP_SPIRAM) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
 /* ---- task and API ---- */
 
 static void hubscan_task(void *arg)
@@ -403,6 +513,8 @@ static void hubscan_task(void *arg)
     snprintf(s_res->phase, sizeof(s_res->phase), "done");
     ESP_LOGI(TAG, "done: %d devices, %d networks, %d bluetooth", s_res->n_hosts, s_res->n_aps, s_res->n_ble);
     UNLOCK();
+    /* tell about new devices: notifying writes flash, which this task (PSRAM stack) must not */
+    zw_driver_post(discover_fn, NULL);
     vTaskDeleteWithCaps(NULL); /* the stack is in PSRAM: this task never writes flash */
 }
 
@@ -435,7 +547,7 @@ char *hubscan_json(void)
 {
     if (!s_lock || !s_res) return strdup("{\"running\":false,\"phase\":\"\",\"hosts\":[],\"wifi\":[],\"bluetooth\":[],\"errors\":{}}");
     LOCK();
-    char *s = netscan_json(s_res);
+    char *s = netscan_json_ex(s_res, known, NULL);
     UNLOCK();
     return s;
 }
