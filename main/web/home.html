@@ -836,7 +836,16 @@ function climateControls(e) {
   for (const m of a.hvac_modes || []) sel.append(el("option", { value: m, selected: m === e.state, text: m.replace("_", " ") }));
   sel.value = e.state;
   sel.addEventListener("change", () => call(e, "climate.set_hvac_mode", { hvac_mode: sel.value }));
-  const parts = [el("div", { class: "row" }, sel)];
+  const row = el("div", { class: "row" }, sel);
+  /* the fan: its own setting (auto = with the heating / cooling, on = all the time) */
+  if ((a.fan_modes || []).length) {
+    const fan = el("select", { disabled: off, title: "Fan" });
+    for (const m of a.fan_modes) fan.append(el("option", { value: m, selected: m === a.fan_mode, text: `Fan ${m.replace(/_/g, " ")}` }));
+    if (a.fan_mode) fan.value = a.fan_mode;
+    fan.addEventListener("change", () => call(e, "climate.set_fan_mode", { fan_mode: fan.value }));
+    row.append(fan);
+  }
+  const parts = [row];
   if (a.temperature !== undefined) {
     const shown = el("span", { class: "state", text: `${a.temperature}°` });
     let target = a.temperature;
@@ -853,7 +862,7 @@ function climateControls(e) {
   }
   const info = [];
   if (a.current_temperature !== undefined) info.push(`now ${a.current_temperature}°`);
-  if (a.hvac_action) info.push(a.hvac_action);
+  if (a.hvac_action) info.push(a.hvac_action === "fan" ? "fan running" : a.hvac_action);
   if (info.length) parts.push(el("div", { class: "dev", text: info.join(" · ") }));
   return parts;
 }
@@ -1731,7 +1740,7 @@ const SERVICES = {
   switch: ["turn_on", "turn_off", "toggle"], siren: ["turn_on", "turn_off", "toggle"],
   light: ["turn_on", "turn_off", "toggle"], fan: ["turn_on", "turn_off", "set_percentage"],
   cover: ["open_cover", "close_cover", "set_cover_position"],
-  climate: ["set_hvac_mode", "set_temperature", "turn_off"], number: ["set_value"], button: ["press"],
+  climate: ["set_hvac_mode", "set_fan_mode", "set_temperature", "turn_off"], number: ["set_value"], button: ["press"],
   input_boolean: ["turn_on", "turn_off", "toggle"], input_select: ["select_option", "select_next", "select_previous"],
   timer: ["start", "pause", "cancel", "finish"], scene: ["turn_on"],
   alarm_control_panel: ["alarm_arm_away", "alarm_arm_home", "alarm_arm_night", "alarm_disarm", "alarm_trigger"],
@@ -1740,6 +1749,7 @@ const SERVICES = {
 const SERVICE_DATA = {
   "light.turn_on": ["brightness_pct", "brightness %", "number"], "fan.set_percentage": ["percentage", "%", "number"],
   "cover.set_cover_position": ["position", "position %", "number"], "climate.set_hvac_mode": ["hvac_mode", "mode", "mode"],
+  "climate.set_fan_mode": ["fan_mode", "fan", "fan"],
   "climate.set_temperature": ["temperature", "°", "number"], "number.set_value": ["value", "value", "number"],
   "input_select.select_option": ["option", "option", "option"], "timer.start": ["duration", "s (empty = its own)", "number"],
 };
@@ -2003,10 +2013,10 @@ function actionRow(a) {
         dataInput = null;
         if (!d) { dataHolder.replaceChildren(); return; }
         const cur = a.data ? a.data[d[0]] : undefined;
-        if (d[2] === "mode" || d[2] === "option") {
+        if (d[2] === "mode" || d[2] === "fan" || d[2] === "option") {
           const e = entityById(ent.value), at = (e && e.attributes) || {};
           dataInput = el("select");
-          for (const m of (d[2] === "mode" ? at.hvac_modes : at.options) || []) dataInput.append(el("option", { value: m, text: m.replace("_", " "), selected: m === cur }));
+          for (const m of (d[2] === "mode" ? at.hvac_modes : d[2] === "fan" ? at.fan_modes : at.options) || []) dataInput.append(el("option", { value: m, text: m.replace("_", " "), selected: m === cur }));
           if (cur) dataInput.value = cur;
         } else {
           dataInput = numInput(cur, d[1]);
@@ -2028,7 +2038,7 @@ function actionRow(a) {
         const o = { service: svc.value, entity_id: ent.value };
         const d = SERVICE_DATA[svc.value];
         if (d && dataInput && dataInput.value !== "") {
-          const v = d[2] === "mode" || d[2] === "option" ? dataInput.value : Number(dataInput.value);
+          const v = d[2] === "mode" || d[2] === "fan" || d[2] === "option" ? dataInput.value : Number(dataInput.value);
           if (typeof v === "number" && !Number.isFinite(v)) throw `${d[1]} must be a number`;
           o.data = { [d[0]]: v };
         } else if (d && svc.value !== "light.turn_on") {

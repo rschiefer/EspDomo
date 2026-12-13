@@ -42,7 +42,7 @@ Working today (v0.3.0), verified on the real ZST39 unless noted:
 - Sleeping devices: commands are queued until the device wakes up
 - Command classes: Basic, Binary/Multilevel Switch, Binary/Multilevel Sensor,
   Meter, Notification, Battery, Central Scene, Configuration, Thermostat
-  Mode / Setpoint / Operating State, Color Switch, Indicator, Association /
+  Mode / Setpoint / Operating State / Fan Mode / Fan State, Color Switch, Indicator, Association /
   Multi Channel Association / Association Group Info, Supervision, CRC-16,
   Multi Command
 - Network heal (neighbor rediscovery) for one device or the whole network.
@@ -282,7 +282,7 @@ One page for the hub itself, in tabs:
 every device's entities by room, the way Home Assistant does: switches and
 sirens with a toggle (an Aeotec Siren Gen5 also gets Sound 1–5 and Low / Medium /
 High volume, used when it turns on), lights and fans with a slider, covers with open / close /
-position, thermostats with mode and setpoint, sensors with their value, door
+position, thermostats with mode, fan and setpoint, sensors with their value, door
 and motion sensors as Open / Closed, Detected / Clear. It follows changes live.
 
 - **Favourites**: the ☆ on a tile (or "Show in Favourites" in its settings)
@@ -759,7 +759,7 @@ How devices appear in Home Assistant:
 |---|---|
 | Binary Switch | switch; siren for devices whose class is Siren (e.g. Aeotec Siren Gen5: also tones 1–5 and volume, through its parameter 37) |
 | Multilevel Switch | light (dimmer); cover for shade/blind motors; fan for fan controllers (from the device class) |
-| Thermostat Mode + Setpoint + Operating State | one climate entity (mode, target temperature, heat/cool range, current temperature, heating/cooling) plus a number per setpoint |
+| Thermostat Mode + Setpoint + Operating State (+ Fan Mode, Fan State) | one climate entity (mode, target temperature, heat/cool range, current temperature, heating/cooling, fan auto/on and whether the fan runs) plus a number per setpoint. Only the modes and fan modes the thermostat says it supports are offered |
 | Multilevel Sensor, Meter, Battery | sensor (energy as total_increasing) |
 | Binary Sensor, Notification | binary_sensor with its class (from the sensor type, or a table of known models such as the Aeotec Recessed Door Sensor Gen5) |
 | Basic Set from a sensor with Binary Sensor | updates that binary sensor (many door sensors report only this way) |

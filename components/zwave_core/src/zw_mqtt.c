@@ -164,9 +164,11 @@ static void climate_config(cJSON *o, const char *prefix, const zw_node_t *n, con
     cJSON_AddStringToObject(o, "mode_state_topic", st);
     cJSON_AddStringToObject(o, "mode_command_topic", set);
     cJSON *modes = cJSON_AddArrayToObject(o, "modes");
+    const zw_value_t *sup = zw_node_value(n, ep, CC_THERMOSTAT_MODE, THERMO_PROP_SUPPORTED, 0);
+    uint32_t mask = sup && sup->value ? (uint32_t)sup->value : 0xFFFFFFFF;
     int k = snprintf(tpl, sizeof(tpl), "{{ {");
     for (size_t i = 0; i < N_CLIMATE_MODES; i++) {
-        cJSON_AddItemToArray(modes, cJSON_CreateString(CLIMATE_MODES[i].ha));
+        if (mask & (1u << CLIMATE_MODES[i].zw)) cJSON_AddItemToArray(modes, cJSON_CreateString(CLIMATE_MODES[i].ha));
         k += snprintf(tpl + k, sizeof(tpl) - (size_t)k, "%s%u:'%s'", i ? "," : "", CLIMATE_MODES[i].zw,
                       CLIMATE_MODES[i].ha);
     }
@@ -209,6 +211,30 @@ static void climate_config(cJSON *o, const char *prefix, const zw_node_t *n, con
         topics_of(prefix, id, cur, st, sizeof(st), NULL, 0);
         cJSON_AddStringToObject(o, "current_temperature_topic", st);
     }
+    const zw_value_t *fan = zw_node_value(n, ep, CC_THERMOSTAT_FAN_MODE, 0, 0);
+    if (fan) {
+        static const char *const FANS[] = {"auto", "on", "auto_high", "on_high", "auto_medium", "on_medium",
+                                           "circulation", "humidity_circulation", "left_right", "up_down", "quiet",
+                                           "external_circulation"};
+        const zw_value_t *fs = zw_node_value(n, ep, CC_THERMOSTAT_FAN_MODE, THERMO_PROP_SUPPORTED, 0);
+        uint32_t fmask = fs && fs->value ? (uint32_t)fs->value : 0x3;
+        topics_of(prefix, id, fan, st, sizeof(st), set, sizeof(set));
+        cJSON_AddStringToObject(o, "fan_mode_state_topic", st);
+        cJSON_AddStringToObject(o, "fan_mode_command_topic", set);
+        cJSON *fm = cJSON_AddArrayToObject(o, "fan_modes");
+        k = snprintf(tpl, sizeof(tpl), "{%% set f = [");
+        for (size_t i = 0; i < sizeof(FANS) / sizeof(FANS[0]); i++) {
+            if (fmask & (1u << i)) cJSON_AddItemToArray(fm, cJSON_CreateString(FANS[i]));
+            k += snprintf(tpl + k, sizeof(tpl) - (size_t)k, "%s'%s'", i ? "," : "", FANS[i]);
+        }
+        snprintf(tpl + k, sizeof(tpl) - (size_t)k, "] %%}{{ f[value | int] if value | int < f | length else 'auto' }}");
+        cJSON_AddStringToObject(o, "fan_mode_state_template", tpl);
+        k = snprintf(tpl, sizeof(tpl), "{{ [");
+        for (size_t i = 0; i < sizeof(FANS) / sizeof(FANS[0]); i++)
+            k += snprintf(tpl + k, sizeof(tpl) - (size_t)k, "%s'%s'", i ? "," : "", FANS[i]);
+        snprintf(tpl + k, sizeof(tpl) - (size_t)k, "].index(value) }}");
+        cJSON_AddStringToObject(o, "fan_mode_command_template", tpl);
+    }
     const zw_value_t *op = zw_node_value(n, ep, CC_THERMOSTAT_OP_STATE, 0, 0);
     if (op) {
         topics_of(prefix, id, op, st, sizeof(st), NULL, 0);
@@ -224,7 +250,7 @@ static void climate_config(cJSON *o, const char *prefix, const zw_node_t *n, con
 
 bool zw_mqtt_climate_input(const zw_value_t *v)
 {
-    return v->cc == CC_THERMOSTAT_SETPOINT || v->cc == CC_THERMOSTAT_OP_STATE ||
+    return v->cc == CC_THERMOSTAT_SETPOINT || v->cc == CC_THERMOSTAT_OP_STATE || v->cc == CC_THERMOSTAT_FAN_MODE ||
            (v->cc == CC_SENSOR_MULTILEVEL && v->prop == 1);
 }
 

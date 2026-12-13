@@ -76,6 +76,7 @@ typedef struct {
 #define HUB_FAN_TURN_ON               32
 #define HUB_CLIMATE_TARGET_TEMP       1
 #define HUB_CLIMATE_TARGET_TEMP_RANGE 2
+#define HUB_CLIMATE_FAN_MODE          8
 #define HUB_CLIMATE_TURN_OFF          128
 #define HUB_CLIMATE_TURN_ON           256
 #define HUB_SIREN_TURN_ON             1

@@ -65,7 +65,7 @@ const char *zw_entity_domain(const zw_node_t *n, const zw_value_t *v)
     case CC_SENSOR_BINARY: return "binary_sensor";
     case CC_NOTIFICATION: return v->prop ? "binary_sensor" : NULL;
     case CC_THERMOSTAT_SETPOINT: return "number";
-    case CC_THERMOSTAT_MODE: return "climate";
+    case CC_THERMOSTAT_MODE: return v->prop == 0 ? "climate" : NULL; /* not the supported-modes list */
     case CC_CENTRAL_SCENE:
     case CC_SCENE_ACTIVATION: return "event";
     default: return NULL;
@@ -327,6 +327,7 @@ static void value_entity(const zw_ctrl_t *c, const zw_node_t *n, const zw_value_
         e->supported_features = HUB_CLIMATE_TURN_OFF | HUB_CLIMATE_TURN_ON;
         if (heat || cool) e->supported_features |= HUB_CLIMATE_TARGET_TEMP;
         if (heat && cool) e->supported_features |= HUB_CLIMATE_TARGET_TEMP_RANGE;
+        if (zw_node_value(n, v->endpoint, CC_THERMOSTAT_FAN_MODE, 0, 0)) e->supported_features |= HUB_CLIMATE_FAN_MODE;
     } else if (!strcmp(domain, "number")) {
         e->device_class = "temperature";
         e->unit = *unit ? unit : NULL;
@@ -390,6 +391,19 @@ static const struct {
 static const char *const ACTIONS[] = {"idle", "heating", "cooling", "fan",     "heating", "cooling",
                                       "fan",  "heating", "heating", "cooling", "heating", "heating"};
 
+/* Z-Wave fan mode <-> HA fan mode */
+static const char *const FAN_MODES[] = {"auto", "on", "auto_high", "on_high", "auto_medium", "on_medium",
+                                        "circulation", "humidity_circulation", "left_right", "up_down", "quiet",
+                                        "external_circulation"};
+#define N_FAN_MODES (sizeof(FAN_MODES) / sizeof(FAN_MODES[0]))
+
+/* the modes a thermostat said it supports (bit n = mode n), all when it didn't say */
+static uint32_t supported_modes(const zw_node_t *n, uint8_t ep, uint8_t cc, uint32_t all)
+{
+    const zw_value_t *s = zw_node_value(n, ep, cc, THERMO_PROP_SUPPORTED, 0);
+    return s && s->value ? (uint32_t)s->value : all;
+}
+
 static const char *hvac_of(int32_t zw)
 {
     for (size_t i = 0; i < N_HVAC; i++) {
@@ -421,7 +435,20 @@ static void climate_state(const zw_node_t *n, const zw_value_t *mode, char *stat
     if (!attrs) return;
     uint8_t ep = mode->endpoint;
     cJSON *modes = cJSON_AddArrayToObject(attrs, "hvac_modes");
-    for (size_t i = 0; i < N_HVAC; i++) cJSON_AddItemToArray(modes, cJSON_CreateString(HVAC[i].ha));
+    uint32_t sup = supported_modes(n, ep, CC_THERMOSTAT_MODE, 0xFFFFFFFF);
+    for (size_t i = 0; i < N_HVAC; i++)
+        if (sup & (1u << HVAC[i].zw)) cJSON_AddItemToArray(modes, cJSON_CreateString(HVAC[i].ha));
+    const zw_value_t *fan = zw_node_value(n, ep, CC_THERMOSTAT_FAN_MODE, 0, 0);
+    if (fan) {
+        if (fan->value >= 0 && fan->value < (int32_t)N_FAN_MODES)
+            cJSON_AddStringToObject(attrs, "fan_mode", FAN_MODES[fan->value]);
+        cJSON *fm = cJSON_AddArrayToObject(attrs, "fan_modes");
+        uint32_t fsup = supported_modes(n, ep, CC_THERMOSTAT_FAN_MODE, 0x3); /* auto / on */
+        for (size_t i = 0; i < N_FAN_MODES; i++)
+            if (fsup & (1u << i)) cJSON_AddItemToArray(fm, cJSON_CreateString(FAN_MODES[i]));
+    }
+    const zw_value_t *fst = zw_node_value(n, ep, CC_THERMOSTAT_FAN_STATE, 0, 0);
+    if (fst) cJSON_AddStringToObject(attrs, "fan_state", fst->value ? "running" : "idle");
     const zw_value_t *heat = zw_node_value(n, ep, CC_THERMOSTAT_SETPOINT, 1, 0);
     const zw_value_t *cool = zw_node_value(n, ep, CC_THERMOSTAT_SETPOINT, 2, 0);
     const zw_value_t *sp = active_setpoint(n, ep, mode->value);
@@ -437,8 +464,9 @@ static void climate_state(const zw_node_t *n, const zw_value_t *mode, char *stat
     const zw_value_t *op = zw_node_value(n, ep, CC_THERMOSTAT_OP_STATE, 0, 0);
     if (op) {
         int a = op->value;
-        cJSON_AddStringToObject(attrs, "hvac_action",
-                                a >= 0 && a < (int)(sizeof(ACTIONS) / sizeof(ACTIONS[0])) ? ACTIONS[a] : "idle");
+        const char *act = a >= 0 && a < (int)(sizeof(ACTIONS) / sizeof(ACTIONS[0])) ? ACTIONS[a] : "idle";
+        if (!strcmp(act, "idle") && fst && fst->value) act = "fan"; /* only the fan runs */
+        cJSON_AddStringToObject(attrs, "hvac_action", act);
     }
     cJSON_AddNumberToObject(attrs, "min_temp", f ? 40 : 5);
     cJSON_AddNumberToObject(attrs, "max_temp", f ? 95 : 35);
@@ -652,8 +680,20 @@ static hub_result_t climate_service(zw_ctrl_t *c, const zw_node_t *n, const zw_v
             if (!cJSON_IsString(m)) return HUB_ERR_INVALID;
             want = m->valuestring;
         }
+        uint32_t sup = supported_modes(n, ep, CC_THERMOSTAT_MODE, 0xFFFFFFFF);
         for (size_t i = 0; i < N_HVAC; i++) {
-            if (!strcmp(HVAC[i].ha, want)) return set(c, n, mode, HVAC[i].zw);
+            if (!strcmp(HVAC[i].ha, want)) return sup & (1u << HVAC[i].zw) ? set(c, n, mode, HVAC[i].zw) : HUB_ERR_NOT_SUPPORTED;
+        }
+        return HUB_ERR_INVALID;
+    }
+    if (!strcmp(svc, "set_fan_mode")) {
+        const cJSON *m = data ? cJSON_GetObjectItemCaseSensitive(data, "fan_mode") : NULL;
+        const zw_value_t *fan = zw_node_value(n, ep, CC_THERMOSTAT_FAN_MODE, 0, 0);
+        if (!fan) return HUB_ERR_NOT_SUPPORTED;
+        if (!cJSON_IsString(m)) return HUB_ERR_INVALID;
+        uint32_t fsup = supported_modes(n, ep, CC_THERMOSTAT_FAN_MODE, 0x3);
+        for (size_t i = 0; i < N_FAN_MODES; i++) {
+            if (!strcmp(FAN_MODES[i], m->valuestring)) return fsup & (1u << i) ? set(c, n, fan, (int32_t)i) : HUB_ERR_INVALID;
         }
         return HUB_ERR_INVALID;
     }
@@ -936,6 +976,8 @@ void zw_entity_on_event(zw_ctrl_t *c, zw_entity_bridge_t *b, const hub_sink_t *s
         }
         /* entities that read this value too */
         bool climate_input = v->cc == CC_THERMOSTAT_SETPOINT || v->cc == CC_THERMOSTAT_OP_STATE ||
+                             v->cc == CC_THERMOSTAT_FAN_MODE || v->cc == CC_THERMOSTAT_FAN_STATE ||
+                             (v->cc == CC_THERMOSTAT_MODE && v->prop == THERMO_PROP_SUPPORTED) ||
                              (v->cc == CC_SENSOR_MULTILEVEL && v->prop == 1);
         if (climate_input) {
             for (int ep = 0; ep <= n->info.ep_count; ep++) {

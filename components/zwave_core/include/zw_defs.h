@@ -136,6 +136,11 @@
 #define CC_THERMOSTAT_MODE            0x40
 #define CC_THERMOSTAT_SETPOINT        0x43
 #define CC_THERMOSTAT_OP_STATE        0x42
+#define CC_THERMOSTAT_FAN_MODE        0x44
+#define CC_THERMOSTAT_FAN_STATE       0x45
+#define THERMO_SUPPORTED_GET          0x04  /* Thermostat Mode / Fan Mode Supported Get */
+#define THERMO_SUPPORTED_REPORT       0x05
+#define THERMO_PROP_SUPPORTED         0xFF  /* value prop: the modes a device supports, bit n = mode n */
 #define CC_DOOR_LOCK                  0x62
 #define CC_CRC16_ENCAP                0x56
 #define CC_ASSOCIATION_GRP_INFO       0x59

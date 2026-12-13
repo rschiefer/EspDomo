@@ -479,8 +479,20 @@ void cc_handle(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *d, size_t 
         break;
 
     case CC_THERMOSTAT_MODE:
+    case CC_THERMOSTAT_FAN_MODE:
         if (cmd == CMD_REPORT && len >= 3) {
-            value_update(c, n, ep, CC_THERMOSTAT_MODE, 0, 0, d[2] & 0x1F, 0, 0, 1);
+            value_update(c, n, ep, cc, 0, 0, d[2] & (cc == CC_THERMOSTAT_MODE ? 0x1F : 0x0F), 0, 0, 1);
+        } else if (cmd == THERMO_SUPPORTED_REPORT && len >= 3) {
+            /* bit n of the bit mask = mode n (up to 31) */
+            uint32_t mask = 0;
+            for (size_t i = 2; i < len && i < 6; i++) mask |= (uint32_t)d[i] << (8 * (i - 2));
+            value_update(c, n, ep, cc, THERMO_PROP_SUPPORTED, 0, (int32_t)(mask & 0x7FFFFFFF), 0, 0, 4);
+        }
+        break;
+
+    case CC_THERMOSTAT_FAN_STATE:
+        if (cmd == CMD_REPORT && len >= 3) {
+            value_update(c, n, ep, CC_THERMOSTAT_FAN_STATE, 0, 0, d[2] & 0x0F, 0, 0, 1);
         }
         break;
 
@@ -595,10 +607,11 @@ zw_status_t zw_ctrl_set_value(zw_ctrl_t *c, uint16_t node_id, uint8_t ep, uint8_
         break;
     }
     case CC_THERMOSTAT_MODE:
-        if (value < 0 || value > 31) return ZW_ERR_INVALID;
-        cmd[0] = CC_THERMOSTAT_MODE;
+    case CC_THERMOSTAT_FAN_MODE:
+        if (prop != 0 || value < 0 || value > (cc == CC_THERMOSTAT_MODE ? 31 : 15)) return ZW_ERR_INVALID;
+        cmd[0] = cc;
         cmd[1] = CMD_SET;
-        cmd[2] = (uint8_t)value;
+        cmd[2] = (uint8_t)value; /* fan mode v3+: bit 7 (off) clear */
         len = 3;
         break;
     case CC_THERMOSTAT_SETPOINT: {
@@ -644,6 +657,15 @@ zw_status_t zw_ctrl_set_value(zw_ctrl_t *c, uint16_t node_id, uint8_t ep, uint8_
     } else if (cc != CC_WAKE_UP) {
         uint8_t get[] = {cc, CMD_GET};
         node_send(c, n, ep, get, sizeof(get), cc, CMD_REPORT, NULL, NULL);
+    }
+    /* a new mode or fan setting starts or stops the heating and the fan: read what it does now */
+    if (cc == CC_THERMOSTAT_MODE || cc == CC_THERMOSTAT_FAN_MODE) {
+        static const uint8_t after[] = {CC_THERMOSTAT_OP_STATE, CC_THERMOSTAT_FAN_STATE};
+        for (size_t i = 0; i < sizeof(after); i++) {
+            if (!zw_node_has_cc(n, ep, after[i])) continue;
+            uint8_t get[] = {after[i], CMD_GET};
+            node_send(c, n, ep, get, sizeof(get), after[i], CMD_REPORT, NULL, NULL);
+        }
     }
     return ZW_OK;
 }

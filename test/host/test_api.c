@@ -448,12 +448,22 @@ TEST(api_thermostat_set)
             CHECK(cJSON_IsTrue(cJSON_GetObjectItem(v, "writable")));
             found++;
         }
-        if (cJSON_GetObjectItem(v, "cc")->valueint == CC_THERMOSTAT_MODE) {
+        if (cJSON_GetObjectItem(v, "cc")->valueint == CC_THERMOSTAT_MODE && !cJSON_GetObjectItem(v, "prop")->valueint) {
             CHECK_STR(cJSON_GetObjectItem(v, "display")->valuestring, "auto");
             found++;
         }
+        if (cJSON_GetObjectItem(v, "cc")->valueint == CC_THERMOSTAT_MODE && cJSON_GetObjectItem(v, "prop")->valueint == 255) {
+            CHECK_STR(cJSON_GetObjectItem(v, "display")->valuestring, "off, heat, cool, auto");
+            CHECK(cJSON_IsFalse(cJSON_GetObjectItem(v, "writable")));
+            found++;
+        }
+        if (cJSON_GetObjectItem(v, "cc")->valueint == CC_THERMOSTAT_FAN_MODE && !cJSON_GetObjectItem(v, "prop")->valueint) {
+            CHECK_STR(cJSON_GetObjectItem(v, "display")->valuestring, "auto");
+            CHECK_STR(cJSON_GetObjectItem(v, "label")->valuestring, "Fan mode");
+            found++;
+        }
     }
-    CHECK_EQ(found, 2);
+    CHECK_EQ(found, 4);
     cJSON_Delete(j);
     h_deinit(h);
 }

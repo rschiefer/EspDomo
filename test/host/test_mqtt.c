@@ -89,7 +89,7 @@ TEST(mqtt_discovery_and_state)
         CHECK(strstr(str(o, "mode_command_template"), "'cool':2") != NULL);
         /* every mode the templates produce is offered */
         cJSON *modes = cJSON_GetObjectItem(o, "modes"), *it;
-        CHECK_EQ(cJSON_GetArraySize(modes), 7);
+        CHECK_EQ(cJSON_GetArraySize(modes), 4); /* the ones it supports: off, heat, cool, heat_cool */
         cJSON_ArrayForEach(it, modes)
         {
             char q[32];

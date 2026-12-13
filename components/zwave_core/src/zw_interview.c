@@ -386,7 +386,15 @@ void node_queue_value_gets(zw_ctrl_t *c, zw_node_t *n)
             node_send(c, n, ep, cmd, 2, CC_COLOR_SWITCH, COLOR_SUPPORTED_REPORT, NULL, NULL);
         }
         if (zw_node_has_cc(n, ep, CC_THERMOSTAT_MODE)) {
+            queue_get(c, n, ep, CC_THERMOSTAT_MODE, THERMO_SUPPORTED_GET, THERMO_SUPPORTED_REPORT);
             queue_get(c, n, ep, CC_THERMOSTAT_MODE, CMD_GET, CMD_REPORT);
+        }
+        if (zw_node_has_cc(n, ep, CC_THERMOSTAT_FAN_MODE)) {
+            queue_get(c, n, ep, CC_THERMOSTAT_FAN_MODE, THERMO_SUPPORTED_GET, THERMO_SUPPORTED_REPORT);
+            queue_get(c, n, ep, CC_THERMOSTAT_FAN_MODE, CMD_GET, CMD_REPORT);
+        }
+        if (zw_node_has_cc(n, ep, CC_THERMOSTAT_FAN_STATE)) {
+            queue_get(c, n, ep, CC_THERMOSTAT_FAN_STATE, CMD_GET, CMD_REPORT);
         }
         if (zw_node_has_cc(n, ep, CC_THERMOSTAT_OP_STATE)) {
             queue_get(c, n, ep, CC_THERMOSTAT_OP_STATE, CMD_GET, CMD_REPORT);

@@ -133,6 +133,16 @@ def main():
     check(p and p[0]["path"] == "/api/hub/services/climate/set_temperature" and p[0]["body"].get("temperature") == 69,
           f"setpoint 68 + 2 x 0.5 -> {p}")
 
+    # thermostat fan: its own select, only the modes the thermostat has
+    fans = json.loads(ctx.eval(f'JSON.stringify(__find({tile("Thermostat")}, (e) => e.tagName === "SELECT")[1].children.map((o) => o.textContent))'))
+    check(fans == ["Fan auto", "Fan on"], f"fan choices {fans}")
+    modes = json.loads(ctx.eval(f'JSON.stringify(__find({tile("Thermostat")}, (e) => e.tagName === "SELECT")[0].children.map((o) => o.value))'))
+    check("fan_only" not in modes and "heat" in modes, f"only supported modes {modes}")
+    ctx.eval(f'(() => {{ const s = __find({tile("Thermostat")}, (e) => e.tagName === "SELECT")[1]; s.value = "on"; s.fire("change"); }})()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/services/climate/set_fan_mode" and p[0]["body"].get("fan_mode") == "on", f"fan on -> {p}")
+
     # show hidden: the hidden entity appears with a badge
     ctx.eval('(() => { const c = document.getElementById("showHidden"); c.checked = true; c.fire("change"); })()')
     text = ctx.eval('document.getElementById("rooms").textContent')

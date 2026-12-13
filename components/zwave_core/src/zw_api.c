@@ -174,7 +174,13 @@ const char *zw_value_label(const zw_value_t *v, char *buf, size_t len)
         snprintf(buf, len, "%s", v->prop <= 4 ? names[v->prop] : "Color");
         break;
     }
-    case CC_THERMOSTAT_MODE: snprintf(buf, len, "Thermostat mode"); break;
+    case CC_THERMOSTAT_MODE:
+        snprintf(buf, len, "%s", v->prop == THERMO_PROP_SUPPORTED ? "Thermostat modes supported" : "Thermostat mode");
+        break;
+    case CC_THERMOSTAT_FAN_MODE:
+        snprintf(buf, len, "%s", v->prop == THERMO_PROP_SUPPORTED ? "Fan modes supported" : "Fan mode");
+        break;
+    case CC_THERMOSTAT_FAN_STATE: snprintf(buf, len, "Fan state"); break;
     case CC_THERMOSTAT_OP_STATE: snprintf(buf, len, "Thermostat state"); break;
     case CC_THERMOSTAT_SETPOINT:
         snprintf(buf, len, "%s setpoint", v->prop == 1 ? "Heating" : v->prop == 2 ? "Cooling" : "Other");
@@ -247,11 +253,38 @@ static const char *value_display(const zw_value_t *v, char *buf, size_t len)
         if (v->prop == 1 && (v->value == 1 || v->value == 2)) return "smoke detected";
         snprintf(buf, len, "event %ld", (long)v->value);
         return buf;
-    case CC_THERMOSTAT_MODE: {
-        static const char *m[] = {"off", "heat", "cool", "auto", "aux heat", "resume", "fan only", "furnace",
-                                  "dry", "moist", "auto changeover", "energy heat", "energy cool", "away",
-                                  "?", "full power"};
+    case CC_THERMOSTAT_MODE:
+    case CC_THERMOSTAT_FAN_MODE:
+        if (v->prop == THERMO_PROP_SUPPORTED) { /* "heat, cool, off" */
+            size_t k = 0;
+            buf[0] = 0;
+            for (int i = 0; i < 31 && k + 1 < len; i++) {
+                if (!(v->value & (1L << i))) continue;
+                zw_value_t one = *v;
+                one.prop = 0;
+                one.value = i;
+                char w[24];
+                const char *word = value_display(&one, w, sizeof(w));
+                k += (size_t)snprintf(buf + k, len - k, "%s%s", k ? ", " : "", word);
+                if (k >= len) k = len - 1;
+            }
+            return buf;
+        }
+        if (v->cc == CC_THERMOSTAT_FAN_MODE) {
+            static const char *const f[] = {"auto", "on", "auto high", "on high", "auto medium", "on medium",
+                                      "circulation", "humidity circulation", "left and right", "up and down",
+                                      "quiet", "external circulation"};
+            return v->value >= 0 && v->value < 12 ? f[v->value] : "?";
+        }
+        static const char *const m[] = {"off", "heat", "cool", "auto", "aux heat", "resume", "fan only",
+                                        "furnace", "dry", "moist", "auto changeover", "energy heat",
+                                        "energy cool", "away", "?", "full power"};
         return v->value >= 0 && v->value < 16 ? m[v->value] : "manufacturer";
+    case CC_THERMOSTAT_FAN_STATE: {
+        static const char *m[] = {"idle", "running", "running high", "running medium", "circulation",
+                                  "humidity circulation", "right-left circulation", "up-down circulation",
+                                  "quiet circulation"};
+        return v->value >= 0 && v->value < 9 ? m[v->value] : "running";
     }
     case CC_THERMOSTAT_OP_STATE: {
         static const char *m[] = {"idle", "heating", "cooling", "fan only", "pending heat", "pending cool",
@@ -304,6 +337,8 @@ static bool value_writable(const zw_node_t *n, const zw_value_t *v)
     case CC_SWITCH_MULTILEVEL:
     case CC_CONFIGURATION:
     case CC_THERMOSTAT_MODE:
+    case CC_THERMOSTAT_FAN_MODE:
+        return v->prop != THERMO_PROP_SUPPORTED;
     case CC_THERMOSTAT_SETPOINT:
     case CC_COLOR_SWITCH:
         return true;
@@ -319,7 +354,7 @@ static bool value_writable(const zw_node_t *n, const zw_value_t *v)
 
 static cJSON *value_json(const zw_node_t *n, const zw_value_t *v, uint32_t now_s)
 {
-    char buf[48];
+    char buf[128]; /* a supported-modes list can be long */
     cJSON *o = cJSON_CreateObject();
     cJSON_AddNumberToObject(o, "ep", v->endpoint);
     cJSON_AddNumberToObject(o, "cc", v->cc);

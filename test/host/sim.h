@@ -55,6 +55,8 @@ typedef struct sim_node {
     uint8_t last_len;
     bool unreachable; /* listening node that stopped answering */
     uint8_t tmode;
+    uint8_t tmode_mask;       /* modes it supports (bit n = mode n) */
+    uint8_t fan_mode, fan_mask, fan_state;
     int16_t setpoint_x10[3]; /* index = setpoint type (1 heat, 2 cool) */
     uint8_t setpoint_scale;
     uint8_t color[5];          /* warm white, cold white, red, green, blue */

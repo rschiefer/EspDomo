@@ -232,7 +232,17 @@ TEST(entity_states)
     CHECK(num(a, "target_temp_high") > 75.9 && num(a, "target_temp_high") < 76.1);
     CHECK(num(a, "current_temperature") > 69.9 && num(a, "current_temperature") < 70.1);
     CHECK_STR(cJSON_GetObjectItem(a, "temperature_unit")->valuestring, "°F");
-    CHECK(cJSON_GetArraySize(cJSON_GetObjectItem(a, "hvac_modes")) >= 4);
+    /* only the modes it supports: no fan-only it would ignore */
+    {
+        char *m = cJSON_PrintUnformatted(cJSON_GetObjectItem(a, "hvac_modes"));
+        CHECK_STR(m, "[\"off\",\"heat\",\"cool\",\"heat_cool\"]");
+        free(m);
+        m = cJSON_PrintUnformatted(cJSON_GetObjectItem(a, "fan_modes"));
+        CHECK_STR(m, "[\"auto\",\"on\"]");
+        free(m);
+    }
+    CHECK_STR(cJSON_GetObjectItem(a, "fan_mode")->valuestring, "auto");
+    CHECK_STR(cJSON_GetObjectItem(a, "fan_state")->valuestring, "running");
     cJSON_Delete(a);
 
     /* dead node: its entities are unavailable, but status stays available */
@@ -313,6 +323,24 @@ TEST(entity_services)
     CHECK_EQ(call(h, cid, "climate.turn_off", NULL), HUB_OK);
     CHECK_EQ(th->tmode, 0);
     CHECK_EQ(call(h, cid, "climate.set_hvac_mode", "{\"hvac_mode\":\"sideways\"}"), HUB_ERR_INVALID);
+    CHECK_EQ(call(h, cid, "climate.set_hvac_mode", "{\"hvac_mode\":\"fan_only\"}"), HUB_ERR_NOT_SUPPORTED);
+    CHECK_EQ(th->tmode, 0);
+    /* the fan: auto / on, apart from the mode */
+    CHECK_EQ(call(h, cid, "climate.set_fan_mode", "{\"fan_mode\":\"on\"}"), HUB_OK);
+    CHECK_EQ(th->fan_mode, 1);
+    h_run(h, 300);
+    {
+        cJSON *fa = NULL;
+        CHECK_STR(state(h, cid, &fa), "off");
+        CHECK_STR(cJSON_GetObjectItem(fa, "fan_mode")->valuestring, "on");
+        CHECK_STR(cJSON_GetObjectItem(fa, "fan_state")->valuestring, "running");
+        CHECK_STR(cJSON_GetObjectItem(fa, "hvac_action")->valuestring, "fan"); /* off, fan running */
+        cJSON_Delete(fa);
+    }
+    CHECK_EQ(call(h, cid, "climate.set_fan_mode", "{\"fan_mode\":\"auto\"}"), HUB_OK);
+    CHECK_EQ(th->fan_mode, 0);
+    CHECK_EQ(call(h, cid, "climate.set_fan_mode", "{\"fan_mode\":\"on_high\"}"), HUB_ERR_INVALID); /* not supported */
+    CHECK_EQ(call(h, cid, "climate.set_fan_mode", "{}"), HUB_ERR_INVALID);
     CHECK_EQ(call(h, nid, "number.set_value", "{\"value\":65}"), HUB_OK);
     CHECK_EQ(th->setpoint_x10[1], 650);
 

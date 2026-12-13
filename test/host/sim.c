@@ -216,6 +216,8 @@ sim_node_t *sim_add_thermostat(sim_t *s, uint16_t id)
     n->ptype = 0x0006;
     n->pid = 0x0100;
     n->tmode = 1;
+    n->tmode_mask = 0x0F;      /* off, heat, cool, auto: no fan-only mode */
+    n->fan_mask = 0x03;        /* auto, on */
     n->setpoint_x10[1] = 680; /* 68.0 F */
     n->setpoint_x10[2] = 760;
     n->setpoint_scale = 1;
@@ -223,6 +225,8 @@ sim_node_t *sim_add_thermostat(sim_t *s, uint16_t id)
     add_cc(n, CC_THERMOSTAT_MODE, 3);
     add_cc(n, CC_THERMOSTAT_SETPOINT, 3);
     add_cc(n, CC_THERMOSTAT_OP_STATE, 1);
+    add_cc(n, CC_THERMOSTAT_FAN_MODE, 1);
+    add_cc(n, CC_THERMOSTAT_FAN_STATE, 1);
     add_cc(n, CC_SENSOR_MULTILEVEL, 5);
     add_cc(n, CC_MANUFACTURER_SPECIFIC, 2);
     add_cc(n, CC_VERSION, 3);
@@ -399,8 +403,18 @@ static void node_handle(sim_t *s, sim_node_t *n, uint8_t ep, const uint8_t *d, u
         }
         break;
     case CC_THERMOSTAT_MODE:
-        if (cmd == CMD_SET && len >= 3) n->tmode = d[2] & 0x1F;
+        /* like a real one: a mode it doesn't support is ignored */
+        if (cmd == CMD_SET && len >= 3 && (d[2] & 0x1F) < 8 && (n->tmode_mask >> (d[2] & 0x1F) & 1)) n->tmode = d[2] & 0x1F;
         else if (cmd == CMD_GET) { r[0] = cc; r[1] = CMD_REPORT; r[2] = n->tmode; rl = 3; }
+        else if (cmd == THERMO_SUPPORTED_GET) { r[0] = cc; r[1] = THERMO_SUPPORTED_REPORT; r[2] = n->tmode_mask; rl = 3; }
+        break;
+    case CC_THERMOSTAT_FAN_MODE:
+        if (cmd == CMD_SET && len >= 3 && (d[2] & 0x0F) < 8 && (n->fan_mask >> (d[2] & 0x0F) & 1)) n->fan_mode = d[2] & 0x0F;
+        else if (cmd == CMD_GET) { r[0] = cc; r[1] = CMD_REPORT; r[2] = n->fan_mode; rl = 3; }
+        else if (cmd == THERMO_SUPPORTED_GET) { r[0] = cc; r[1] = THERMO_SUPPORTED_REPORT; r[2] = n->fan_mask; rl = 3; }
+        break;
+    case CC_THERMOSTAT_FAN_STATE:
+        if (cmd == CMD_GET) { r[0] = cc; r[1] = CMD_REPORT; r[2] = n->fan_mode == 1 || n->tmode ? 1 : 0; rl = 3; }
         break;
     case CC_THERMOSTAT_OP_STATE:
         if (cmd == CMD_GET) { r[0] = cc; r[1] = CMD_REPORT; r[2] = n->tmode == 1 ? 1 : 0; rl = 3; }
