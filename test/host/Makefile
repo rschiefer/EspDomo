@@ -6,6 +6,7 @@ ROOT     := ../..
 CORE     := $(ROOT)/components/zwave_core
 HUB      := $(ROOT)/components/hub
 CAM      := $(ROOT)/components/cam
+NETSCAN  := $(ROOT)/components/netscan
 CJSON    := $(or $(IDF_PATH),/opt/esp/idf)/components/json/cJSON
 BUILD    := build
 
@@ -13,16 +14,18 @@ CC       ?= gcc
 CFLAGS   := -std=c11 -g -O1 -Wall -Wextra -Werror -Wno-unused-parameter \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             -D_DEFAULT_SOURCE -DZW_HOST_BUILD \
-            -I$(CORE)/include -I$(CORE)/src -I$(HUB)/include -I$(CAM)/include -I$(CJSON) -I.
+            -I$(CORE)/include -I$(CORE)/src -I$(HUB)/include -I$(CAM)/include -I$(NETSCAN)/include -I$(CJSON) -I.
 LDFLAGS  := -fsanitize=address,undefined
 
 CORE_SRC := $(wildcard $(CORE)/src/*.c)
 HUB_SRC  := $(wildcard $(HUB)/src/*.c)
 CAM_SRC  := $(wildcard $(CAM)/src/*.c)
+NS_SRC   := $(wildcard $(NETSCAN)/src/*.c)
 TEST_SRC := $(wildcard *.c)
 OBJS     := $(patsubst $(CORE)/src/%.c,$(BUILD)/core/%.o,$(CORE_SRC)) \
             $(patsubst $(HUB)/src/%.c,$(BUILD)/hub/%.o,$(HUB_SRC)) \
             $(patsubst $(CAM)/src/%.c,$(BUILD)/cam/%.o,$(CAM_SRC)) \
+            $(patsubst $(NETSCAN)/src/%.c,$(BUILD)/netscan/%.o,$(NS_SRC)) \
             $(patsubst %.c,$(BUILD)/test/%.o,$(TEST_SRC)) \
             $(BUILD)/cjson/cJSON.o
 
@@ -41,7 +44,11 @@ $(BUILD)/cam/%.o: $(CAM)/src/%.c $(wildcard $(CAM)/include/*.h $(HUB)/include/*.
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/test/%.o: %.c $(wildcard *.h $(CORE)/include/*.h $(CORE)/src/*.h $(HUB)/include/*.h $(CAM)/include/*.h)
+$(BUILD)/netscan/%.o: $(NETSCAN)/src/%.c $(wildcard $(NETSCAN)/include/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/test/%.o: %.c $(wildcard *.h $(CORE)/include/*.h $(CORE)/src/*.h $(HUB)/include/*.h $(CAM)/include/*.h $(NETSCAN)/include/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 

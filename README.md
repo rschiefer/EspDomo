@@ -356,6 +356,34 @@ that turns off 30 s after the last event. The camera must already have a
 motion event that notifies (Vera sets one up). After a restart the hub checks
 the address and fixes it if its own IP changed.
 
+### Scan (Home → Scan)
+
+Finds what is around the hub and guesses what each thing is and how it talks:
+
+- **Home network**: every device that answers on the hub's /24 (an ARP sweep,
+  twice, so sleeping phones get a second chance), its maker from the first half
+  of its hardware address (a home-device subset of the IEEE registry, made by
+  `tools/gen_oui.py`), names from mDNS (AirPlay, Cast, printers, HomeKit …) and
+  a check of 15 telling TCP ports: Tuya 6668, TP-Link Kasa 9999, Vera 3480,
+  Echo 4070 + 55443, Cast 8009, AirPlay 7000, iPhone 62078, cameras 554,
+  printers 631 / 9100, MQTT 1883, Home Assistant 8123, web 80 / 443.
+- **Nearby Wi-Fi**: networks in range (2.4 GHz), signal, channel, security, maker.
+- **Bluetooth**: Bluetooth LE devices advertising nearby (10 s), named by their
+  manufacturer data and services: Apple (iPhone, AirPods, Find My beacons),
+  Matter devices waiting to be set up, Tile, BTHome, Xiaomi, Google Fast Pair …
+
+Bluetooth (NimBLE, observer only) is switched on only for the scan and off
+after. A full scan takes a minute or two; the lowest free internal RAM seen
+during one is about 27 KB. Zigbee and Thread need an 802.15.4 radio (the
+ESP32-C6, planned).
+
+```
+POST /api/scan   {"network","wifi","bluetooth": true|false (default true)}   starts one (409 while one runs)
+GET  /api/scan   {"running","phase","started","finished","hosts":[{ip,mac,vendor,name,kind,protocol,ports,services}],
+                  "wifi":[{ssid,bssid,vendor,rssi,channel,security,connected}],
+                  "bluetooth":[{address,random,rssi,name,maker,kind,protocol,uuids}],"errors":{network,wifi,bluetooth}}
+```
+
 ### 4. Automations
 
 Under **Automations**, click **+ Add**. Pick a device and one of its values,
@@ -645,6 +673,11 @@ It builds on, without including their source in this repository:
   bundled [cJSON](https://github.com/DaveGamble/cJSON) (MIT).
 - Espressif components `usb_host_cdc_acm` and `mdns` (Apache-2.0), fetched by
   the IDF component manager at build time.
+- Apache NimBLE (Apache-2.0), the Bluetooth stack inside ESP-IDF, for the scan.
+
+`components/netscan/src/oui_table.c` is generated from the public IEEE MA-L
+registry (manufacturer prefixes of hardware addresses), keeping only makers of
+home devices.
 
 All code here was written for this project. [Z-Wave JS](https://github.com/zwave-js/zwave-js)
 (MIT) and the public Z-Wave specifications were used as behavioural references

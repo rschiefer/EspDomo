@@ -113,6 +113,11 @@ h2.room:first-child { margin-top: 0; }
 .battrow { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .battrow span:first-child { flex: 1; }
 .battrow meter { width: 90px; }
+.panel.wide { width: min(820px, 100%); }
+.scantbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.scantbl th { text-align: left; color: var(--muted); font-weight: 500; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.scantbl td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.scantbl small { color: var(--muted); }
 label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
 </style>
 </head>
@@ -128,6 +133,7 @@ label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px
   <button id="btnBatt">Batteries</button>
   <button id="btnGroups">Groups</button>
   <button id="btnCams">Cameras</button>
+  <button id="btnScan">Scan</button>
   <a class="btn" href="/zwave" id="linkZwave">Z-Wave</a>
 </header>
 <main>
@@ -199,6 +205,21 @@ label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px
     <h3>Batteries</h3>
     <div id="battList"></div>
     <div class="actions"><button id="battClose">Close</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="scanDlg">
+  <div class="panel wide">
+    <h3>What's around the hub</h3>
+    <div class="row" style="gap:14px; flex-wrap:wrap">
+      <label class="chk"><input type="checkbox" id="scNet" checked> Home network</label>
+      <label class="chk"><input type="checkbox" id="scWifi" checked> Nearby Wi-Fi</label>
+      <label class="chk"><input type="checkbox" id="scBle" checked> Bluetooth</label>
+      <button class="primary" id="scStart">Scan</button>
+    </div>
+    <div class="dev" id="scStatus"></div>
+    <div id="scResults"></div>
+    <div class="actions"><button id="scClose">Close</button></div>
   </div>
 </div>
 
@@ -525,6 +546,62 @@ function renderBatteries() {
 }
 $("btnBatt").addEventListener("click", () => { renderBatteries(); $("battDlg").classList.add("show"); });
 $("battClose").addEventListener("click", () => $("battDlg").classList.remove("show"));
+
+/* ---- scan: devices on the network, Wi-Fi networks, Bluetooth ---- */
+
+let scanTimer = null;
+function scanTable(title, heads, rows, empty) {
+  const t = el("table", { class: "scantbl" });
+  t.append(el("tr", {}, ...heads.map((h) => el("th", { text: h }))));
+  for (const r of rows) t.append(el("tr", {}, ...r.map((c) => el("td", {}, ...(Array.isArray(c) ? c : [c])))));
+  return [el("h4", { text: `${title} (${rows.length})` }), rows.length ? t : el("div", { class: "dev", text: empty })];
+}
+function signal(rssi) { return rssi >= -60 ? "strong" : rssi >= -75 ? "fair" : "weak"; }
+function sub(text) { return text ? el("small", { text: ` ${text}` }) : null; }
+function renderScan(r) {
+  const errs = r.errors || {};
+  const when = r.finished ? new Date(r.finished * 1000).toLocaleString() : "";
+  $("scStatus").textContent = r.running ? `Scanning: ${r.phase}…` : r.phase === "done" ? `Done${when ? " " + when : ""}.` : "";
+  const out = [];
+  const hosts = r.hosts || [], wifi = r.wifi || [], ble = r.bluetooth || [];
+  if (hosts.length || errs.network) {
+    out.push(...scanTable("Home network", ["Address", "What it is", "Protocol", "Maker"],
+      hosts.map((h) => [[h.ip, h.mac ? el("div", {}, el("small", { text: h.mac })) : null],
+        [h.name ? el("b", { text: h.name }) : null, h.name ? el("br") : null, h.kind],
+        h.protocol, h.vendor || "—"]), errs.network || "Nothing found."));
+  }
+  if (wifi.length || errs.wifi) {
+    out.push(...scanTable("Nearby Wi-Fi networks", ["Network", "Signal", "Channel", "Security", "Maker"],
+      wifi.map((a) => [[a.ssid || el("i", { text: "hidden" }), a.connected ? sub("(this hub)") : null],
+        [signal(a.rssi), sub(`${a.rssi} dBm`)], String(a.channel), a.security, a.vendor || "—"]), errs.wifi || "None found."));
+  }
+  if (ble.length || errs.bluetooth) {
+    out.push(...scanTable("Bluetooth", ["What it is", "Name", "Maker", "Signal"],
+      ble.map((b) => [[b.kind, b.protocol !== "Bluetooth LE" ? sub(`(${b.protocol})`) : null],
+        b.name || "—", [b.maker || "—", b.random ? sub("private address") : null], [signal(b.rssi), sub(`${b.rssi} dBm`)]]),
+      errs.bluetooth || "None found."));
+  }
+  $("scResults").replaceChildren(...out);
+  $("scStart").disabled = !!r.running;
+}
+async function pollScan() {
+  clearTimeout(scanTimer);
+  try {
+    const r = await api("GET", "/api/scan");
+    renderScan(r);
+    if (r.running && $("scanDlg").classList.contains("show")) scanTimer = setTimeout(pollScan, 2000);
+  } catch (e) { $("scStatus").textContent = `Scan: ${e.message}`; }
+}
+$("btnScan").addEventListener("click", () => { $("scanDlg").classList.add("show"); pollScan(); });
+$("scClose").addEventListener("click", () => { clearTimeout(scanTimer); $("scanDlg").classList.remove("show"); });
+$("scStart").addEventListener("click", async () => {
+  const body = { network: $("scNet").checked, wifi: $("scWifi").checked, bluetooth: $("scBle").checked };
+  if (!body.network && !body.wifi && !body.bluetooth) { toast("Pick something to scan"); return; }
+  try {
+    renderScan(await api("POST", "/api/scan", body));
+    scanTimer = setTimeout(pollScan, 1500);
+  } catch (e) { toast(`Scan: ${e.message}`); }
+});
 
 function render() {
   if (busy) return;  /* the user is moving a slider or the setpoint: don't redraw under them */

@@ -16,6 +16,8 @@
 #include "nvs.h"
 #include "backup.h"
 #include "cam.h"
+#include "scan.h"
+#include "cJSON.h"
 #include "cam_model.h"
 #include "fullbackup.h"
 #include "storage.h"
@@ -226,6 +228,36 @@ static esp_err_t cams_handler(httpd_req_t *req)
     int code = cam_api(req->method == HTTP_GET ? "GET" : "POST", path, body, &out);
     free(body);
     esp_err_t err = json_reply(req, status_line(code), out ? out : "{}");
+    free(out);
+    return err;
+}
+
+/* GET /api/scan: the latest results. POST /api/scan {"network","wifi","bluetooth": bool, default
+ * true}: start a scan of what is around the hub. */
+static esp_err_t scan_handler(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    if (!post_type_ok(req, "application/json")) return ESP_OK;
+    if (req->method == HTTP_POST) {
+        char body[128] = "";
+        if (req->content_len >= sizeof(body)) return json_reply(req, "400 Bad Request", "{\"error\":\"body too large\"}");
+        size_t got = 0;
+        while (got < req->content_len) {
+            int r = httpd_req_recv(req, body + got, req->content_len - got);
+            if (r <= 0) return ESP_FAIL;
+            got += (size_t)r;
+        }
+        cJSON *b = cJSON_Parse(body);
+        bool net = !cJSON_IsFalse(cJSON_GetObjectItem(b, "network"));
+        bool wifi = !cJSON_IsFalse(cJSON_GetObjectItem(b, "wifi"));
+        bool ble = !cJSON_IsFalse(cJSON_GetObjectItem(b, "bluetooth"));
+        cJSON_Delete(b);
+        esp_err_t e = hubscan_start(net, wifi, ble);
+        if (e == ESP_ERR_INVALID_STATE) return json_reply(req, "409 Conflict", "{\"error\":\"a scan is already running\"}");
+        if (e != ESP_OK) return json_reply(req, "503 Service Unavailable", "{\"error\":\"no memory for a scan\"}");
+    }
+    char *out = hubscan_json();
+    esp_err_t err = json_reply(req, "200 OK", out ? out : "{}");
     free(out);
     return err;
 }
@@ -527,7 +559,7 @@ esp_err_t web_start(void)
     load_auth();
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 8192;
-    cfg.max_uri_handlers = 18;
+    cfg.max_uri_handlers = 24;
     cfg.lru_purge_enable = true;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     httpd_handle_t srv = NULL;
@@ -548,6 +580,8 @@ esp_err_t web_start(void)
         {.uri = "/api/backups*", .method = HTTP_POST, .handler = backups_handler},
         {.uri = "/api/cams*", .method = HTTP_GET, .handler = cams_handler},
         {.uri = "/api/cams*", .method = HTTP_POST, .handler = cams_handler},
+        {.uri = "/api/scan", .method = HTTP_GET, .handler = scan_handler},
+        {.uri = "/api/scan", .method = HTTP_POST, .handler = scan_handler},
         {.uri = "/api/*", .method = HTTP_GET, .handler = api_handler},
         {.uri = "/api/*", .method = HTTP_POST, .handler = api_handler},
     };

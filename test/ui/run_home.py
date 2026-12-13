@@ -283,9 +283,11 @@ def main():
     # history: the logbook and an entity's last 24 h
     ctx.eval('document.getElementById("groupEdit").classList.remove("show"); document.getElementById("groupsDlg").classList.remove("show")')
     now = int(ctx.eval("Math.floor(Date.now() / 1000)"))
+    midnight = int(ctx.eval("Math.floor(new Date().setHours(0, 0, 0, 0) / 1000)"))
     hist = {"entity_id": sw, "before": "off", "changes": [[now - 7200, "on"], [now - 3600, "off"], [0, "on"]]}
-    log = {"entries": [[now - 60, sw, "on", "s"], [now - 120, "cam_1_camera", "unavailable", "s"],
-                       [now - 90000, sw, "off", "s"], [now - 90001, f"zwave_{home}_3_x_battery_low", "on", "s"]]}
+    # today (even just after midnight) and yesterday evening
+    log = {"entries": [[max(now - 60, midnight + 2), sw, "on", "s"], [max(now - 120, midnight + 1), "cam_1_camera", "unavailable", "s"],
+                       [midnight - 3600, sw, "off", "s"], [midnight - 3601, f"zwave_{home}_3_x_battery_low", "on", "s"]]}
     ctx.eval(f'__api["/api/hub/history"] = {json.dumps(hist)}; __api["/api/hub/logbook?limit=100"] = {json.dumps(log)};'
              'const __realFetch = fetch; fetch = async (p, o) => __realFetch(p.startsWith("/api/hub/history/") ? "/api/hub/history" : p, o);')
     ctx.eval('document.getElementById("btnLog").click()')
@@ -316,6 +318,36 @@ def main():
     att = ctx.eval('document.getElementById("attention").textContent')
     check("battery 12%" in att, f"low battery needs attention ({att})")
     check(errors() == [], "no errors with batteries")
+
+    # scan dialog: start, poll while running, then the three tables
+    scan_run = {"running": True, "phase": "finding devices", "hosts": [], "wifi": [], "bluetooth": [], "errors": {}}
+    scan_done = {"running": False, "phase": "done", "finished": 1797000000,
+                 "hosts": [{"ip": "192.168.1.21", "mac": "00:03:93:aa:bb:01", "vendor": "TP-Link", "name": "Lamp",
+                            "kind": "TP-Link Kasa device", "protocol": "Wi-Fi (Kasa local)", "ports": [80, 9999]}],
+                 "wifi": [{"ssid": "Home", "bssid": "02:00:00:00:00:01", "rssi": -40, "channel": 6, "security": "WPA2", "connected": True},
+                          {"ssid": "", "bssid": "02:00:00:00:00:02", "rssi": -80, "channel": 1, "security": "open"}],
+                 "bluetooth": [], "errors": {"bluetooth": "Bluetooth would not start (3)"}}
+    ctx.eval(f'__api["/api/scan"] = {json.dumps(scan_run)}; document.getElementById("btnScan").click()')
+    settle()
+    check(ctx.eval('document.getElementById("scanDlg").classList.contains("show")'), "Scan opens its dialog")
+    check("finding devices" in ctx.eval('document.getElementById("scStatus").textContent'), "shows the running phase")
+    check(ctx.eval('document.getElementById("scStart").disabled'), "no second start while one runs")
+    ctx.eval('__api["/api/scan"] = {running: false, phase: "", hosts: [], wifi: [], bluetooth: [], errors: {}}; __runTimers()')
+    settle()
+    ctx.eval('document.getElementById("scNet").checked = true; document.getElementById("scWifi").checked = true;'
+             'document.getElementById("scBle").checked = false; document.getElementById("scStart").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/scan" and p[0]["body"] == {"network": True, "wifi": True, "bluetooth": False}, f"scan start -> {p}")
+    ctx.eval(f'__api["/api/scan"] = {json.dumps(scan_done)}; __runTimers()')
+    settle()
+    res = ctx.eval('document.getElementById("scResults").textContent')
+    check("Home network (1)" in res and "Lamp" in res and "TP-Link Kasa device" in res and "Wi-Fi (Kasa local)" in res, f"network table ({res[:160]})")
+    check("Nearby Wi-Fi networks (2)" in res and "this hub" in res and "hidden" in res and "strong" in res and "weak" in res, "Wi-Fi table")
+    check("Bluetooth would not start" in res, "Bluetooth error shown")
+    check(ctx.eval('document.getElementById("scStatus").textContent').startswith("Done"), "done status")
+    ctx.eval('document.getElementById("scClose").click()')
+    check(errors() == [], "no errors in scan")
     sys.exit(1 if failures else 0)
 
 

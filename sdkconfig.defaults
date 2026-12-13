@@ -33,3 +33,20 @@ CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 # A stuck driver task (or starved idle task) reboots the board; the core dump is kept.
 CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
+
+# Bluetooth LE, only to scan for nearby devices (turned on during a scan, off after)
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=n
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+CONFIG_BT_NIMBLE_SECURITY_ENABLE=n
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+
+# Sockets: web server + MQTT + cameras + the network scan's port checks
+CONFIG_LWIP_MAX_SOCKETS=16
+
+# Port checks close with a reset (no TIME_WAIT)
+CONFIG_LWIP_SO_LINGER=y
