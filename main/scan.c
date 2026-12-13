@@ -24,6 +24,7 @@
 #include "lwip/tcpip.h"
 #include "mdns.h"
 #include "lan.h"
+#include "mesh.h"
 #include "netscan.h"
 
 #if CONFIG_BT_NIMBLE_ENABLED
@@ -332,16 +333,36 @@ static void ble_error(const char *what, int rc)
     UNLOCK();
 }
 
+/* the same, through the running Bluetooth Mesh stack */
+static void mesh_adv(const uint8_t a[6], bool random, bool connectable, int8_t rssi, const uint8_t *data, int len, void *ctx)
+{
+    LOCK();
+    netscan_ble_t *b = netscan_ble(s_res, a, random);
+    if (b) {
+        b->rssi = rssi;
+        if (connectable) b->connectable = true;
+        netscan_ble_parse(b, data, len);
+        if (b->seen < 0xFFFF) b->seen++;
+    }
+    UNLOCK();
+}
+
 static void scan_ble(void)
 {
     set_phase("Bluetooth");
+    mesh_bt_lock();
+    if (mesh_running()) {
+        mesh_bt_unlock();
+        if (!mesh_ble_scan(mesh_adv, NULL, 10000)) ble_error("Bluetooth scan failed", 0);
+        return;
+    }
     if (!s_ble_sync) s_ble_sync = xSemaphoreCreateBinary();
     if (!s_ble_done) s_ble_done = xSemaphoreCreateBinary();
     xSemaphoreTake(s_ble_sync, 0);
     xSemaphoreTake(s_ble_done, 0);
     ESP_LOGI(TAG, "bluetooth on; heap %u internal", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     esp_err_t e = nimble_port_init();
-    if (e != ESP_OK) { ble_error("Bluetooth would not start", e); return; }
+    if (e != ESP_OK) { ble_error("Bluetooth would not start", e); mesh_bt_unlock(); return; }
     ble_hs_cfg.sync_cb = ble_on_sync;
     nimble_port_freertos_init(ble_host_task);
     if (xSemaphoreTake(s_ble_sync, pdMS_TO_TICKS(5000)) != pdTRUE) {
@@ -357,6 +378,7 @@ static void scan_ble(void)
     }
     nimble_port_stop();
     nimble_port_deinit();
+    mesh_bt_unlock();
 }
 #else
 static void scan_ble(void)

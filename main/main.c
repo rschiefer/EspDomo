@@ -28,6 +28,7 @@
 #include "cam.h"
 #include "kasa.h"
 #include "presence.h"
+#include "mesh.h"
 #include "hub_provider.h"
 
 static const char *TAG = "espdomo";
@@ -174,8 +175,14 @@ static void ota_confirm_later(bool web_ok)
     }
 }
 
+/* JSON (API replies, settings, scan results) in PSRAM: internal RAM is kept for Wi-Fi,
+ * Bluetooth and task stacks */
+static void *json_malloc(size_t n) { return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT); }
+
 void app_main(void)
 {
+    cJSON_Hooks json_hooks = {.malloc_fn = json_malloc, .free_fn = free};
+    cJSON_InitHooks(&json_hooks);
     const esp_app_desc_t *app = esp_app_get_description();
     ESP_LOGI(TAG, "EspDomo %s (%s %s), reset: %s", app->version, app->date, app->time,
              reset_reason_str(esp_reset_reason()));
@@ -196,11 +203,12 @@ void app_main(void)
     if (backup_start() != ESP_OK) ESP_LOGE(TAG, "backup storage failed to start");
 
     /* other providers next to Z-Wave */
-    static const hub_provider_t *providers[3];
+    static const hub_provider_t *providers[4];
     providers[0] = cam_init();
     providers[1] = kasa_init();
     providers[2] = presence_init();
-    zw_driver_set_providers(providers, 3);
+    providers[3] = mesh_init();
+    zw_driver_set_providers(providers, 4);
 
     const zw_driver_app_hooks_t hooks = {.sys_status = sys_status, .sys_request = sys_request};
     ESP_ERROR_CHECK(zw_driver_start(&hooks));
@@ -214,6 +222,7 @@ void app_main(void)
         if (cam_start() != ESP_OK) ESP_LOGE(TAG, "cameras failed to start");
         if (kasa_start() != ESP_OK) ESP_LOGE(TAG, "plugs failed to start");
         if (presence_start() != ESP_OK) ESP_LOGE(TAG, "presence failed to start");
+        if (mesh_start() != ESP_OK) ESP_LOGE(TAG, "mesh lights failed to start");
         err = web_start();
         if (err != ESP_OK) ESP_LOGE(TAG, "web server failed: %s", esp_err_to_name(err));
         web_ok = err == ESP_OK;

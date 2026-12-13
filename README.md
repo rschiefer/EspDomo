@@ -8,7 +8,7 @@
 A small, self-contained smart-home hub on an ESP32-S3, shaped like Home
 Assistant (devices, entities, rooms, automations, MQTT discovery) and built to
 take several radios. Today: Z-Wave through a USB stick, IP cameras, TP-Link
-Kasa Wi-Fi plugs and phone presence (home / away).
+Kasa Wi-Fi plugs, Bluetooth Mesh lights and phone presence (home / away).
 
 Standalone Z-Wave smart-home controller: ESP32-S3-DevKitC-1 acting as USB host
 for a Zooz ZST39 (800-series Z-Wave LR stick in Serial API mode). The stick
@@ -408,6 +408,37 @@ may skip a check now and then, which is why away takes minutes.
 GET  /api/presence             {"devices":[{id,name,mac,away_after,ip?,state,seen?}]}
 POST /api/presence             {"name","mac","ip"?,"away_after"?} adds; with "id" changes
 POST /api/presence/{id}/delete
+```
+
+### Bluetooth Mesh lights (Home → Scan → Find new lights)
+
+Bulbs sold as "Bluetooth Mesh" that normally join an Amazon Echo (Sengled
+and others) speak the Bluetooth SIG Mesh lighting models, so the hub can be
+their mesh instead: it is the provisioner (it joins each bulb to its own mesh,
+with keys it makes and keeps) and switches them, sets brightness, colour (HSL)
+and white warmth (CTL) with no cloud and no Echo. Press **Find new lights**:
+a bulb that has never been set up, or has been reset, shows up as "New
+light"; **Add** joins it, reads what it can do, gives it the key and binds
+its models, and it appears as a `light` (`mesh_<n>_light`, colour modes
+`hs` / `color_temp` / `brightness` as the bulb has them). The `mesh` task
+reads every light every 30 s. **Remove** resets the bulb (it can then be
+added to the hub or to Alexa again).
+
+A bulb belongs to one mesh: one already set up with an Echo must be reset
+first (usually by switching the power off and on several times quickly:
+see the maker's instructions), and is then no longer in Alexa. Bluetooth comes on with the first
+**Find** (or at start when there are lights) and stays on: it takes about
+50 KB of internal RAM, which is why Wi-Fi / lwIP buffers, mDNS and all JSON
+live in PSRAM. The Bluetooth part of a scan then listens through the mesh
+stack. The mesh keys are kept by the Bluetooth stack in the `nvs` partition
+and are not in the one-file backup.
+
+```
+GET  /api/mesh                 {"running","starting","error"?,"lights":[...],"found":[{uuid,rssi,gatt,oob,age}],"adding"?}
+POST /api/mesh/find            turns Bluetooth Mesh on and listens for new lights
+POST /api/mesh                 {"uuid","name"?} adds a light that was heard
+POST /api/mesh/{id}            {"name"} renames
+POST /api/mesh/{id}/delete     resets the bulb and forgets it
 ```
 
 ### Scan (Home → Scan)

@@ -11,6 +11,7 @@
 #include "hub_registry.h"
 #include "hub_auto.h"
 #include "cam_model.h"
+#include "meshlight_model.h"
 #include "hub_group.h"
 
 static harness_t H;
@@ -53,9 +54,12 @@ static const hub_provider_t CAM_PROV = {.prefix = "cam_", .device_count = cam_de
                                         .state = cam_state, .service = cam_service, .ctx = &CAMS};
 static hub_group_t GROUPS;
 static bool g_state(void *ctx, const char *id, char *st, size_t len, cJSON *a) { return zw_entity_state(&H.ctrl, id, st, len, a); }
-static const hub_provider_t *PROVS[2] = {&CAM_PROV, NULL};
+static ml_list_t MESH;
+static const hub_provider_t MESH_PROV = {.prefix = "mesh_", .device_count = ml_device_count, .device = ml_device,
+                                         .state = ml_state, .service = ml_service, .ctx = &MESH};
+static const hub_provider_t *PROVS[3] = {&CAM_PROV, &MESH_PROV, NULL};
 static zw_api_t API = {.events = &LOG, .hub = &FEED, .registry = &REG, .autos = &AUTOS, .sys_status = sys_status,
-                       .groups = &GROUPS, .providers = PROVS, .provider_count = 2};
+                       .groups = &GROUPS, .providers = PROVS, .provider_count = 3};
 
 static void add(cJSON *all, const char *path)
 {
@@ -76,7 +80,7 @@ int main(void)
     hub_auto_init(&AUTOS, NULL);
     hub_group_hooks_t gh = {.state = g_state};
     hub_group_init(&GROUPS, &gh);
-    PROVS[1] = &GROUPS.provider;
+    PROVS[2] = &GROUPS.provider;
     prev = H.ctrl.hooks.event;
     H.ctrl.hooks.event = log_event;
     sim_add_switch(&H.sim, 2);
@@ -139,6 +143,14 @@ int main(void)
     cam_set_result(&CAMS.cams[1], false, "no answer from the camera", 0);
     zw_api_handle(&H.ctrl, &API, "POST", "/api/hub/devices/cam_1", "{\"area\":\"Hall\"}", &rout);
     free(rout);
+    /* a Bluetooth Mesh colour bulb, on, red */
+    ml_list_init(&MESH);
+    const uint8_t uuid[16] = {1};
+    ml_bulb_t *mb = ml_add(&MESH, uuid, 5, 1, "Colour bulb");
+    mb->feat = ML_FEAT_ONOFF | ML_FEAT_LIGHTNESS | ML_FEAT_HSL | ML_FEAT_CTL;
+    mb->configured = true;
+    mb->mode = 'h';
+    ml_got_hsl(mb, 65535, 0, 65535);
     cJSON *all = cJSON_CreateObject();
     add(all, "/api/hub/automations");
     add(all, "/api/hub/groups");

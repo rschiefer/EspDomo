@@ -481,6 +481,38 @@ void storage_save_presence(const char *json)
     if (err != ESP_OK) ESP_LOGE(TAG, "tracked devices not saved: %s", esp_err_to_name(err));
 }
 
+/* Bluetooth Mesh lights (meshlight_model.h) as JSON */
+char *storage_load_mesh(void)
+{
+    nvs_handle_t h;
+    if (nvs_open_from_partition(s_reg_part, NS_HUB, NVS_READONLY, &h) != ESP_OK) return NULL;
+    size_t len = 0;
+    char *buf = NULL;
+    if (nvs_get_blob(h, "mesh", NULL, &len) == ESP_OK && len > 0 && len < 64 * 1024) {
+        buf = malloc(len + 1);
+        if (buf && nvs_get_blob(h, "mesh", buf, &len) == ESP_OK) {
+            buf[len] = 0;
+        } else {
+            free(buf);
+            buf = NULL;
+        }
+    }
+    nvs_close(h);
+    return buf;
+}
+
+void storage_save_mesh(const char *json)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open_from_partition(s_reg_part, NS_HUB, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_blob(h, "mesh", json, strlen(json));
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    if (err != ESP_OK) ESP_LOGE(TAG, "mesh lights not saved: %s", esp_err_to_name(err));
+}
+
 /* device groups (hub_group.h) as JSON */
 char *storage_load_groups(void)
 {

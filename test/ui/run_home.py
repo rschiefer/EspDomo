@@ -72,6 +72,20 @@ def main():
     check(p and p[0]["path"] == "/api/hub/services/switch/turn_on" and p[0]["body"] == {"entity_id": sw}
           and p[0]["ctype"] == "application/json", f"switch on -> {p}")
 
+    # a colour light: colour picker sends rgb, the warm/cool slider a colour temperature
+    cb = tile("Colour bulb")
+    check(ctx.eval(f'__find({cb}, (e) => e.attrs.type === "color")[0].value') == "#ff0000", "colour picker shows the bulb's colour")
+    ctx.eval(f'(() => {{ const c = __find({cb}, (e) => e.attrs.type === "color")[0]; c.value = "#00ff80"; c.fire("change"); }})()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/services/light/turn_on" and p[0]["body"] == {"entity_id": "mesh_1_light", "rgb_color": [0, 255, 128]},
+          f"colour -> {p}")
+    ctx.eval(f'(() => {{ const r = __find({cb}, (e) => e.attrs.type === "range"); r[1].value = "3000"; r[1].fire("input"); r[1].fire("change"); }})()')
+    settle()
+    p = posts()
+    check(p and p[0]["body"] == {"entity_id": "mesh_1_light", "color_temp_kelvin": 3000}, f"white warmth -> {p}")
+    check(ctx.eval(f'__find({tile("Dimmer")}, (e) => e.attrs.type === "color").length') == 0, "no colour on a plain dimmer")
+
     # siren with sounds: the chosen sound and volume go with turn_on
     ctx.eval(f'(() => {{ const t = {tile("Siren")}; const s = __find(t, (e) => e.tagName === "SELECT");'
              f' s[0].value = "4"; s[1].value = "0.33"; const i = __find(t, (e) => e.attrs.type === "checkbox")[0];'
@@ -384,6 +398,29 @@ def main():
                  'isOn({domain: "device_tracker", state: "home"}), icon({domain: "device_tracker"}),'
                  'stateChoices({domain: "device_tracker"}).length].join("|")')
     check(w == "Home|Away|true|📱|2", f"device_tracker words ({w})")
+    # Bluetooth Mesh lights: find, add a heard bulb, remove one
+    ctx.eval('__api["/api/mesh"] = {running: false, starting: false, lights: [], found: []}; loadMesh()')
+    settle()
+    m = ctx.eval('document.getElementById("scMesh").textContent')
+    check("Bluetooth Mesh lights" in m and "Find new lights" in m, f"mesh section ({m[:80]})")
+    ctx.eval('__api["/api/mesh"] = {running: true, lights: [{id: "mesh_1", name: "Lamp", configured: true, online: true}],'
+             ' found: [{uuid: "0123456789abcdef0123456789abcdef", rssi: -50, gatt: false, oob: 0, age: 1}]};'
+             '__find(document.getElementById("scMesh"), (e) => e.tagName === "BUTTON" && e.textContent === "Find new lights")[0].click()')
+    for _ in range(3):
+        settle()
+    check(any(x["path"] == "/api/mesh/find" for x in posts()), "Find turns the mesh on")
+    m = ctx.eval('document.getElementById("scMesh").textContent')
+    check("New light" in m and "01234567" in m and "Lamp" in m and "Look again" in m, f"found and added lights listed ({m[:160]})")
+    ctx.eval('globalThis.prompt = () => "Desk bulb";'
+             '__find(document.getElementById("scMesh"), (e) => e.tagName === "BUTTON" && e.textContent === "Add")[0].click()')
+    for _ in range(3):
+        settle()
+    p = [x for x in posts() if x["path"] == "/api/mesh"]
+    check(p and p[-1]["body"] == {"uuid": "0123456789abcdef0123456789abcdef", "name": "Desk bulb"}, f"Add light -> {p}")
+    ctx.eval('__find(document.getElementById("scMesh"), (e) => e.tagName === "BUTTON" && e.textContent === "Remove")[0].click()')
+    for _ in range(3):
+        settle()
+    check(any(x["path"] == "/api/mesh/mesh_1/delete" for x in posts()), "Remove light")
     check(ctx.eval('document.getElementById("scStatus").textContent').startswith("Done"), "done status")
     ctx.eval('document.getElementById("scClose").click()')
     check(errors() == [], "no errors in scan")

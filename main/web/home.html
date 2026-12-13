@@ -52,6 +52,9 @@ h2.room:first-child { margin-top: 0; }
 .tile .state small { font-size: 13px; color: var(--muted); font-weight: 500; }
 .tile .row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
 .tile input[type=range] { width: 100%; }
+.tile .colours { gap: 6px; margin-top: 6px; }
+.tile .colours input[type=color] { width: 36px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; }
+.tile .colours input[type=range] { flex: 1; }
 .badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--bg); color: var(--muted); }
 .switch { position: relative; width: 46px; height: 26px; flex: none; }
 .switch input { opacity: 0; width: 0; height: 0; }
@@ -237,6 +240,7 @@ header label.top { color: #D5DEE8; }
     <div class="dev" id="scStatus"></div>
     <div id="scPlugs"></div>
     <div id="scTracked"></div>
+    <div id="scMesh"></div>
     <div id="scResults"></div>
     <div class="actions"><button id="scClose">Close</button></div>
   </div>
@@ -415,6 +419,35 @@ function slider(value, disabled, onset) {
   return r;
 }
 
+/* colour (hs) and white warmth (colour temperature) for lights that have them */
+function hsToHex(h, s) {
+  const f = (n) => { const k = (n + h / 60) % 6; return 1 - (s / 100) * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return "#" + [f(5), f(3), f(1)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
+}
+function colourControls(e, off) {
+  const a = e.attributes || {}, modes = a.supported_color_modes || [];
+  const row = el("div", { class: "row colours" });
+  if (modes.includes("hs")) {
+    const hs = Array.isArray(a.hs_color) ? a.hs_color : [30, 0];
+    const c = el("input", { type: "color", value: hsToHex(hs[0], hs[1]), disabled: off, title: "Colour" });
+    c.addEventListener("change", () => {
+      const v = c.value;
+      call(e, "light.turn_on", { rgb_color: [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16)) });
+    });
+    row.append(c);
+  }
+  if (modes.includes("color_temp")) {
+    const lo = a.min_color_temp_kelvin || 2700, hi = a.max_color_temp_kelvin || 6500;
+    const r = el("input", { type: "range", min: String(lo), max: String(hi), step: "100",
+      value: String(a.color_temp_kelvin || Math.round((lo + hi) / 200) * 100), disabled: off, title: "White: warm to cool" });
+    r.addEventListener("input", () => { busy = true; });
+    r.addEventListener("pointerup", () => { busy = false; });
+    r.addEventListener("change", () => { busy = false; call(e, "light.turn_on", { color_temp_kelvin: Number(r.value) }); });
+    row.append(el("small", { text: "Warm" }), r, el("small", { text: "Cool" }));
+  }
+  return row;
+}
+
 let tempTimer = null;
 function climateControls(e) {
   const a = e.attributes || {};
@@ -474,8 +507,11 @@ function controls(e) {
       return [el("div", { class: "row" }, el("span", { class: "state", text: off ? "Unavailable" : e.state === "on" ? "On" : "Off" }), toggle(e))];
     case "light": {
       const pct = a.brightness ? Math.round(a.brightness * 100 / 255) : 0;
-      return [el("div", { class: "row" }, el("span", { class: "state", text: off ? "Unavailable" : e.state === "on" ? `${pct}%` : "Off" }), toggle(e)),
-        slider(pct, off, (v) => call(e, v ? "light.turn_on" : "light.turn_off", v ? { brightness_pct: v } : undefined))];
+      const modes = a.supported_color_modes || [];
+      const out = [el("div", { class: "row" }, el("span", { class: "state", text: off ? "Unavailable" : e.state === "on" ? `${pct}%` : "Off" }), toggle(e))];
+      if (!modes.includes("onoff")) out.push(slider(pct, off, (v) => call(e, v ? "light.turn_on" : "light.turn_off", v ? { brightness_pct: v } : undefined)));
+      if (modes.includes("hs") || modes.includes("color_temp")) out.push(colourControls(e, off));
+      return out;
     }
     case "fan":
       return [el("div", { class: "row" }, el("span", { class: "state", text: off ? "Unavailable" : e.state === "on" ? `${a.percentage || 0}%` : "Off" }), toggle(e)),
@@ -677,6 +713,59 @@ function renderScan(r) {
   $("scResults").replaceChildren(...out);
   $("scStart").disabled = !!r.running;
 }
+/* Bluetooth Mesh lights: found (not set up) bulbs to add, and the hub's own */
+let meshTimer = null, meshState = null;
+async function loadMesh() {
+  clearTimeout(meshTimer);
+  const had = meshState ? (meshState.lights || []).filter((l) => l.configured).length : -1;
+  try { meshState = await api("GET", "/api/mesh"); } catch (e) { meshState = null; }
+  renderMesh();
+  const now = meshState ? (meshState.lights || []).filter((l) => l.configured).length : -1;
+  if (had >= 0 && now !== had) loadDevices().catch(() => {}); /* a light finished setting up */
+  const m = meshState || {};
+  if ($("scanDlg").classList.contains("show") && (m.running || m.starting))
+    meshTimer = setTimeout(() => loadMesh().catch(() => {}), (m.adding && m.adding.active) || m.starting ? 1500 : 4000);
+}
+function renderMesh() {
+  const m = meshState;
+  if (!m) { $("scMesh").replaceChildren(); return; }
+  const out = [el("h4", { text: "Bluetooth Mesh lights" })];
+  const find = el("button", { text: m.running ? "Look again" : "Find new lights", disabled: !!m.starting });
+  find.addEventListener("click", async () => {
+    find.disabled = true;
+    try { await api("POST", "/api/mesh/find"); } catch (e) { toast(e.message); }
+    await loadMesh();
+  });
+  out.push(el("div", { class: "row" }, el("span", { class: "dev", text: m.starting ? "Turning Bluetooth on…" : m.running
+    ? "Listening for lights that are not set up. A new bulb is ready as soon as it has power; a bulb used with Alexa must be reset first."
+    : "For bulbs that join an Amazon Echo over Bluetooth (Sengled and others). Bluetooth then stays on." }), find));
+  if (m.error) out.push(el("div", { class: "dev", text: m.error }));
+  const ad = m.adding;
+  if (ad && (ad.active || ad.error || ad.step === "done"))
+    out.push(el("div", { class: "dev", text: ad.error ? `${ad.name}: ${ad.error}` : ad.step === "done" ? `${ad.name} added` : `${ad.name}: ${ad.step}…` }));
+  for (const f of m.found || []) {
+    const b = el("button", { text: "Add", disabled: !!(ad && ad.active) });
+    b.addEventListener("click", async () => {
+      const name = prompt("Name for this light", "Light");
+      if (!name) return;
+      b.disabled = true;
+      try { await api("POST", "/api/mesh", { uuid: f.uuid, name }); } catch (e) { toast(`Add: ${e.message}`); }
+      await loadMesh();
+    });
+    out.push(el("div", { class: "row" }, el("span", {}, "New light", sub(`${f.uuid.slice(0, 8)}… · ${signal(f.rssi)} signal`)), b));
+  }
+  for (const l of m.lights || []) {
+    out.push(el("div", { class: "row" }, el("span", {}, l.name, sub(`${l.configured ? (l.online ? "" : "not answering") : "setting up"}`)),
+      el("button", { text: "Remove", onclick: async () => {
+        if (!confirm(`Remove ${l.name}? The bulb is reset; to use it with Alexa again, add it in the Alexa app.`)) return;
+        try { await api("POST", `/api/mesh/${l.id}/delete`); } catch (e) { toast(e.message); }
+        await loadMesh();
+        loadDevices().catch(() => {});
+      } })));
+  }
+  $("scMesh").replaceChildren(...out);
+}
+
 async function pollScan() {
   clearTimeout(scanTimer);
   try {
@@ -685,8 +774,8 @@ async function pollScan() {
     if (r.running && $("scanDlg").classList.contains("show")) scanTimer = setTimeout(pollScan, 2000);
   } catch (e) { $("scStatus").textContent = `Scan: ${e.message}`; }
 }
-$("btnScan").addEventListener("click", () => { $("scanDlg").classList.add("show"); loadPlugs(); pollScan(); });
-$("scClose").addEventListener("click", () => { clearTimeout(scanTimer); $("scanDlg").classList.remove("show"); });
+$("btnScan").addEventListener("click", () => { $("scanDlg").classList.add("show"); loadPlugs(); loadMesh().catch(() => {}); pollScan(); });
+$("scClose").addEventListener("click", () => { clearTimeout(scanTimer); clearTimeout(meshTimer); $("scanDlg").classList.remove("show"); });
 $("scStart").addEventListener("click", async () => {
   const body = { network: $("scNet").checked, wifi: $("scWifi").checked, bluetooth: $("scBle").checked };
   if (!body.network && !body.wifi && !body.bluetooth) { toast("Pick something to scan"); return; }
