@@ -22,5 +22,21 @@ esp_err_t wifi_forget(void);
 void wifi_status_json(struct cJSON *obj);
 /* The setup access point is up (no working WiFi yet). */
 bool wifi_setup_ap_on(void);
+/* The home network's name and password (for handing to a device). ESP_ERR_NOT_FOUND = none. */
+esp_err_t wifi_home_credentials(char *ssid, size_t ssid_len, char *pass, size_t pass_len);
+
+/* A short-lived hotspot for setting up a device: "EspDomo-XXXX-cam", WPA2 with a random
+ * password, on the home network's channel next to the normal connection, with a 2-minute WPS
+ * push-button window. name gets its name. */
+esp_err_t wifi_device_ap_start(char *name, size_t name_len, bool wps);
+void wifi_device_ap_stop(void);
+enum { WIFI_DEV_WPS_WAITING, WIFI_DEV_WPS_DONE, WIFI_DEV_WPS_FAILED, WIFI_DEV_WPS_OVERLAP, WIFI_DEV_WPS_TIMEOUT };
+/* Ends the WPS window (the hotspot stays). While WPS is open the hub's own traffic on the home
+ * network stops (the radio waits for the device), so it is closed as soon as it is done. */
+void wifi_device_wps_off(void);
+esp_err_t wifi_device_wps_on(void);
+/* WIFI_DEV_WPS_*; the device's MAC, and its address (host order) once it has one, else 0 */
+int wifi_device_ap_state(uint8_t mac[6], uint32_t *ip);
+
 /* Short status line for the console. */
 void wifi_status_line(char *buf, size_t len);

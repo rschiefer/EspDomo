@@ -68,10 +68,13 @@ TEST(cam_load_and_restore_keeps_secrets)
     char id[16];
     put(&l, "{\"name\":\"Den\",\"host\":\"192.168.1.10\",\"user\":\"u\",\"pass\":\"p1\"}", id);
     put(&l, "{\"name\":\"Base\",\"host\":\"192.168.1.9\",\"user\":\"u\",\"pass\":\"p2\"}", id);
+    snprintf(l.cams[1].mac, sizeof(l.cams[1].mac), "AA:BB:CC:00:11:22");
     cJSON *full = cam_list_json(&l, true);
     CHECK(cam_list_load(&r, full, NULL));
     CHECK_EQ(r.count, 2);
     CHECK_STR(r.cams[1].pass, "p2");
+    CHECK_STR(r.cams[1].mac, "AA:BB:CC:00:11:22"); /* kept: the camera is known at another address */
+    CHECK_STR(r.cams[0].mac, "");
     CHECK_EQ(r.next_n, 3);
     cJSON_Delete(full);
 

@@ -289,6 +289,31 @@ def main():
     check(p and p[0]["path"] == "/api/cams/cam_2/delete", f"delete camera -> {p}")
     check(errors() == [], "no errors with cameras")
 
+    # setting up a reset camera over Wi-Fi: which camera it replaces, start, the progress, stop
+    ctx.eval('__api["/api/cams/setup"] = {state: "idle", step: ""}; document.getElementById("btnCamSetup").click()')
+    settle()
+    opts = ctx.eval('JSON.stringify(Array.from(document.getElementById("csReplace").children).map((o) => o.value))')
+    check(json.loads(opts)[:2] == ["", "cam_1"], f"camera setup: replace list {opts}")
+    ctx.eval('document.getElementById("csReplace").value = "cam_2"; document.getElementById("csStart").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/cams/setup" and p[0]["body"] == {"replace": "cam_2"}, f"camera setup start -> {p}")
+    check("WPS button" in ctx.eval('document.getElementById("csStatus").textContent'), "camera setup: says to press WPS")
+    ctx.eval('__api["/api/cams/setup"] = {state: "hold", step: "Couldn\'t set the camera\'s Wi-Fi", error: "the camera refused the request"}; csPoll()')
+    settle()
+    check(ctx.eval('document.getElementById("csAgain").style.display') == "" and
+          "refused" in ctx.eval('document.getElementById("csStatus").textContent'), "camera setup: a failure offers try again")
+    ctx.eval('document.getElementById("csStop").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/cams/setup/cancel", f"camera setup stop -> {p}")
+    ctx.eval('__api["/api/cams/setup"] = {state: "done", step: "added", ip: "192.168.1.77", id: "cam_2"}; csPoll()')
+    settle()
+    check("192.168.1.77" in ctx.eval('document.getElementById("csStatus").textContent') and
+          ctx.eval('document.getElementById("csStart").style.display') == "", "camera setup: done")
+    ctx.eval('document.getElementById("csClose").click()')
+    check(errors() == [], "no errors with camera setup")
+
     # groups: listed as a tile, the dialog, a new sensor group
     ctx.eval('document.getElementById("camsDlg").classList.remove("show")')
     check(ctx.eval(f'!!{tile("Downstairs")}'), "group tile shown")

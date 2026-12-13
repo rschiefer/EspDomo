@@ -115,6 +115,7 @@ cJSON *cam_list_json(const cam_list_t *l, bool secrets)
         if (secrets) {
             cJSON_AddStringToObject(o, "pass", c->pass);
             if (c->key[0]) cJSON_AddStringToObject(o, "key", c->key);
+            add_opt(o, "mac", c->mac); /* to know the camera again at another address */
         } else {
             cJSON_AddBoolToObject(o, "has_pass", c->pass[0] != 0);
             cJSON_AddBoolToObject(o, "online", c->online);
@@ -159,6 +160,8 @@ bool cam_list_load(cam_list_t *l, const cJSON *arr, const cam_list_t *keep)
             if (k && !strcmp(k->host, host)) copy(c->key, sizeof(c->key), k->key);
         }
         if (!c->key[0]) c->motion_on = false;
+        const char *mac = str_of(x, "mac");
+        if (mac && strlen(mac) < sizeof(c->mac)) copy(c->mac, sizeof(c->mac), mac);
         if (num >= n->next_n) n->next_n = num + 1;
     }
     *l = *n;

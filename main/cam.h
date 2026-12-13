@@ -35,6 +35,14 @@ bool cam_snapshot(const char *id, bool live, uint32_t wait_ms, uint8_t **jpg, si
  * is the secret). Returns the HTTP status. */
 int cam_motion_event(const char *id, const char *key);
 
+/* GET http://host/path from a camera, with basic auth when user is given. *out is malloc'd
+ * text (caller frees). Returns "" or what went wrong. */
+const char *cam_http_text(const char *host, const char *user, const char *pass, const char *path, char **out, size_t *len);
+/* A camera just set up (camsetup.c) at ip: replaces replace_id, or the camera with this MAC,
+ * or is added as a new one; with user "administrator" and no password. */
+const char *cam_setup_place(const char *replace_id, const char *ip, const char *mac, const char *model, char *id_out,
+                            size_t id_len);
+
 /* For the full backup: the cameras with their logins, and restoring that (an entry without a
  * password keeps the stored one when the camera is the same). */
 struct cJSON *cam_backup_json(void);

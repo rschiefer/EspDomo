@@ -1,4 +1,5 @@
 #include "cam.h"
+#include "camsetup.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -378,7 +379,10 @@ static void cam_task(void *arg)
             if (mdone) s->want_motion_check = false;
             if (text) {
                 s->want_info = false;
+                char mac[sizeof(c->mac)];
+                memcpy(mac, c->mac, sizeof(mac));
                 if (cam_set_info(c, (const char *)text)) what = ZW_PROVIDER_DEVICE;
+                if (strcmp(mac, c->mac)) save(); /* kept, to know the camera at another address */
             }
         }
         unlock();
@@ -552,6 +556,7 @@ int cam_api(const char *method, const char *path, const char *body_str, char **o
     bool get = !strcmp(method, "GET"), post = !strcmp(method, "POST");
     const char *rest = path + strlen("/api/cams");
     if (*rest == '/') rest++;
+    if (!strncmp(rest, "setup", 5) && (!rest[5] || rest[5] == '/')) return camsetup_api(method, rest + 5, body_str, out);
     if (!*rest && get) {
         cJSON *o = cJSON_CreateObject();
         lock();
@@ -609,6 +614,52 @@ int cam_api(const char *method, const char *path, const char *body_str, char **o
     }
     cJSON_Delete(body);
     return code;
+}
+
+const char *cam_http_text(const char *host, const char *user, const char *pass, const char *path, char **out, size_t *len)
+{
+    cam_t c = {0};
+    snprintf(c.host, sizeof(c.host), "%s", host);
+    snprintf(c.user, sizeof(c.user), "%s", user ? user : "");
+    snprintf(c.pass, sizeof(c.pass), "%s", pass ? pass : "");
+    target_t t;
+    target_of(&c, &t);
+    return http_get(&t, path, false, (uint8_t **)out, len);
+}
+
+const char *cam_setup_place(const char *replace_id, const char *ip, const char *mac, const char *model, char *id_out,
+                            size_t id_len)
+{
+    cJSON *b = cJSON_CreateObject();
+    lock();
+    const char *id = NULL;
+    if (replace_id && *replace_id && cam_find(&s_cams, replace_id)) id = replace_id;
+    for (int i = 0; !id && i < s_cams.count; i++)
+        if (mac[0] && !strcasecmp(s_cams.cams[i].mac, mac)) id = s_cams.cams[i].id;
+    /* another entry at that address is a camera that isn't there any more */
+    for (int i = 0; i < s_cams.count; i++)
+        if (!strcmp(s_cams.cams[i].host, ip) && (!id || strcmp(s_cams.cams[i].id, id))) snprintf(s_cams.cams[i].host, CAM_HOST_LEN, "0.0.0.0");
+    if (id) cJSON_AddStringToObject(b, "id", id);
+    else cJSON_AddStringToObject(b, "name", model && *model ? model : "Camera");
+    cJSON_AddStringToObject(b, "host", ip);
+    cJSON_AddStringToObject(b, "user", "administrator");
+    cJSON_AddStringToObject(b, "pass", ""); /* just reset: no password */
+    char got[16] = "";
+    const char *err = cam_put(&s_cams, b, got, sizeof(got));
+    if (!err) {
+        cam_t *c = cam_find(&s_cams, got);
+        snprintf(c->mac, sizeof(c->mac), "%s", mac);
+        slot_t *s = slot_of(got);
+        if (s) s->tried = 0, s->want_info = true;
+        save();
+    }
+    unlock();
+    cJSON_Delete(b);
+    if (err) return err;
+    snprintf(id_out, id_len, "%s", got);
+    zw_driver_provider_changed(got, ZW_PROVIDER_DEVICE);
+    kick();
+    return NULL;
 }
 
 cJSON *cam_backup_json(void)

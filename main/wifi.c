@@ -10,6 +10,9 @@
 #include "esp_netif.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "esp_wps.h"
+#include "lwip/inet.h"
+#include "esp_random.h"
 #include "mdns.h"
 #include "storage.h"
 
@@ -35,6 +38,13 @@ static char s_ap_ssid[32];
 static esp_timer_handle_t s_fallback_timer, s_retry_timer;
 static int s_retries;
 static int s_ap_clients;
+/* the device hotspot (wifi_device_ap_start) */
+static bool s_dev_on;
+static volatile int s_dev_wps; /* WIFI_DEV_WPS_* */
+static volatile bool s_dev_joined;
+static uint8_t s_dev_mac[6];
+static volatile uint32_t s_dev_ip; /* host order, 0 = none yet */
+static esp_wps_config_t s_wps_cfg = WPS_CONFIG_INIT_DEFAULT(WPS_TYPE_PBC);
 
 static void start_ap(void)
 {
@@ -56,7 +66,7 @@ static void start_ap(void)
 static void stop_ap(void)
 {
     if (!s_ap_on) return;
-    esp_wifi_set_mode(WIFI_MODE_STA);
+    if (!s_dev_on) esp_wifi_set_mode(WIFI_MODE_STA);
     s_ap_on = false;
     s_ap_clients = 0;
     ESP_LOGI(TAG, "setup access point stopped");
@@ -116,9 +126,32 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
         if (!s_proven && storage_set_str(NS_WIFI, "ok", "1") == ESP_OK) s_proven = true;
         ESP_LOGI(TAG, "connected to \"%s\": http://%s  (http://%s.local)", s_ssid, s_ip, WIFI_HOSTNAME);
         stop_ap();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_AP_WPS_RG_SUCCESS && s_dev_on) {
+        wifi_event_ap_wps_rg_success_t *e = data;
+        memcpy(s_dev_mac, e->peer_macaddr, 6);
+        s_dev_wps = WIFI_DEV_WPS_DONE;
+        ESP_LOGI(TAG, "device " MACSTR " got the hotspot's details by WPS", MAC2STR(e->peer_macaddr));
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_AP_WPS_RG_FAILED && s_dev_on) {
+        wifi_event_ap_wps_rg_fail_reason_t *e = data;
+        ESP_LOGW(TAG, "WPS with " MACSTR " failed (reason %d)", MAC2STR(e->peer_macaddr), e->reason);
+        s_dev_wps = WIFI_DEV_WPS_FAILED;
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_AP_WPS_RG_TIMEOUT && s_dev_on) {
+        ESP_LOGW(TAG, "WPS: nobody pressed a button within 2 minutes");
+        s_dev_wps = WIFI_DEV_WPS_TIMEOUT;
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_AP_WPS_RG_PBC_OVERLAP && s_dev_on) {
+        ESP_LOGW(TAG, "WPS: more than one device pressed its button");
+        s_dev_wps = WIFI_DEV_WPS_OVERLAP;
+    } else if (base == IP_EVENT && id == IP_EVENT_AP_STAIPASSIGNED) {
+        ip_event_ap_staipassigned_t *e = data;
+        if (s_dev_on && !s_dev_joined) {
+            memcpy(s_dev_mac, e->mac, 6);
+            s_dev_ip = ntohl(e->ip.addr);
+            s_dev_joined = true;
+            ESP_LOGI(TAG, "device " MACSTR " joined the hotspot at " IPSTR, MAC2STR(e->mac), IP2STR(&e->ip));
+        }
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STACONNECTED) {
         s_ap_clients++;
-        ESP_LOGI(TAG, "client joined setup access point");
+        ESP_LOGI(TAG, "client joined %s access point", s_dev_on ? "the device" : "setup");
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STADISCONNECTED) {
         if (s_ap_clients > 0) s_ap_clients--;
     }
@@ -138,6 +171,7 @@ esp_err_t wifi_start(void)
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi_event, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_wifi_event, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_AP_STAIPASSIGNED, on_wifi_event, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(NET_EVENT, ESP_EVENT_ANY_ID, on_wifi_event, NULL));
 
     const esp_timer_create_args_t targs = {.callback = fallback_cb, .name = "wifi_fb"};
@@ -226,3 +260,77 @@ void wifi_status_line(char *buf, size_t len)
 }
 
 bool wifi_setup_ap_on(void) { return s_ap_on; }
+
+esp_err_t wifi_home_credentials(char *ssid, size_t ssid_len, char *pass, size_t pass_len)
+{
+    if (!s_have_creds) return ESP_ERR_NOT_FOUND;
+    snprintf(ssid, ssid_len, "%s", s_ssid);
+    pass[0] = 0;
+    storage_get_str(NS_WIFI, "pass", pass, pass_len);
+    return ESP_OK;
+}
+
+esp_err_t wifi_device_ap_start(char *name, size_t name_len, bool wps)
+{
+    if (s_dev_on) return ESP_ERR_INVALID_STATE;
+    if (s_ap_on || !s_connected) return ESP_ERR_WIFI_NOT_CONNECT; /* the hub isn't on the home network */
+    wifi_ap_record_t home;
+    if (esp_wifi_sta_get_ap_info(&home) != ESP_OK) return ESP_ERR_WIFI_NOT_CONNECT;
+    wifi_config_t ap = {0};
+    char n[48];
+    snprintf(n, sizeof(n), "%.20s-cam", s_ap_ssid);
+    memcpy(ap.ap.ssid, n, strlen(n));
+    ap.ap.ssid_len = (uint8_t)strlen((char *)ap.ap.ssid);
+    /* nobody types this: WPS hands it over */
+    static const char ALNUM[] = "abcdefghijkmnpqrstuvwxyz23456789";
+    for (int i = 0; i < 16; i++) ap.ap.password[i] = (uint8_t)ALNUM[esp_random() % (sizeof(ALNUM) - 1)];
+    ap.ap.max_connection = 2;
+    ap.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    ap.ap.channel = home.primary; /* one radio: the hotspot must sit on the home network's channel */
+    s_dev_joined = false;
+    s_dev_ip = 0;
+    s_dev_wps = WIFI_DEV_WPS_WAITING;
+    memset(s_dev_mac, 0, sizeof(s_dev_mac));
+    s_dev_on = true;
+    esp_err_t err = esp_wifi_set_mode(WIFI_MODE_APSTA);
+    if (err == ESP_OK) err = esp_wifi_set_config(WIFI_IF_AP, &ap);
+    if (err == ESP_OK && wps) err = wifi_device_wps_on();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "device hotspot: %s", esp_err_to_name(err));
+        wifi_device_ap_stop();
+        return err;
+    }
+    if (name) snprintf(name, name_len, "%s", (char *)ap.ap.ssid);
+    ESP_LOGI(TAG, "device hotspot \"%s\" on channel %d: WPS push-button open", (char *)ap.ap.ssid, home.primary);
+    return ESP_OK;
+}
+
+esp_err_t wifi_device_wps_on(void)
+{
+    s_dev_wps = WIFI_DEV_WPS_WAITING;
+    esp_err_t err = esp_wifi_ap_wps_enable(&s_wps_cfg);
+    if (err == ESP_OK) err = esp_wifi_ap_wps_start(NULL);
+    return err;
+}
+
+void wifi_device_wps_off(void)
+{
+    esp_wifi_ap_wps_disable();
+}
+
+void wifi_device_ap_stop(void)
+{
+    if (!s_dev_on) return;
+    esp_wifi_ap_wps_disable();
+    s_dev_on = false;
+    s_dev_joined = false;
+    if (!s_ap_on) esp_wifi_set_mode(WIFI_MODE_STA);
+    ESP_LOGI(TAG, "device hotspot closed");
+}
+
+int wifi_device_ap_state(uint8_t mac[6], uint32_t *ip)
+{
+    if (mac) memcpy(mac, s_dev_mac, 6);
+    if (ip) *ip = s_dev_joined ? s_dev_ip : 0;
+    return s_dev_wps;
+}

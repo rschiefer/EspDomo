@@ -167,6 +167,7 @@ esp_err_t tailscale_start(void)
     if (!s_lock) s_lock = xSemaphoreCreateMutex();
     if (!s_lock) return ESP_ERR_NO_MEM;
     esp_log_level_set("ml_coord", ESP_LOG_WARN); /* chatty at INFO */
+    esp_log_level_set("ml_wg_mgr", ESP_LOG_ERROR); /* "DISCO PONG ... ignoring" every 15 s */
     return enabled() ? kick() : ESP_OK;
 }
 

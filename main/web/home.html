@@ -626,9 +626,33 @@ header label.top { color: #D5DEE8; }
 <div class="overlay" id="camsDlg">
   <div class="panel">
     <h3 style="display:flex;align-items:center;gap:8px"><span style="flex:1">Cameras</span>
+      <button id="btnCamSetup" title="Put a reset camera on your Wi-Fi from the hub, with its WPS button">Set up over Wi-Fi</button>
       <button class="primary" id="btnNewCam">+ Add</button></h3>
     <div class="autolist" id="camList"></div>
     <div class="actions"><button id="camsClose">Close</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="camSetupDlg">
+  <div class="panel">
+    <h3>Set up a camera over Wi-Fi</h3>
+    <div class="dev" id="csHelp">
+      <p>For VistaCam / Sercomm cameras. Nothing but the camera and this hub: no router button, no cable.</p>
+      <ol>
+        <li>Reset the camera: press and hold its reset button (a paperclip in the small hole) for about 10 seconds, until the lights blink. Wait a minute for it to start again.</li>
+        <li>Press <b>Start</b> below, then within 2 minutes press the camera's blue <b>WPS</b> button for about 3 seconds (not longer: 10 seconds resets it).</li>
+        <li>The hub gives the camera your Wi-Fi network and adds it. This takes a few minutes.</li>
+      </ol>
+      <p>While it waits for the WPS button the hub is off the network for up to 2 minutes; this page catches up.</p>
+    </div>
+    <label>This camera is <select id="csReplace"></select></label>
+    <div class="dev" id="csStatus"></div>
+    <div class="actions">
+      <button id="csStop">Stop</button>
+      <button id="csAgain" style="display:none">Try again</button>
+      <button id="csClose">Close</button>
+      <button class="primary" id="csStart">Start</button>
+    </div>
   </div>
 </div>
 
@@ -3242,6 +3266,60 @@ $("ceCancel").addEventListener("click", () => { $("camEdit").classList.remove("s
 $("btnCams").addEventListener("click", async () => { await loadCams(); $("camsDlg").classList.add("show"); });
 $("camsClose").addEventListener("click", () => $("camsDlg").classList.remove("show"));
 $("btnNewCam").addEventListener("click", () => openCam(null));
+
+/* setting up a reset camera over Wi-Fi: the hub's WPS hotspot (/api/cams/setup) */
+let csTimer = null;
+function csShow(st) {
+  const busy = ["waiting", "joined", "hold", "configuring", "moving"].includes(st.state);
+  const words = st.error ? `${st.step ? st.step + ". " : ""}${st.error}` : st.step || "";
+  let extra = "";
+  if (st.state === "done") extra = ` (at ${st.ip})`;
+  $("csStatus").textContent = st.state === "idle" ? "" : words + extra;
+  $("csStart").style.display = busy ? "none" : "";
+  $("csStop").style.display = busy ? "" : "none";
+  $("csAgain").style.display = st.state === "hold" && st.error ? "" : "none";
+  $("csReplace").disabled = busy;
+  return busy;
+}
+async function csPoll() {
+  clearTimeout(csTimer);
+  if (!$("camSetupDlg").classList.contains("show")) return;
+  let busy = true;
+  try {
+    const st = await api("GET", "/api/cams/setup");
+    busy = csShow(st);
+    if (st.state === "done") { toast("Camera added"); await loadCams(); await loadDevices().catch(() => {}); }
+  } catch (e) {
+    $("csStatus").textContent = "Waiting for the camera's WPS button (the hub is busy with its hotspot)…";
+  }
+  if (busy) csTimer = setTimeout(csPoll, 2000);
+}
+async function openCamSetup() {
+  await loadCams();
+  $("csReplace").replaceChildren(el("option", { value: "", text: "a new camera" }),
+    ...cams.map((c) => el("option", { value: c.id, text: `replacing ${c.name}${c.online ? "" : " (offline)"}` })));
+  $("csStatus").textContent = "";
+  $("camSetupDlg").classList.add("show");
+  csPoll();
+}
+$("btnCamSetup").addEventListener("click", openCamSetup);
+$("csStart").addEventListener("click", async () => {
+  const b = {};
+  if ($("csReplace").value) b.replace = $("csReplace").value;
+  try {
+    await api("POST", "/api/cams/setup", b);
+    csShow({ state: "waiting", step: "Hotspot open: press the camera's WPS button now (about 3 seconds)" });
+    csTimer = setTimeout(csPoll, 3000);
+  } catch (e) { $("csStatus").textContent = `Couldn't start: ${e.message}`; }
+});
+$("csAgain").addEventListener("click", async () => {
+  try { await api("POST", "/api/cams/setup/continue", {}); csPoll(); } catch (e) { toast(e.message); }
+});
+$("csStop").addEventListener("click", async () => {
+  try { await api("POST", "/api/cams/setup/cancel", {}); } catch (e) { toast(e.message); }
+  csPoll();
+});
+$("csClose").addEventListener("click", () => { clearTimeout(csTimer); $("camSetupDlg").classList.remove("show"); });
 
 setTimeout(refreshAddCount, 3000);
 setInterval(refreshAddCount, 10 * 60 * 1000);
