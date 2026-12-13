@@ -82,8 +82,8 @@ void netscan_ble_guess(const netscan_ble_t *b, const char **kind, const char **p
 const char *netscan_ble_company(uint16_t company);
 
 /* What EspDomo can do with it, for the "Add device" list: "kasa", "camera", "presence" (a phone,
- * home / away) can be added; "tuya", "shelly", "esphome", "hue", "matter" are recognised but
- * not handled yet; NULL = nothing (the hub itself, the router, TVs, other hubs...). */
+ * home / away), "tasmota" and "shelly" (Wi-Fi relays) can be added; "tuya", "esphome", "hue",
+ * "matter" are recognised but not handled yet; NULL = nothing (the hub itself, the router, TVs, other hubs...). */
 const char *netscan_host_add(const netscan_result_t *r, const netscan_host_t *h);
 /* "mesh_light" (a Bluetooth Mesh light waiting to be set up), "matter", or NULL */
 const char *netscan_ble_add(const netscan_ble_t *b);

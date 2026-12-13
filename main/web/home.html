@@ -941,17 +941,26 @@ $("battClose").addEventListener("click", () => $("battDlg").classList.remove("sh
 
 /* ---- scan: devices on the network, Wi-Fi networks, Bluetooth ---- */
 
-let scanTimer = null, kasaPlugs = [], tracked = [], lastScan = null;
+let scanTimer = null, kasaPlugs = [], relays = [], tracked = [], lastScan = null;
 async function loadPlugs() {
   try { kasaPlugs = (await api("GET", "/api/kasa")).plugs || []; } catch (e) { kasaPlugs = []; }
+  try { relays = (await api("GET", "/api/plugs")).plugs || []; } catch (e) { relays = []; }
   try { tracked = (await api("GET", "/api/presence")).devices || []; } catch (e) { tracked = []; }
   renderPlugs();
   renderTracked();
   if (lastScan) renderScan(lastScan);
 }
 function renderPlugs() {
-  if (!kasaPlugs.length) { $("scPlugs").replaceChildren(); return; }
-  $("scPlugs").replaceChildren(el("h4", { text: "Kasa plugs in EspDomo" }), ...kasaPlugs.map((k) => el("div", { class: "row" },
+  const rel = relays.length ? [el("h4", { text: "Tasmota and Shelly switches in EspDomo" }), ...relays.map((k) => el("div", { class: "row" },
+    el("span", {}, k.name || k.label || "Switch", sub(`${k.host} · ${k.kind === "tasmota" ? "Tasmota" : "Shelly"}${k.model ? " " + k.model : ""}${k.online ? "" : " · " + (k.error || "offline")}`)),
+    el("button", { text: "Remove", onclick: async () => {
+      if (!confirm(`Remove ${k.name || k.label || "this switch"} from EspDomo? (The device itself is not changed.)`)) return;
+      try { await api("POST", `/api/plugs/${k.id}/delete`); } catch (e) { toast(e.message); }
+      await loadPlugs();
+      loadDevices().catch(() => {});
+    } })))] : [];
+  if (!kasaPlugs.length) { $("scPlugs").replaceChildren(...rel); return; }
+  $("scPlugs").replaceChildren(...rel, el("h4", { text: "Kasa plugs in EspDomo" }), ...kasaPlugs.map((k) => el("div", { class: "row" },
     el("span", {}, k.name || k.alias || "Plug", sub(`${k.host}${k.model ? " · " + k.model : ""}${k.online ? "" : " · offline"}`)),
     el("button", { text: "Remove", onclick: async () => {
       if (!confirm(`Remove ${k.name || k.alias || "this plug"} from EspDomo? (The plug itself is not changed.)`)) return;
@@ -1008,6 +1017,20 @@ async function addPlug(h, btn) {
   loadDevices().catch(() => {});
 }
 function plugCell(h) {
+  if (RELAY[h.add]) {
+    if (h.known || relays.some((k) => k.host === h.ip)) return [h.protocol, el("div", {}, el("small", { text: "in EspDomo" }))];
+    const b = el("button", { text: "Add" });
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        await api("POST", "/api/plugs", { host: h.ip });
+        toast(`${h.name || RELAY[h.add]} added to the dashboard`);
+      } catch (e) { toast(`Add: ${e.message}${/password/.test(e.message) ? " (use + Add device to type it)" : ""}`); b.disabled = false; }
+      await loadPlugs();
+      loadDevices().catch(() => {});
+    });
+    return [h.protocol, el("div", {}, b)];
+  }
   if (h.kind !== "TP-Link Kasa device") return h.protocol;
   if (kasaPlugs.some((k) => k.host === h.ip)) return [h.protocol, el("div", {}, el("small", { text: "in EspDomo" }))];
   const b = el("button", { text: "Add" });
@@ -1127,7 +1150,6 @@ let addTimer = null, addScan = null, addMesh = null, addSeen = null, addZw = nul
 const addDone = new Set(); /* added from this dialog (the scan still lists them until it runs again) */
 const NOT_YET = {
   tuya: ["Tuya / Smart Life device", "The hub can't control these yet: they need their local key, or new firmware."],
-  shelly: ["Shelly device", "Not supported yet."],
   esphome: ["ESPHome device", "Not supported yet."],
   hue: ["Philips Hue bridge", "Not supported yet."],
   matter: ["Matter device", "Not supported yet: the hub doesn't speak Matter."],
@@ -1135,7 +1157,7 @@ const NOT_YET = {
 /* how many new things the hub could add, from the last look (the badge on the button) */
 function addableCount(r) {
   if (!r) return 0;
-  return (r.hosts || []).filter((h) => (h.add === "kasa" || h.add === "camera") && !h.known && !addDone.has(h.ip)).length +
+  return (r.hosts || []).filter((h) => (h.add === "kasa" || h.add === "camera" || h.add === "tasmota" || h.add === "shelly") && !h.known && !addDone.has(h.ip)).length +
     ((r.bluetooth || []).some((b) => b.add === "mesh_light") ? 1 : 0);
 }
 async function refreshAddCount() {
@@ -1217,6 +1239,42 @@ function camCard(h) {
     el("div", { class: "what" }, el("b", { text: h.name || "Camera" }),
       el("div", { class: "dev", text: `${h.vendor ? h.vendor + " camera" : "Camera"} · ${h.ip} · needs its password` }), fields, err), go);
 }
+/* a Tasmota or Shelly relay: one tap, a password only if it has one */
+const RELAY = { tasmota: "Tasmota", shelly: "Shelly" };
+function relayCard(h) {
+  const pass = el("input", { type: "password", placeholder: "Its web password", autocomplete: "new-password" });
+  const err = el("div", { class: "err" });
+  const fields = el("div", { class: "fields" }, pass);
+  fields.style.display = "none";
+  const go = addButton("Add", async () => {
+    err.textContent = "";
+    const body = { host: h.ip };
+    if (fields.style.display !== "none") body.pass = pass.value;
+    try { await api("POST", "/api/plugs", body); } catch (e) {
+      if (/password/.test(e.message) && !/Shelly app/.test(e.message)) {
+        fields.style.display = "";
+        err.textContent = body.pass !== undefined ? "Wrong password" : "This device has a password: type it, then press Add";
+        if (pass.focus) pass.focus();
+        return false;
+      }
+      throw e;
+    }
+  }, h.ip);
+  return el("div", { class: "addcard" }, el("span", { class: "ic", text: "🔌" }),
+    el("div", { class: "what" }, el("b", { text: h.name || `${RELAY[h.add]} switch` }),
+      el("div", { class: "dev", text: `${RELAY[h.add]} Wi-Fi switch · ${h.ip}` }), fields, err), go);
+}
+/* not found by the scan: by its address */
+function relayByAddress() {
+  const host = el("input", { type: "text", placeholder: "Address, e.g. 192.168.1.40", autocomplete: "off" });
+  const go = addButton("Add", async () => {
+    if (!host.value.trim()) { toast("Type the device's address first"); return false; }
+    await api("POST", "/api/plugs", { host: host.value.trim() });
+  });
+  return el("div", { class: "addcard" }, el("span", { class: "ic", text: "🔌" }),
+    el("div", { class: "what" }, el("b", { text: "Tasmota or Shelly switch by address" }),
+      el("div", { class: "dev", text: "If it wasn't found: its address is in your router's list of devices." }), el("div", { class: "fields" }, host)), go);
+}
 function renderAdd() {
   const r = addScan || {}, m = addMesh || {};
   const zwBusy = addZw && addZw.busy;
@@ -1228,6 +1286,7 @@ function renderAdd() {
       cards.push(addCard("🔌", h.name || "Smart plug", `TP-Link Kasa plug · ${h.ip}`,
         addButton("Add", () => api("POST", "/api/kasa", { host: h.ip }), h.ip)));
     else if (h.add === "camera") cards.push(camCard(h));
+    else if (RELAY[h.add]) cards.push(relayCard(h));
   }
   /* Bluetooth lights: the mesh's own list once it listens, else what the scan heard */
   const adding = m.adding && m.adding.active ? m.adding : null;
@@ -1261,7 +1320,7 @@ function renderAdd() {
   const kinds = [...new Set(other.map((h) => h.add))];
   $("adOther").replaceChildren(...(kinds.length ? [el("h4", { text: "Found, but not supported yet" }),
     ...kinds.map((k) => addCard("⏳", `${NOT_YET[k][0]}${other.filter((h) => h.add === k).length > 1 ? ` (${other.filter((h) => h.add === k).length})` : ""}`, NOT_YET[k][1]))] : []),
-    el("div", { class: "dev", text: "A camera that wasn't found? Add it by its address under ☰ More → Cameras." }));
+    el("div", { class: "dev", text: "A camera that wasn't found? Add it by its address under ☰ More → Cameras." }), relayByAddress());
   $("adAgain").disabled = !!r.running || zwBusy;
   renderAddZw();
 }

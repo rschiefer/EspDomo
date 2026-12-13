@@ -31,6 +31,7 @@
 #include "zw_driver.h"
 #include "cam.h"
 #include "kasa.h"
+#include "netplug.h"
 #include "presence.h"
 #include "notify.h"
 #include "mesh.h"
@@ -234,12 +235,13 @@ void app_main(void)
     if (notify_init() != ESP_OK) ESP_LOGE(TAG, "notifications failed to start");
 
     /* other providers next to Z-Wave */
-    static const hub_provider_t *providers[4];
+    static const hub_provider_t *providers[5];
     providers[0] = cam_init();
     providers[1] = kasa_init();
     providers[2] = presence_init();
     providers[3] = mesh_init();
-    zw_driver_set_providers(providers, 4);
+    providers[4] = netplug_init();
+    zw_driver_set_providers(providers, 5);
 
     const zw_driver_app_hooks_t hooks = {.sys_status = sys_status, .sys_request = sys_request};
     ESP_ERROR_CHECK(zw_driver_start(&hooks));
@@ -252,6 +254,7 @@ void app_main(void)
         if (err != ESP_OK) ESP_LOGE(TAG, "mqtt failed: %s", esp_err_to_name(err));
         if (cam_start() != ESP_OK) ESP_LOGE(TAG, "cameras failed to start");
         if (kasa_start() != ESP_OK) ESP_LOGE(TAG, "plugs failed to start");
+        if (netplug_start() != ESP_OK) ESP_LOGE(TAG, "Tasmota / Shelly devices failed to start");
         if (presence_start() != ESP_OK) ESP_LOGE(TAG, "presence failed to start");
         if (mesh_start() != ESP_OK) ESP_LOGE(TAG, "mesh lights failed to start");
         if (tailscale_start() != ESP_OK) ESP_LOGE(TAG, "tailscale failed to start");

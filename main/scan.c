@@ -26,6 +26,7 @@
 #include "lan.h"
 #include "cam.h"
 #include "kasa.h"
+#include "netplug.h"
 #include "mesh.h"
 #include "netscan.h"
 #include "notify.h"
@@ -193,6 +194,24 @@ static void mdns_names(uint32_t first, int count)
     }
 }
 
+/* a web page and nothing that says it's something else (TV, printer, camera, other plug...) */
+static bool web_relay_candidate(const netscan_host_t *h)
+{
+    static const uint16_t OTHER[] = {443, 554, 631, 3480, 4070, 6668, 7000, 8009, 8123, 9100, 9999, 55443, 62078};
+    bool web = false;
+    for (unsigned k = 0; k < NETSCAN_PORT_COUNT; k++) {
+        if (!((h->ports >> k) & 1)) continue;
+        if (NETSCAN_PORTS[k] == 80) web = true;
+        for (size_t o = 0; o < sizeof(OTHER) / sizeof(OTHER[0]); o++)
+            if (NETSCAN_PORTS[k] == OTHER[o]) return false;
+    }
+    if (!web) return false;
+    static const char *const NOT[] = {"googlecast", "airplay", "ipp", "hap", "hue", "sonos", "esphomelib", "home-assistant", "amzn-wplay"};
+    for (size_t i = 0; i < sizeof(NOT) / sizeof(NOT[0]); i++)
+        if (strstr(h->services, NOT[i])) return false;
+    return true;
+}
+
 static void scan_network(void)
 {
     lan_info_t li;
@@ -242,7 +261,20 @@ static void scan_network(void)
         uint32_t open = probe_ports(h);
         LOCK();
         s_res->hosts[i].ports = open;
+        bool web_only = h != gw && web_relay_candidate(&s_res->hosts[i]);
         UNLOCK();
+        if (web_only) { /* a Tasmota or Shelly relay answers on its web page */
+            char ip_s[16], name[48];
+            snprintf(ip_s, sizeof(ip_s), "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+            const char *what = netplug_probe(ip_s, name, sizeof(name));
+            if (what) {
+                LOCK();
+                netscan_host_add_service(&s_res->hosts[i], what);
+                if (name[0] && !s_res->hosts[i].name[0])
+                    snprintf(s_res->hosts[i].name, sizeof(s_res->hosts[i].name), "%s", name);
+                UNLOCK();
+            }
+        }
     }
 }
 
@@ -402,6 +434,7 @@ static bool known(const char *add, const char *ip, const char *mac, void *ctx)
 {
     (void)ctx;
     if (!strcmp(add, "kasa")) return kasa_knows(ip, mac);
+    if (!strcmp(add, "tasmota") || !strcmp(add, "shelly")) return netplug_knows(ip, mac);
     if (!strcmp(add, "camera")) return cam_knows(ip, mac);
     if (!strcmp(add, "presence")) return mac[0] && presence_knows(mac);
     return false;
@@ -445,6 +478,8 @@ static void discover_fn(zw_ctrl_t *c, void *arg)
         }
         if (!strcmp(add, "kasa")) label = "a TP-Link Kasa plug";
         else if (!strcmp(add, "camera")) label = "a camera";
+        else if (!strcmp(add, "tasmota")) label = "a Tasmota device";
+        else if (!strcmp(add, "shelly")) label = "a Shelly device";
         else if (!strcmp(add, "mesh_light")) label = "a Bluetooth light";
         else continue; /* phones, and kinds the hub can't add yet */
         if (ip[0] && known(add, ip, mac, NULL)) continue;

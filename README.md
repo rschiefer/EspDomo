@@ -8,7 +8,8 @@
 A small, self-contained smart-home hub on an ESP32-S3, shaped like Home
 Assistant (devices, entities, rooms, automations, MQTT discovery) and built to
 take several radios. Today: Z-Wave through a USB stick, IP cameras, TP-Link
-Kasa Wi-Fi plugs, Bluetooth Mesh lights and phone presence (home / away).
+Kasa Wi-Fi plugs, Tasmota and Shelly Wi-Fi switches, Bluetooth Mesh lights and
+phone presence (home / away).
 
 Standalone Z-Wave smart-home controller: ESP32-S3-DevKitC-1 acting as USB host
 for a Zooz ZST39 (800-series Z-Wave LR stick in Serial API mode). The stick
@@ -484,20 +485,22 @@ Services: input_boolean.turn_on|turn_off|toggle, input_select.select_option {"op
 One place to add anything, with no addresses to type:
 
 - It looks around the house (home network and Bluetooth, about a minute) and
-  lists what the hub can add: **TP-Link Kasa plugs** (one tap), **cameras**
+  lists what the hub can add: **TP-Link Kasa plugs** and **Tasmota / Shelly
+  switches** (one tap; asks for a password only if the device has one), **cameras**
   (asks for the camera's password and checks it), **Bluetooth Mesh lights**
   ("Set up" turns Bluetooth Mesh on, then Add), and **phones** for "who's home"
   (type whose phone it is). Devices already in EspDomo are left out.
 - **Z-Wave**: press Start, then the button on the device. It explains what to
   do when nothing answers.
 - Right after adding, it asks for a **name and a room**.
-- Things it recognises but can't control yet (Tuya / Smart Life, Shelly,
-  ESPHome, Hue, Matter devices) are listed with a short reason, so nobody
+- A Tasmota or Shelly switch it didn't find can be added by its address.
+- Things it recognises but can't control yet (Tuya / Smart Life, ESPHome,
+  Hue, Matter devices) are listed with a short reason, so nobody
   wonders why their plug isn't there.
 
 **By itself**, the hub looks at the home network 2 minutes after it starts and
 then every 6 hours (task `autoscan`, stack in PSRAM). When it finds a plug,
-camera or Bluetooth light it can add and hasn't mentioned before, it sends one
+switch, camera or Bluetooth light it can add and hasn't mentioned before, it sends one
 notification (🔔, and push if set up), and the ＋ Add device button shows how
 many are waiting. It remembers the last 64 hardware addresses it told you about
 (NVS `disc`), so each device is mentioned once.
@@ -553,6 +556,37 @@ only Z-Wave entities for now). Power strips
 GET  /api/kasa                 {"plugs":[{id,name,host,online,alias,model,mac,on,energy,error?}]}
 POST /api/kasa                 {"host","name"?} adds (checks it first); {"id","name"} renames
 POST /api/kasa/{id}/delete
+```
+
+### Tasmota and Shelly switches (＋ Add device)
+
+Wi-Fi relays with an open local web API, no cloud and no keys (task
+`netplug`, plain HTTP on port 80, stack in PSRAM):
+
+- **Tasmota**, any brand: the usual way to free a Tuya / Smart Life plug from
+  the cloud is to flash it with Tasmota (tuya-convert on older plugs, or a
+  serial adapter), after which the hub adds it in one tap. Read with
+  `Status 0`, switched with `Power<n> On|Off`. A web password (Tasmota's
+  `WebPassword`, user `admin`) is sent in the query.
+- **Shelly** Gen1 (`/status`, `/relay/<n>`; a login is sent as basic auth,
+  user `admin`) and Gen2 / Plus / Pro / Gen3 (`/rpc/Shelly.GetStatus`,
+  `Switch.Set`). Gen2 devices with their password turned on aren't handled
+  yet (they need digest login): turn it off in the Shelly app.
+
+Each relay is a switch (device `plug_<n>`, entity `plug_<n>_switch`, then
+`_switch_2` …); devices that measure also get Power (W) and Energy (kWh)
+(`plug_<n>_power`, `plug_<n>_energy`). The hub reads each one every 10 s and
+switches as soon as it is asked. The network scan asks every device with a
+web page and nothing else that says what it is (`/shelly`, then Tasmota's
+`/cm`), so they're found without mDNS. In the one-file backup as
+`platform.plugs` (with passwords). Shelly dimmers, covers and sensors aren't
+handled.
+
+```
+GET  /api/plugs                {"plugs":[{id,name,host,kind,channels,meter,label,model,sw,mac,has_pass,online,on:[bool…],error?}]}
+POST /api/plugs                {"host","name"?,"pass"?} adds (asks the device what it is first; a device with a
+                               password answers {"error","needs_pass":true}); {"id","name"?,"pass"?,"host"?} changes
+POST /api/plugs/{id}/delete
 ```
 
 ### Presence (Home → Scan → Track)
@@ -623,7 +657,8 @@ Finds what is around the hub and guesses what each thing is and how it talks:
   `tools/gen_oui.py`), names from mDNS (AirPlay, Cast, printers, HomeKit …) and
   a check of 15 telling TCP ports: Tuya 6668, TP-Link Kasa 9999, Vera 3480,
   Echo 4070 + 55443, Cast 8009, AirPlay 7000, iPhone 62078, cameras 554,
-  printers 631 / 9100, MQTT 1883, Home Assistant 8123, web 80 / 443.
+  printers 631 / 9100, MQTT 1883, Home Assistant 8123, web 80 / 443. A
+  device with only a web page is asked whether it's a Shelly or Tasmota.
 - **Nearby Wi-Fi**: networks in range (2.4 GHz), signal, channel, security, maker.
 - **Bluetooth**: Bluetooth LE devices advertising nearby (10 s), named by their
   manufacturer data and services: Apple (iPhone, AirPods, Find My beacons),
@@ -636,8 +671,8 @@ ESP32-C6, planned).
 
 ```
 POST /api/scan   {"network","wifi","bluetooth": true|false (default true)}   starts one (409 while one runs)
-                 hosts and bluetooth entries EspDomo could take have "add": kasa | camera | presence | mesh_light
-                 (or tuya | shelly | esphome | hue | matter: recognised, not handled yet); hosts already
+                 hosts and bluetooth entries EspDomo could take have "add": kasa | tasmota | shelly | camera |
+                 presence | mesh_light (or tuya | esphome | hue | matter: recognised, not handled yet); hosts already
                  in EspDomo also have "known": true
 GET  /api/scan   {"running","phase","started","finished","hosts":[{ip,mac,vendor,name,kind,protocol,ports,services}],
                   "wifi":[{ssid,bssid,vendor,rssi,channel,security,connected}],

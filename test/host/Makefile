@@ -10,6 +10,7 @@ NETSCAN  := $(ROOT)/components/netscan
 KASA     := $(ROOT)/components/kasa
 PRESENCE := $(ROOT)/components/presence
 MESHL    := $(ROOT)/components/meshlight
+NETPLUG  := $(ROOT)/components/netplug
 CJSON    := $(or $(IDF_PATH),/opt/esp/idf)/components/json/cJSON
 BUILD    := build
 
@@ -17,7 +18,7 @@ CC       ?= gcc
 CFLAGS   := -std=c11 -g -O1 -Wall -Wextra -Werror -Wno-unused-parameter \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             -D_DEFAULT_SOURCE -DZW_HOST_BUILD \
-            -I$(CORE)/include -I$(CORE)/src -I$(HUB)/include -I$(CAM)/include -I$(NETSCAN)/include -I$(KASA)/include -I$(PRESENCE)/include -I$(MESHL)/include -I$(CJSON) -I.
+            -I$(CORE)/include -I$(CORE)/src -I$(HUB)/include -I$(CAM)/include -I$(NETSCAN)/include -I$(KASA)/include -I$(PRESENCE)/include -I$(MESHL)/include -I$(NETPLUG)/include -I$(CJSON) -I.
 LDFLAGS  := -fsanitize=address,undefined -lm
 
 CORE_SRC := $(wildcard $(CORE)/src/*.c)
@@ -27,6 +28,7 @@ NS_SRC   := $(wildcard $(NETSCAN)/src/*.c)
 KASA_SRC := $(wildcard $(KASA)/src/*.c)
 PRESENCE_SRC := $(wildcard $(PRESENCE)/src/*.c)
 MESHL_SRC := $(wildcard $(MESHL)/src/*.c)
+NETPLUG_SRC := $(wildcard $(NETPLUG)/src/*.c)
 TEST_SRC := $(wildcard *.c)
 OBJS     := $(patsubst $(CORE)/src/%.c,$(BUILD)/core/%.o,$(CORE_SRC)) \
             $(patsubst $(HUB)/src/%.c,$(BUILD)/hub/%.o,$(HUB_SRC)) \
@@ -35,6 +37,7 @@ OBJS     := $(patsubst $(CORE)/src/%.c,$(BUILD)/core/%.o,$(CORE_SRC)) \
             $(patsubst $(KASA)/src/%.c,$(BUILD)/kasa/%.o,$(KASA_SRC)) \
             $(patsubst $(PRESENCE)/src/%.c,$(BUILD)/presence/%.o,$(PRESENCE_SRC)) \
             $(patsubst $(MESHL)/src/%.c,$(BUILD)/meshlight/%.o,$(MESHL_SRC)) \
+            $(patsubst $(NETPLUG)/src/%.c,$(BUILD)/netplug/%.o,$(NETPLUG_SRC)) \
             $(patsubst %.c,$(BUILD)/test/%.o,$(TEST_SRC)) \
             $(BUILD)/cjson/cJSON.o
 
@@ -61,7 +64,11 @@ $(BUILD)/kasa/%.o: $(KASA)/src/%.c $(wildcard $(KASA)/include/*.h $(HUB)/include
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/test/%.o: %.c $(wildcard *.h $(CORE)/include/*.h $(CORE)/src/*.h $(HUB)/include/*.h $(CAM)/include/*.h $(NETSCAN)/include/*.h $(KASA)/include/*.h $(PRESENCE)/include/*.h $(MESHL)/include/*.h)
+$(BUILD)/test/%.o: %.c $(wildcard *.h $(CORE)/include/*.h $(CORE)/src/*.h $(HUB)/include/*.h $(CAM)/include/*.h $(NETSCAN)/include/*.h $(KASA)/include/*.h $(PRESENCE)/include/*.h $(MESHL)/include/*.h $(NETPLUG)/include/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/netplug/%.o: $(NETPLUG)/src/%.c $(wildcard $(NETPLUG)/include/*.h $(HUB)/include/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 

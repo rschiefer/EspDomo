@@ -227,6 +227,8 @@ TEST(netscan_add_actions)
         {32, port_bit(4070) | port_bit(55443), "matter", false, NULL}, /* an Echo: a Matter controller */
         {33, port_bit(8009), "googlecast,matter", false, NULL},
         {31, port_bit(80), NULL, false, NULL},
+        {34, port_bit(80), "tasmota", false, "tasmota"},
+        {35, port_bit(80), "shelly,tasmota", false, "tasmota"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         netscan_host_t h = {.ip = {192, 168, 1, cases[i].last}, .ports = cases[i].ports};

@@ -103,8 +103,9 @@ async function fetch(path, opts) {
     if (path.startsWith("/api/events")) body = path.endsWith("since=0") ? __api["/api/events?since=0"] : { events: [], next: __api["/api/events?since=0"].next };
     else body = __api[path];
   } else body = __postReplies[path] || { result: "ok" };
-  const ok = body !== undefined;
-  return { ok, status: ok ? 200 : 404, json: async () => body, text: async () => JSON.stringify(body),
+  const st = body && body.__status; /* a reply with __status: an HTTP error */
+  const ok = body !== undefined && !st;
+  return { ok, status: st || (ok ? 200 : 404), json: async () => body, text: async () => JSON.stringify(body),
            blob: async () => ({ size: JSON.stringify(body).length }),
            headers: { get: (k) => (__headers[path] || {})[k.toLowerCase()] || null } };
 }

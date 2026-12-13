@@ -31,6 +31,9 @@ char *storage_load_cams(void);
 void storage_save_cams(const char *json);
 char *storage_load_kasa(void);
 void storage_save_kasa(const char *json);
+/* Tasmota / Shelly relays (netplug_model.h) as JSON */
+char *storage_load_plugs(void);
+void storage_save_plugs(const char *json);
 char *storage_load_presence(void);
 void storage_save_presence(const char *json);
 /* small JSON blobs in the hub namespace by key (up to 15 characters) */

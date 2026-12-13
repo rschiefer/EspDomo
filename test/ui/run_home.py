@@ -736,11 +736,13 @@ def main():
                           {"ip": "192.168.1.40", "mac": "02:11:22:33:44:55", "kind": "iPhone or iPad", "add": "presence"},
                           {"ip": "192.168.1.75", "mac": "2c:f4:32:00:00:01", "kind": "Tuya / Smart Life device", "add": "tuya"},
                           {"ip": "192.168.1.76", "mac": "2c:f4:32:00:00:02", "kind": "Tuya / Smart Life device", "add": "tuya"},
+                          {"ip": "192.168.1.50", "mac": "2c:f4:32:0a:1b:2c", "name": "Desk lamp", "kind": "Tasmota device", "add": "tasmota"},
+                          {"ip": "192.168.1.51", "mac": "c4:5b:be:0a:1b:2c", "kind": "Shelly device", "add": "shelly"},
                           {"ip": "192.168.1.1", "kind": "Router"}],
                 "bluetooth": [{"address": "01:02:03:04:05:06", "kind": "Bluetooth Mesh light waiting to be set up", "add": "mesh_light", "rssi": -60}]}
     ctx.eval(f'__api["/api/scan"] = {json.dumps(scan_add)}; __api["/api/mesh"] = {{running: false, lights: [], found: []}}; refreshAddCount()')
     settle()
-    check(ctx.eval('document.getElementById("addCount").textContent') == "3", "badge: plug + camera + light (not the known plug, phones, Tuya)")
+    check(ctx.eval('document.getElementById("addCount").textContent') == "5", "badge: plug + camera + Tasmota + Shelly + light (not the known plug, phones, Tuya)")
     posts()
     ctx.eval('document.getElementById("btnAdd").click()')
     settle()
@@ -750,7 +752,8 @@ def main():
     check("Desk plug" in found and "Old plug" not in found and "Camera" in found and "Bluetooth light" in found, f"found cards {found!r}")
     check("iPhone or iPad" in ctx.eval('document.getElementById("adPhones").textContent'), "phones offered for presence")
     other = ctx.eval('document.getElementById("adOther").textContent')
-    check("Tuya / Smart Life device (2)" in other and "Router" not in other, f"not-yet list {other!r}")
+    check("Tuya / Smart Life device (2)" in other and "Router" not in other and "Shelly device" not in other, f"not-yet list {other!r}")
+    check("Desk lamp" in found and "Shelly switch" in found, f"Tasmota and Shelly offered {found!r}")
     # one tap adds the plug, then asks for a name and a room
     devs = json.loads(ctx.eval('JSON.stringify(__api["/api/hub/devices"])'))
     devs["devices"].append({"id": "kasa_9", "name": "Desk plug", "manufacturer": "TP-Link", "model": "HS103", "entities": []})
@@ -785,6 +788,31 @@ def main():
     settle()
     p = posts()
     check([x["path"] for x in p] == ["/api/cams/test", "/api/cams"] and p[1]["body"]["name"] == "RC8110", f"camera added -> {p}")
+    # Tasmota: one tap
+    ctx.eval(f'({btn})("Desk lamp", "Add").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/plugs" and p[0]["body"] == {"host": "192.168.1.50"}, f"Add Tasmota -> {p}")
+    check("Desk lamp" not in ctx.eval('document.getElementById("adFound").textContent'), "added Tasmota leaves the list")
+    # Shelly with a password: asks for it, then sends it
+    ctx.eval('__postReplies["/api/plugs"] = {__status: 400, error: "the device has a password", needs_pass: true};'
+             f'({btn})("Shelly switch", "Add").click()')
+    settle()
+    posts()
+    ft = ctx.eval('document.getElementById("adFound").textContent')
+    check("has a password" in ft, f"password asked for {ft!r}")
+    ctx.eval('__postReplies["/api/plugs"] = {result: "ok", id: "plug_2"};'
+             '__find(__find(document.getElementById("adFound"), (e) => e.className === "addcard" && e.textContent.includes("Shelly switch"))[0], (e) => e.tagName === "INPUT")[0].value = "pw";'
+             f'({btn})("Shelly switch", "Add").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/plugs" and p[0]["body"] == {"host": "192.168.1.51", "pass": "pw"}, f"Shelly with password -> {p}")
+    # by address
+    ctx.eval('(() => { const c = __find(document.getElementById("adOther"), (e) => e.className === "addcard" && e.textContent.includes("by address"))[0];'
+             ' __find(c, (e) => e.tagName === "INPUT")[0].value = "192.168.1.60"; __find(c, (e) => e.tagName === "BUTTON")[0].click(); })()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/plugs" and p[0]["body"] == {"host": "192.168.1.60"}, f"by address -> {p}")
     # a Bluetooth light: Set up turns the mesh on
     ctx.eval(f'({btn})("Bluetooth light", "Set up").click()')
     settle()

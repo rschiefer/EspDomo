@@ -224,6 +224,7 @@ void netscan_host_guess(const netscan_result_t *r, const netscan_host_t *h, cons
     if (has_port(h, 631) || has_port(h, 9100) || host_has_service(h, "ipp")) { *kind = "Printer"; return; }
     if (host_has_service(h, "esphomelib")) { *kind = "ESPHome device"; return; }
     if (host_has_service(h, "shelly")) { *kind = "Shelly device"; return; }
+    if (host_has_service(h, "tasmota")) { *kind = "Tasmota device"; return; }
     if (host_has_service(h, "hue")) { *kind = "Philips Hue bridge"; *protocol = "Wi-Fi / Ethernet + Zigbee"; return; }
     if (host_has_service(h, "sonos")) { *kind = "Sonos speaker"; return; }
     if (has_port(h, 1883)) { *kind = "MQTT broker"; return; }
@@ -238,8 +239,9 @@ const char *netscan_host_add(const netscan_result_t *r, const netscan_host_t *h)
     if (!memcmp(h->ip, r->self_ip, 4) || !memcmp(h->ip, r->gateway, 4)) return NULL;
     const char *v = h->has_mac ? netscan_vendor(h->mac) : NULL;
     if (has_port(h, 9999)) return "kasa";
-    if (has_port(h, 6668)) return "tuya";
+    if (host_has_service(h, "tasmota")) return "tasmota";
     if (host_has_service(h, "shelly")) return "shelly";
+    if (has_port(h, 6668)) return "tuya";
     if (host_has_service(h, "esphomelib")) return "esphome";
     if (host_has_service(h, "hue")) return "hue";
     if (has_port(h, 3480) || has_port(h, 8123)) return NULL; /* other hubs */

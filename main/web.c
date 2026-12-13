@@ -21,6 +21,7 @@
 #include "cam.h"
 #include "scan.h"
 #include "kasa.h"
+#include "netplug.h"
 #include "presence.h"
 #include "diag.h"
 #include "notify.h"
@@ -259,6 +260,30 @@ static esp_err_t kasa_handler(httpd_req_t *req)
     }
     char *out = NULL;
     int code = kasa_api(req->method == HTTP_GET ? "GET" : "POST", path, req->content_len ? body : NULL, &out);
+    esp_err_t err = json_reply(req, status_line(code), out ? out : "{}");
+    free(out);
+    return err;
+}
+
+/* /api/plugs...: Tasmota and Shelly relays (netplug.c) */
+static esp_err_t plugs_handler(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    if (!post_type_ok(req, "application/json")) return ESP_OK;
+    char path[64];
+    size_t ul = strcspn(req->uri, "?");
+    if (ul >= sizeof(path)) return json_reply(req, "404 Not Found", "{\"error\":\"unknown request\"}");
+    memcpy(path, req->uri, ul);
+    path[ul] = 0;
+    char body[256] = "";
+    if (req->content_len >= sizeof(body)) return json_reply(req, "400 Bad Request", "{\"error\":\"body too large\"}");
+    for (size_t got = 0; got < req->content_len;) {
+        int r = httpd_req_recv(req, body + got, req->content_len - got);
+        if (r <= 0) return ESP_FAIL;
+        got += (size_t)r;
+    }
+    char *out = NULL;
+    int code = netplug_api(req->method == HTTP_GET ? "GET" : "POST", path, req->content_len ? body : NULL, &out);
     esp_err_t err = json_reply(req, status_line(code), out ? out : "{}");
     free(out);
     return err;
@@ -859,7 +884,7 @@ esp_err_t web_start(void)
     load_auth();
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 8192;
-    cfg.max_uri_handlers = 32;
+    cfg.max_uri_handlers = 40;
     cfg.lru_purge_enable = true;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     httpd_handle_t srv = NULL;
@@ -885,6 +910,8 @@ esp_err_t web_start(void)
         {.uri = "/api/cams*", .method = HTTP_POST, .handler = cams_handler},
         {.uri = "/api/kasa*", .method = HTTP_GET, .handler = kasa_handler},
         {.uri = "/api/kasa*", .method = HTTP_POST, .handler = kasa_handler},
+        {.uri = "/api/plugs*", .method = HTTP_GET, .handler = plugs_handler},
+        {.uri = "/api/plugs*", .method = HTTP_POST, .handler = plugs_handler},
         {.uri = "/api/presence*", .method = HTTP_GET, .handler = presence_handler},
         {.uri = "/api/presence*", .method = HTTP_POST, .handler = presence_handler},
         {.uri = "/api/notify*", .method = HTTP_GET, .handler = notify_handler},
