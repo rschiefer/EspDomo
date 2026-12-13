@@ -120,6 +120,9 @@ typedef struct {
 } ml_action_t;
 /* Takes what is wanted off the bulb (one message's worth). */
 bool ml_next(ml_bulb_t *b, ml_action_t *a);
+/* A sent message the bulb didn't acknowledge: asks for it again, unless something newer was
+ * asked for meanwhile. Returns whether it will be sent again. */
+bool ml_retry(ml_bulb_t *b, const ml_action_t *a);
 
 /* conversions */
 uint16_t ml_bri_to_l(int bri255);

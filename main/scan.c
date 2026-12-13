@@ -522,7 +522,8 @@ static void autoscan_task(void *arg)
     vTaskDelay(pdMS_TO_TICKS(120 * 1000));
     for (;;) {
         if (hubscan_start(true, false, false) == ESP_OK) ESP_LOGI(TAG, "looking for new devices");
-        vTaskDelay(pdMS_TO_TICKS(6 * 3600 * 1000));
+        /* an hour at a time: pdMS_TO_TICKS(6 h) overflows 32-bit ticks at 1000 Hz and came out as ~2 min */
+        for (int h = 0; h < 6; h++) vTaskDelay(pdMS_TO_TICKS(3600 * 1000));
     }
 }
 

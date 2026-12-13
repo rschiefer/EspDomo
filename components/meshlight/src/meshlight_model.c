@@ -355,6 +355,25 @@ bool ml_next(ml_bulb_t *b, ml_action_t *a)
     return a->what != ML_SEND_NONE;
 }
 
+bool ml_retry(ml_bulb_t *b, const ml_action_t *a)
+{
+    if (b->want_on >= 0 || b->want_lightness >= 0 || b->want_hue >= 0 || b->want_temp >= 0) return false; /* newer */
+    switch (a->what) {
+    case ML_SEND_ONOFF: b->want_on = a->on ? 1 : 0; return true;
+    case ML_SEND_LIGHTNESS: b->want_lightness = a->lightness; return true;
+    case ML_SEND_HSL:
+        b->want_lightness = a->lightness;
+        b->want_hue = a->hue;
+        b->want_sat = a->sat;
+        return true;
+    case ML_SEND_CTL:
+        b->want_lightness = a->lightness;
+        b->want_temp = a->temp;
+        return true;
+    default: return false;
+    }
+}
+
 /* ---- conversions ---- */
 
 uint16_t ml_bri_to_l(int bri)

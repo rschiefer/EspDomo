@@ -367,7 +367,7 @@ static void light_cb(esp_ble_mesh_light_client_cb_event_t ev, esp_ble_mesh_light
 static uint8_t s_uuid[16];
 static esp_ble_mesh_client_t s_cfg_cli, s_onoff_cli, s_lightness_cli, s_hsl_cli, s_ctl_cli;
 static esp_ble_mesh_cfg_srv_t s_cfg_srv = {
-    .net_transmit = ESP_BLE_MESH_TRANSMIT(2, 20),
+    .net_transmit = ESP_BLE_MESH_TRANSMIT(4, 20), /* each packet 5 times: Wi-Fi shares the radio */
     .relay = ESP_BLE_MESH_RELAY_DISABLED,
     .relay_retransmit = ESP_BLE_MESH_TRANSMIT(2, 20),
     .beacon = ESP_BLE_MESH_BEACON_ENABLED,
@@ -535,9 +535,23 @@ static void send_reset(uint16_t addr)
     sent(esp_ble_mesh_config_client_set_state(&c, &s));
 }
 
+/* the last thing asked of a bulb, to send again when it isn't acknowledged */
+static struct {
+    char id[16];
+    ml_action_t a;
+    int tries;
+} s_last;
+#define SET_TRIES 3
+
 static void send_action(const ml_bulb_t *b, const ml_action_t *a)
 {
     esp_ble_mesh_client_common_param_t c;
+    if (strcmp(s_last.id, b->id) || memcmp(&s_last.a, a, sizeof(*a))) {
+        snprintf(s_last.id, sizeof(s_last.id), "%s", b->id);
+        s_last.a = *a;
+        s_last.tries = 0;
+    }
+    s_last.tries++;
     uint8_t tid = ++s_tid;
     if (a->what == ML_SEND_ONOFF) {
         common(&c, &s_onoff_cli, ESP_BLE_MESH_MODEL_OP_GEN_ONOFF_SET, b->addr);
@@ -663,6 +677,13 @@ static void finished(void)
     case OP_SET:
     case OP_GET:
         if (b && !ok && ml_missed(b)) snprintf(changed, sizeof(changed), "%s", b->id);
+        if (b && s_op.kind == OP_SET) {
+            /* a missed acknowledgement: the bulb may not have heard it, so say it again */
+            if (!ok && !strcmp(s_last.id, b->id) && s_last.tries < SET_TRIES && ml_retry(b, &s_last.a))
+                ESP_LOGW(TAG, "%s: no answer, sending again", b->id);
+            else
+                s_last.id[0] = 0;
+        }
         if (b && s_op.kind == OP_GET) {
             int k = poll_slot(b->id);
             if (k >= 0) {

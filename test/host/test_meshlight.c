@@ -120,6 +120,21 @@ TEST(meshlight_services_and_sending)
     CHECK(ml_next(b, &a));
     CHECK_EQ(a.what, ML_SEND_LIGHTNESS);
     CHECK_EQ(a.lightness, 32896); /* 50% = brightness 128 of 255 */
+    /* not acknowledged: the same again */
+    CHECK(ml_retry(b, &a));
+    ml_action_t again;
+    CHECK(ml_next(b, &again));
+    CHECK_EQ(again.what, ML_SEND_LIGHTNESS);
+    CHECK_EQ(again.lightness, 32896);
+    /* ... unless something newer was asked for meanwhile */
+    CHECK_EQ(call(&l, "light.turn_on", "{\"brightness_pct\":100}"), HUB_OK);
+    CHECK(!ml_retry(b, &a));
+    CHECK(ml_next(b, &again));
+    CHECK_EQ(again.lightness, 65535);
+    ml_action_t off = {.what = ML_SEND_ONOFF, .on = false};
+    CHECK(ml_retry(b, &off));
+    CHECK(ml_next(b, &again));
+    CHECK(again.what == ML_SEND_ONOFF && !again.on);
 
     CHECK_EQ(call(&l, "light.turn_on", "{\"hs_color\":[120,100]}"), HUB_OK);
     b->lightness = 30000;
