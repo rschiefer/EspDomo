@@ -21,6 +21,7 @@
 #include "freertos/task.h"
 #include "mqtt.h"
 #include "clock.h"
+#include "diag.h"
 #include "backup.h"
 #include "storage.h"
 #include "web.h"
@@ -197,6 +198,7 @@ void app_main(void)
 {
     cJSON_Hooks json_hooks = {.malloc_fn = json_malloc, .free_fn = free};
     cJSON_InitHooks(&json_hooks);
+    diag_init(); /* log lines from here on are kept for the System page */
     const esp_app_desc_t *app = esp_app_get_description();
     ESP_LOGI(TAG, "EspDomo %s (%s %s), reset: %s", app->version, app->date, app->time,
              reset_reason_str(esp_reset_reason()));

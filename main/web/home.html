@@ -183,6 +183,17 @@ h2.room.fav { color: #b8860b; }
 .roomrow { display: flex; align-items: center; gap: 6px; }
 .roomrow span { flex: 1; }
 .roomrow button.mv { padding: 2px 8px; }
+.syssum { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 16px; margin: 6px 0 10px; }
+.syssum div { font-size: 13px; }
+.syssum b { display: block; font-size: 12px; color: var(--muted); font-weight: 500; }
+.syssum meter { width: 100%; height: 8px; }
+.syslog { background: #0f1b2d; color: #d5dee8; font-size: 11.5px; line-height: 1.45; padding: 8px 10px; border-radius: 8px;
+          max-height: 46vh; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 4px 0; }
+.syslog .W { color: #f0c040; }
+.syslog .E { color: #ff7b72; }
+.crash { border: 1px solid #c62828; border-radius: 10px; padding: 8px 12px; margin: 6px 0 10px; }
+.crash code { font-size: 12px; word-break: break-all; }
+.lowstack { color: #c62828; font-weight: 600; }
 .logfilter { display: flex; gap: 8px; margin-bottom: 8px; }
 .logfilter input { flex: 1; }
 @media (max-width: 600px) {
@@ -232,6 +243,7 @@ header label.top { color: #D5DEE8; }
     <button id="btnBatt">Batteries</button>
     <button id="btnCams">Cameras</button>
     <button id="btnScan">Scan the network</button>
+    <button id="btnSystem">System</button>
     <a class="btn" href="/zwave" id="linkZwave">Z-Wave and settings</a>
     <label class="top"><input type="checkbox" id="showHidden"> Show hidden</label>
   </div>
@@ -370,6 +382,21 @@ header label.top { color: #D5DEE8; }
       "Downstairs lights" turns them all on or off.</div>
     <div class="autolist" id="groupList"></div>
     <div class="actions"><button id="groupsClose">Close</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="systemDlg">
+  <div class="panel wide">
+    <h3 style="display:flex;align-items:center;gap:8px"><span style="flex:1">System</span>
+      <button id="sysReboot" class="danger">Restart</button></h3>
+    <div id="sysSummary" class="syssum"></div>
+    <div id="sysCrash"></div>
+    <details id="sysTasksWrap"><summary>Tasks</summary><table class="scantbl" id="sysTasks"></table></details>
+    <div class="sect" style="display:flex;align-items:center;gap:8px"><span style="flex:1">Recent log</span>
+      <input type="search" id="sysLogFilter" placeholder="Filter" autocomplete="off" style="width:12em">
+      <label class="chk" style="margin:0"><input type="checkbox" id="sysLogWarn"> Warnings and errors only</label></div>
+    <pre class="syslog" id="sysLog"></pre>
+    <div class="actions"><button id="systemClose">Close</button></div>
   </div>
 </div>
 
@@ -1287,7 +1314,7 @@ $("showHidden").addEventListener("change", render);
 $("search").addEventListener("input", () => render());
 /* the ☰ More menu: opens under the button, closes on a choice or a click elsewhere */
 $("btnMenu").addEventListener("click", (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); $("menu").classList.toggle("show"); });
-for (const id of ["btnScenes", "btnAlarm", "btnHelpers", "btnGroups", "btnRooms", "btnBatt", "btnCams", "btnScan"])
+for (const id of ["btnScenes", "btnAlarm", "btnHelpers", "btnGroups", "btnRooms", "btnBatt", "btnCams", "btnScan", "btnSystem"])
   $(id).addEventListener("click", () => $("menu").classList.remove("show"));
 $("menu").addEventListener("click", (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); }); /* the Show hidden box keeps it open */
 document.addEventListener("click", () => $("menu").classList.remove("show"));
@@ -2079,6 +2106,81 @@ $("heCancel").addEventListener("click", () => { $("helperEdit").classList.remove
 $("btnHelpers").addEventListener("click", async () => { await loadHelpers(); $("helpersDlg").classList.add("show"); });
 $("helpersClose").addEventListener("click", () => $("helpersDlg").classList.remove("show"));
 $("btnNewHelper").addEventListener("click", () => openHelper(null));
+
+/* ---- system: health, crash report, log ---- */
+
+let sysTimer = null, sysLogSeq = 0, sysLines = [];
+function kb(n) { return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`; }
+function upText(s) {
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`;
+}
+function sysCell(label, text, frac) {
+  return el("div", {}, el("b", { text: label }), text, frac === undefined ? null : el("meter", { min: "0", max: "1", value: String(frac), low: "0.7", high: "0.9", optimum: "0" }));
+}
+async function loadSystem() {
+  let st = {}, h = {}, cd = {};
+  try { [st, h, cd] = await Promise.all([api("GET", "/api/status"), api("GET", "/api/diag/health"), api("GET", "/api/diag/coredump")]); }
+  catch (e) { toast(e.message); }
+  const s = st.system || {}, w = s.wifi || {}, i = h.internal || {}, p = h.psram || {}, fs = h.storage, nv = (h.nvs || {}).nvs;
+  const used = (x) => (x && x.total ? (x.total - x.free) / x.total : undefined);
+  $("sysSummary").replaceChildren(
+    sysCell("Firmware", `${s.firmware || "?"}${s.partition ? " · " + s.partition : ""}`),
+    sysCell("Up", `${s.uptime_s !== undefined ? upText(s.uptime_s) : "?"}${s.reset_reason ? " · last start: " + s.reset_reason : ""}`),
+    sysCell("WiFi", w.connected ? `${w.ssid || ""} · ${w.rssi} dBm` : "not connected"),
+    sysCell("Memory (internal)", i.total ? `${kb(i.free)} free of ${kb(i.total)} · lowest ${kb(i.min_free)}` : "?", used(i)),
+    sysCell("Memory (PSRAM)", p.total ? `${kb(p.free)} free of ${kb(p.total)}` : "?", used(p)),
+    fs ? sysCell("Storage (history, backups)", `${kb(fs.used)} of ${kb(fs.total)}`, fs.used / fs.total) : null,
+    nv ? sysCell("Settings (NVS)", `${nv.used} of ${nv.total} entries`, nv.used / nv.total) : null);
+  const crash = $("sysCrash");
+  if (cd.present) {
+    crash.replaceChildren(el("div", { class: "crash" },
+      el("b", { text: `It crashed last time: in task "${cd.task || "?"}"` }),
+      el("div", { class: "dev", text: "The hub restarted itself. The report below helps find out why (send the file with a bug report)." }),
+      el("div", {}, el("code", { text: `PC ${cd.pc || "?"} · backtrace ${(cd.backtrace || []).join(" ")}${cd.backtrace_corrupted ? " (corrupted)" : ""}` })),
+      el("div", { class: "actions" }, el("a", { class: "btn", href: "/api/diag/coredump.elf", download: "espdomo-coredump.elf", text: "Download report" }),
+        el("button", { class: "danger", text: "Delete report", onclick: async () => {
+          if (!confirm("Delete the crash report?")) return;
+          try { await api("POST", "/api/diag/coredump/erase"); loadSystem(); } catch (e) { toast(e.message); }
+        } }))));
+  } else crash.replaceChildren();
+  const tasks = (h.tasks || []).sort((a, b) => (b.cpu || 0) - (a.cpu || 0) || a.name.localeCompare(b.name));
+  $("sysTasks").replaceChildren(el("tr", {}, ...["Task", "CPU", "Stack left", "Priority"].map((t) => el("th", { text: t }))),
+    ...tasks.map((t) => el("tr", {}, el("td", { text: t.name }), el("td", { text: t.cpu !== undefined ? `${t.cpu}%` : "—" }),
+      el("td", { class: t.stack_free < 512 ? "lowstack" : "", text: `${t.stack_free} B` }), el("td", { text: String(t.prio) }))));
+}
+async function loadSysLog() {
+  try {
+    const j = await api("GET", `/api/diag/log?since=${sysLogSeq}`);
+    for (const l of j.lines || []) sysLines.push(l);
+    if (sysLines.length > 400) sysLines = sysLines.slice(-400);
+    sysLogSeq = j.seq || sysLogSeq;
+  } catch (e) { /* next time */ }
+  renderSysLog();
+}
+function renderSysLog() {
+  const box = $("sysLog");
+  const stick = !box.scrollTop || box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
+  const words = $("sysLogFilter").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const warn = $("sysLogWarn").checked;
+  box.replaceChildren(...sysLines.filter(([, , t]) => (!warn || /^[WE] /.test(t)) && words.every((w) => t.toLowerCase().includes(w)))
+    .map(([, time, t]) => el("div", { class: t[0] === "E" || t[0] === "W" ? t[0] : "", text: (time ? hhmm(time) + " " : "") + t })));
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+$("sysLogFilter").addEventListener("input", renderSysLog);
+$("sysLogWarn").addEventListener("change", renderSysLog);
+$("btnSystem").addEventListener("click", async () => {
+  sysLogSeq = 0; sysLines = [];
+  $("systemDlg").classList.add("show");
+  await Promise.all([loadSystem(), loadSysLog()]);
+  clearInterval(sysTimer);
+  sysTimer = setInterval(() => { if ($("systemDlg").classList.contains("show")) loadSysLog(); else clearInterval(sysTimer); }, 3000);
+});
+$("systemClose").addEventListener("click", () => { $("systemDlg").classList.remove("show"); clearInterval(sysTimer); });
+$("sysReboot").addEventListener("click", async () => {
+  if (!confirm("Restart the hub? It is back in about 15 seconds.")) return;
+  try { await api("POST", "/api/system/reboot"); toast("Restarting…"); } catch (e) { toast(e.message); }
+});
 
 /* ---- alarm ---- */
 

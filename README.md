@@ -303,6 +303,34 @@ POST /api/hub/automations             a definition (see components/hub/include/h
 POST /api/hub/automations/{id}/run|enable|disable|delete
 ```
 
+### System (Home → ☰ More → System)
+
+How the hub itself is doing, without a serial cable:
+
+- **Summary**: firmware and which slot it runs from, uptime and why it last
+  started (power-on, a crash, a watchdog, an update), WiFi signal, memory
+  (internal and PSRAM, with the lowest it has been), storage and settings
+  space.
+- **Crash report**: after a crash the hub restarts by itself and keeps the
+  panic in the coredump partition. The page shows the task and backtrace,
+  **Download report** gives the ELF core file (read it with
+  `idf.py coredump-info -c espdomo-coredump.elf` against the same build),
+  **Delete report** clears it.
+- **Tasks**: CPU share since the last look and the stack left per task (red
+  under 512 bytes).
+- **Recent log**: the last 400 log lines (what the serial console shows),
+  updated every 3 s while open, with a filter and "warnings and errors only".
+- **Restart**.
+
+```
+GET  /api/diag/health                 {internal,psram:{total,free,min_free,largest},storage,nvs,tasks:[{name,prio,
+                                       stack_free,cpu?}],crash_report}
+GET  /api/diag/log?since=N            {"seq":N,"lines":[[seq, unix time or 0, "I (1234) tag: text"], ...]}
+GET  /api/diag/coredump               {"present",task,pc,backtrace:[...],exc_cause?,app_sha}
+GET  /api/diag/coredump.elf           the crash report file
+POST /api/diag/coredump/erase
+```
+
 ### Batteries and attention
 
 A **Needs attention** banner tops the dashboard when a battery is at 20 % or

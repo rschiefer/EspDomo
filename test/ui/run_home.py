@@ -697,6 +697,34 @@ def main():
     check("House mode" in vis and "Guest" not in vis, f"logbook filtered ({vis})")
     ctx.eval('document.getElementById("logClose").click()')
     check(errors() == [], "no errors in dashboard polish")
+
+    # System: health, a crash report, the log with its filter
+    ctx.eval('__api["/api/diag/health"] = {internal: {total: 400000, free: 100000, min_free: 30000, largest: 20000},'
+             ' psram: {total: 8000000, free: 6000000, min_free: 5000000, largest: 4000000}, storage: {used: 1000000, total: 9000000},'
+             ' nvs: {nvs: {used: 300, total: 1000}}, tasks: [{name: "zw_driver", prio: 6, stack_free: 2400, cpu: 1.5}, {name: "tiny", prio: 1, stack_free: 300}]};'
+             '__api["/api/diag/coredump"] = {present: true, task: "zw_driver", pc: "0x40001234", backtrace: ["0x40001234", "0x40005678"]};'
+             '__api["/api/diag/log?since=0"] = {seq: 3, lines: [[1, 0, "I (100) main: start"], [2, 1797100000, "W (200) wifi: weak"], [3, 1797100001, "E (300) zw: oops"]]};'
+             '__api["/api/diag/log?since=3"] = {seq: 3, lines: []};'
+             'document.getElementById("btnSystem").click()')
+    settle()
+    t = ctx.eval('document.getElementById("sysSummary").textContent')
+    check("0.3.0" in t and "98 KB free of 391 KB" in t and "Home · -55 dBm" in t and "1 h 2 min" in t, f"system summary ({t!r})")
+    t = ctx.eval('document.getElementById("sysCrash").textContent')
+    check('task "zw_driver"' in t and "0x40005678" in t and "Download report" in t, f"crash report ({t!r})")
+    t = ctx.eval('document.getElementById("sysTasks").textContent')
+    check("zw_driver1.5%2400 B" in t and ctx.eval('__find(document.getElementById("sysTasks"), (e) => e.className === "lowstack").length') == 1, f"tasks ({t!r})")
+    lines = ctx.eval('Array.from(document.getElementById("sysLog").children).map((e) => e.className + ":" + e.textContent).join("|")')
+    check(lines.startswith(":I (100) main: start|W:") and "E (300) zw: oops" in lines, f"log lines ({lines})")
+    ctx.eval('document.getElementById("sysLogWarn").checked = true; document.getElementById("sysLogWarn").fire("change")')
+    check(ctx.eval('document.getElementById("sysLog").children.length') == 2, "warnings only")
+    ctx.eval('document.getElementById("sysLogWarn").checked = false; document.getElementById("sysLogFilter").value = "wifi"; document.getElementById("sysLogFilter").fire("input")')
+    check(ctx.eval('document.getElementById("sysLog").children.length') == 1, "log filter")
+    ctx.eval('window.confirm = () => true; __find(document.getElementById("sysCrash"), (e) => e.tagName === "BUTTON" && e.textContent === "Delete report")[0].click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/diag/coredump/erase", f"delete crash report -> {p}")
+    ctx.eval('document.getElementById("systemClose").click()')
+    check(errors() == [], "no errors in system")
     sys.exit(1 if failures else 0)
 
 

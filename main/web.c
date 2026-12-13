@@ -19,6 +19,7 @@
 #include "scan.h"
 #include "kasa.h"
 #include "presence.h"
+#include "diag.h"
 #include "notify.h"
 #include "mesh.h"
 #include "cJSON.h"
@@ -303,6 +304,50 @@ static esp_err_t notify_handler(httpd_req_t *req)
     }
     char *out = NULL;
     int code = notify_api(req->method == HTTP_GET ? "GET" : "POST", path, req->content_len ? body : NULL, &out);
+    esp_err_t err = json_reply(req, status_line(code), out ? out : "{}");
+    free(out);
+    return err;
+}
+
+/* /api/diag...: the System page (diag.c); coredump.elf is the crash report as a file */
+static esp_err_t diag_handler(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    if (!post_type_ok(req, "application/json")) return ESP_OK;
+    char path[64];
+    size_t ul = strcspn(req->uri, "?");
+    if (ul >= sizeof(path)) return json_reply(req, "404 Not Found", "{\"error\":\"unknown diagnostics request\"}");
+    memcpy(path, req->uri, ul);
+    path[ul] = 0;
+    if (req->method == HTTP_GET && !strcmp(path, "/api/diag/coredump.elf")) {
+        size_t size = diag_coredump_size();
+        if (!size) return json_reply(req, "404 Not Found", "{\"error\":\"no crash report\"}");
+        httpd_resp_set_type(req, "application/octet-stream");
+        httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"espdomo-coredump.elf\"");
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        char *buf = malloc(2048);
+        if (!buf) return ESP_FAIL;
+        esp_err_t err = ESP_OK;
+        for (size_t off = 0; off < size && err == ESP_OK;) {
+            size_t n = size - off < 2048 ? size - off : 2048;
+            err = diag_coredump_read(off, buf, n);
+            if (err == ESP_OK) err = httpd_resp_send_chunk(req, buf, (ssize_t)n);
+            off += n;
+        }
+        free(buf);
+        if (err == ESP_OK) err = httpd_resp_send_chunk(req, NULL, 0);
+        return err;
+    }
+    /* no body needed: drain whatever came */
+    char sink[64];
+    for (size_t got = 0; got < req->content_len;) {
+        int r = httpd_req_recv(req, sink, req->content_len - got < sizeof(sink) ? req->content_len - got : sizeof(sink));
+        if (r <= 0) return ESP_FAIL;
+        got += (size_t)r;
+    }
+    char *out = NULL;
+    const char *q = strchr(req->uri, '?');
+    int code = diag_api(req->method == HTTP_GET ? "GET" : "POST", path, q ? q + 1 : NULL, &out);
     esp_err_t err = json_reply(req, status_line(code), out ? out : "{}");
     free(out);
     return err;
@@ -741,6 +786,8 @@ esp_err_t web_start(void)
         {.uri = "/api/notify*", .method = HTTP_POST, .handler = notify_handler},
         {.uri = "/api/mesh*", .method = HTTP_GET, .handler = mesh_handler},
         {.uri = "/api/mesh*", .method = HTTP_POST, .handler = mesh_handler},
+        {.uri = "/api/diag*", .method = HTTP_GET, .handler = diag_handler},
+        {.uri = "/api/diag*", .method = HTTP_POST, .handler = diag_handler},
         {.uri = "/api/scan", .method = HTTP_GET, .handler = scan_handler},
         {.uri = "/api/scan", .method = HTTP_POST, .handler = scan_handler},
         {.uri = "/api/*", .method = HTTP_GET, .handler = api_handler},
