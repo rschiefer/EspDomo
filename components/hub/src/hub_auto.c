@@ -509,6 +509,11 @@ static void run_actions(hub_auto_t *a, int i)
             cJSON_AddStringToObject(filled, "_state", r->trig_state);
             data = filled;
             if (!ent) ent = "";
+        } else if (svc && !strncmp(svc, "alarm_control_panel.", 20)) {
+            /* the alarm says what armed / disarmed it */
+            filled = data ? cJSON_Duplicate(data, true) : cJSON_CreateObject();
+            cJSON_AddStringToObject(filled, "_automation", str(def, "name") ? str(def, "name") : "");
+            data = filled;
         }
         hub_result_t res = a->hooks.call ? a->hooks.call(a->hooks.ctx, ent, svc, data) : HUB_ERR_NOT_SUPPORTED;
         cJSON_Delete(filled);

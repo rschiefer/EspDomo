@@ -7,6 +7,7 @@
 #include "hub_group.h"
 #include "hub_helper.h"
 #include "hub_scene.h"
+#include "hub_alarm.h"
 #include "hub_history.h"
 #include "history.h"
 #include "notify.h"
@@ -73,6 +74,7 @@ static EXT_RAM_BSS_ATTR hub_auto_t s_auto;     /* entity automations */
 static EXT_RAM_BSS_ATTR hub_group_t s_group;   /* device groups */
 static EXT_RAM_BSS_ATTR hub_helper_t s_helper; /* helpers: toggles, selects, timers */
 static EXT_RAM_BSS_ATTR hub_scene_t s_scene;   /* scenes */
+static EXT_RAM_BSS_ATTR hub_alarm_t s_alarm;   /* the alarm panel */
 static hub_history_t s_hist;                   /* state history (records in PSRAM) */
 static const hub_provider_t *s_providers[10];  /* groups, helpers, then the app's */
 static zw_api_t s_api;
@@ -190,6 +192,7 @@ static void feed_clock(void)
     if (now == last) return;
     last = now;
     hub_helper_tick(&s_helper, (int64_t)now);
+    hub_alarm_tick(&s_alarm, (uint32_t)(esp_timer_get_time() / 1000000)); /* not now_ms: that wraps in 49 days */
     if (now_ms() - saved_at > 60000) { /* history to flash once a minute */
         saved_at = now_ms();
         history_flush(&s_hist);
@@ -358,6 +361,7 @@ static void tap_state(void *ctx, const char *id, const char *st, const cJSON *at
     hub_history_state(&s_hist, id, st, hist_time());
     hub_auto_on_state(&s_auto, id, st, attrs);
     hub_group_on_state(&s_group, id);
+    hub_alarm_on_state(&s_alarm, id, st);
 }
 
 /* a group's state moved: into the feed (and so to automations and the dashboard) */
@@ -393,6 +397,14 @@ static void scene_changed(void *ctx, const char *id)
 }
 static void scenes_save(void *ctx, const char *json) { storage_save_blob("scenes", json); }
 static int64_t scene_now(void *ctx) { return hist_time(); }
+static void alarm_changed(void *ctx, const char *id)
+{
+    char st[48];
+    cJSON *attrs = cJSON_CreateObject();
+    if (s_alarm.provider.state(&s_alarm, id, st, sizeof(st), attrs)) zw_hub_feed_state(&s_hub, id, st, attrs);
+    cJSON_Delete(attrs);
+}
+static void alarm_save(void *ctx, const char *json) { storage_save_blob("alarm", json); }
 static const hub_sink_t s_tap = {.state = tap_state, .event = tap_event};
 
 static void driver_task(void *arg)
@@ -635,6 +647,12 @@ esp_err_t zw_driver_start(const zw_driver_app_hooks_t *app)
     if (saved && !hub_scene_load(&s_scene, saved)) ESP_LOGW(TAG, "scenes unreadable, starting empty");
     free(saved);
     s_api.scenes = &s_scene;
+    const hub_alarm_hooks_t alh = {.call = auto_call, .state = auto_state, .save = alarm_save, .changed = alarm_changed};
+    hub_alarm_init(&s_alarm, &alh);
+    saved = storage_load_blob("alarm");
+    if (saved && !hub_alarm_load(&s_alarm, saved)) ESP_LOGW(TAG, "alarm settings unreadable: alarm off");
+    free(saved);
+    s_api.alarm = &s_alarm;
     if (hub_history_init(&s_hist, 30000)) {
         history_load(&s_hist);
         s_api.history = &s_hist;
@@ -677,6 +695,7 @@ void zw_driver_set_providers(const hub_provider_t *const *list, int n)
     s_providers[k++] = &s_group.provider;
     s_providers[k++] = &s_helper.provider;
     s_providers[k++] = &s_scene.provider;
+    s_providers[k++] = &s_alarm.provider;
     for (int i = 0; i < n && k < (int)(sizeof(s_providers) / sizeof(s_providers[0])); i++) s_providers[k++] = list[i];
     s_api.providers = s_providers;
     s_api.provider_count = k;
@@ -729,3 +748,4 @@ hub_auto_t *zw_driver_autos(void) { return &s_auto; }
 hub_group_t *zw_driver_groups(void) { return &s_group; }
 hub_helper_t *zw_driver_helpers(void) { return &s_helper; }
 hub_scene_t *zw_driver_scenes(void) { return &s_scene; }
+hub_alarm_t *zw_driver_alarm(void) { return &s_alarm; }

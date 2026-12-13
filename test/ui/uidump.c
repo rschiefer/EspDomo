@@ -15,6 +15,7 @@
 #include "hub_group.h"
 #include "hub_helper.h"
 #include "hub_scene.h"
+#include "hub_alarm.h"
 
 static harness_t H;
 static zw_event_log_t LOG;
@@ -61,9 +62,10 @@ static const hub_provider_t MESH_PROV = {.prefix = "mesh_", .device_count = ml_d
                                          .state = ml_state, .service = ml_service, .ctx = &MESH};
 static hub_helper_t HELPERS;
 static hub_scene_t SCENES;
-static const hub_provider_t *PROVS[5] = {&CAM_PROV, &MESH_PROV, NULL, NULL, NULL};
+static hub_alarm_t ALARM;
+static const hub_provider_t *PROVS[6] = {&CAM_PROV, &MESH_PROV, NULL, NULL, NULL, NULL};
 static zw_api_t API = {.events = &LOG, .hub = &FEED, .registry = &REG, .autos = &AUTOS, .sys_status = sys_status,
-                       .groups = &GROUPS, .helpers = &HELPERS, .scenes = &SCENES, .providers = PROVS, .provider_count = 5};
+                       .groups = &GROUPS, .helpers = &HELPERS, .scenes = &SCENES, .alarm = &ALARM, .providers = PROVS, .provider_count = 6};
 
 static void add(cJSON *all, const char *path)
 {
@@ -90,6 +92,8 @@ int main(void)
     PROVS[3] = &HELPERS.provider;
     hub_scene_init(&SCENES, NULL);
     PROVS[4] = &SCENES.provider;
+    hub_alarm_init(&ALARM, NULL);
+    PROVS[5] = &ALARM.provider;
     prev = H.ctrl.hooks.event;
     H.ctrl.hooks.event = log_event;
     sim_add_switch(&H.sim, 2);
@@ -175,7 +179,11 @@ int main(void)
              "\"domain\":\"input_select\",\"state\":\"Night\"}]}", (unsigned long)H.ctrl.info.home_id);
     zw_api_handle(&H.ctrl, &API, "POST", "/api/hub/scenes", body, &rout);
     free(rout);
+    zw_api_handle(&H.ctrl, &API, "POST", "/api/hub/alarm",
+                  "{\"enabled\":true,\"name\":\"House alarm\",\"pin\":\"1234\",\"sensors\":{\"armed_away\":[\"door_x\"]}}", &rout);
+    free(rout);
     cJSON *all = cJSON_CreateObject();
+    add(all, "/api/hub/alarm");
     add(all, "/api/hub/scenes");
     add(all, "/api/hub/helpers");
     add(all, "/api/hub/automations");

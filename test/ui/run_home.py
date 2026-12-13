@@ -621,6 +621,42 @@ def main():
     d = ctx.eval('stateWord("scene_s1_state", "2026-12-13T10:00:00Z")')
     check(d == "Activated", f"scene in the logbook ({d})")
     check(errors() == [], "no errors in scenes")
+
+    # the alarm: tile with PIN and the arm buttons
+    at = ctx.eval('%s.textContent' % tile("House alarm"))
+    check("Disarmed" in at and "Away" in at and "Night" in at, f"alarm tile ({at!r})")
+    check(ctx.eval('__find(%s, (e) => e.className === "pin").length' % tile("House alarm")) == 1, "PIN box shown")
+    ctx.eval('(() => { const b = __find(%s, (e) => e.tagName === "BUTTON" && e.textContent === "Away")[0]; b.click(); })()' % tile("House alarm"))
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/services/alarm_control_panel/alarm_arm_away" and p[0]["body"] == {"entity_id": "alarm_panel_state"}, f"arm away -> {p}")
+    # armed: Disarm with the PIN
+    ctx.eval('(() => { const e = entityById("alarm_panel_state"); const box = alarmControls(Object.assign({}, e, {state: "pending", attributes: {code_format: "number", remaining: 20, changed_by: "door_x"}}))[0];'
+             ' window.__box = box; })()')
+    t = ctx.eval('__box.textContent')
+    check("Entry delay 0:20" in t and "Disarm" in t and "by door_x" in t, f"entry delay shown ({t!r})")
+    ctx.eval('__find(__box, (e) => e.className === "pin")[0].value = "1234"; __find(__box, (e) => e.tagName === "BUTTON" && e.textContent === "Disarm")[0].click()')
+    settle()
+    p = posts()
+    check(p and p[0]["body"] == {"entity_id": "alarm_panel_state", "code": "1234"}, f"disarm with PIN -> {p}")
+    # settings: tick the siren, change the entry delay
+    ctx.eval('document.getElementById("btnAlarm").click()')
+    settle()
+    check(ctx.eval('document.getElementById("alOn").checked') and ctx.eval('document.getElementById("alPin").placeholder') == "unchanged", "alarm settings loaded")
+    ctx.eval('(() => { const c = __find(document.getElementById("alSirens"), (e) => e.attrs.type === "checkbox" && e.value === "%s")[0]; c.checked = true; })();'
+             'document.getElementById("alEntryDelay").value = "45"; document.getElementById("alSave").click()' % f"zwave_{home}_9_0_37_0_0")
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/alarm" and p[0]["body"]["sirens"] == [f"zwave_{home}_9_0_37_0_0"] and p[0]["body"]["entry_delay_s"] == 45
+          and "pin" not in p[0]["body"] and p[0]["body"]["enabled"] is True, f"alarm settings saved -> {p}")
+    ctx.eval('document.getElementById("btnAlarm").click()')
+    settle()
+    ctx.eval('document.getElementById("alPin").value = "12"; document.getElementById("alSave").click()')
+    settle()
+    check(posts() == [] and "4 to 10" in ctx.eval('document.getElementById("toast").textContent'), "short PIN refused")
+    ctx.eval('document.getElementById("alCancel").click()')
+    check(ctx.eval('stateWord("alarm_panel_state", "armed_night")') == "Armed night", "alarm states in words")
+    check(errors() == [], "no errors in the alarm")
     sys.exit(1 if failures else 0)
 
 

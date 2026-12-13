@@ -5,6 +5,7 @@
 #include "hub_group.h"
 #include "hub_helper.h"
 #include "hub_scene.h"
+#include "hub_alarm.h"
 #include "hub_history.h"
 
 #include <ctype.h>
@@ -1322,6 +1323,13 @@ static int handle_hub(zw_ctrl_t *c, const zw_api_t *api, bool get, bool post, co
     if (!strncmp(rest, "groups", 6) && (!rest[6] || rest[6] == '/')) {
         if (!api || !api->groups) return reply_msg(out, 404, "error", "no groups");
         return handle_hub_groups(api->groups, get, post, rest + 6, body, out);
+    }
+    if (!strcmp(rest, "alarm")) {
+        if (!api || !api->alarm) return reply_msg(out, 404, "error", "no alarm");
+        if (get) return reply(out, 200, hub_alarm_status_json(api->alarm));
+        if (!post) return reply_msg(out, 405, "error", "use POST");
+        const char *why = hub_alarm_configure(api->alarm, body);
+        return why ? reply_msg(out, 400, "error", why) : reply(out, 200, hub_alarm_status_json(api->alarm));
     }
     if (!strncmp(rest, "scenes", 6) && (!rest[6] || rest[6] == '/')) {
         if (!api || !api->scenes) return reply_msg(out, 404, "error", "no scenes");

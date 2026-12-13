@@ -9,6 +9,7 @@
 #include "hub_group.h"
 #include "hub_helper.h"
 #include "hub_scene.h"
+#include "hub_alarm.h"
 #include "hub_auto.h"
 
 #include <stdlib.h>
@@ -71,6 +72,9 @@ static void export_fn(zw_ctrl_t *c, void *arg)
     cJSON_AddItemToObject(p, "groups", cJSON_Duplicate(hub_group_list(zw_driver_groups()), true));
     cJSON_AddItemToObject(p, "helpers", cJSON_Duplicate(hub_helper_list(zw_driver_helpers()), true));
     cJSON_AddItemToObject(p, "scenes", cJSON_Duplicate(hub_scene_list(zw_driver_scenes()), true));
+    char *al = hub_alarm_export(zw_driver_alarm());
+    if (al) cJSON_AddItemToObject(p, "alarm", cJSON_Parse(al));
+    cJSON_free(al);
     e->out = cJSON_PrintUnformatted(doc);
     cJSON_Delete(doc);
     if (!e->out) e->err = "out of memory";
@@ -208,6 +212,17 @@ static void platform_fn(zw_ctrl_t *c, void *arg)
             free(s);
         } else {
             ESP_LOGW(TAG, "scenes not restored");
+        }
+    }
+    const cJSON *alarm = cJSON_GetObjectItemCaseSensitive(arg, "alarm");
+    hub_alarm_t *alm = zw_driver_alarm();
+    if (cJSON_IsObject(alarm)) {
+        if (hub_alarm_load_json(alm, alarm)) {
+            char *s = hub_alarm_export(alm);
+            if (s && alm->hooks.save) alm->hooks.save(alm->hooks.ctx, s);
+            cJSON_free(s);
+        } else {
+            ESP_LOGW(TAG, "alarm settings not restored");
         }
     }
     const cJSON *autos = cJSON_GetObjectItemCaseSensitive(arg, "automations");

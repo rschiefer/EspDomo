@@ -64,6 +64,16 @@ header .bell .count.show { display: inline-block; }
 .chart .area { fill: var(--accent); opacity: .12; }
 .chart text { fill: var(--muted); font-size: 11px; }
 .chartread { font-size: 12px; color: var(--muted); min-height: 16px; }
+.tile .alarm .row.keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.tile .alarm .keys button { padding: 6px 4px; }
+.tile .alarm input.pin { grid-column: 1 / -1; width: auto; font-size: 1.1em; padding: 5px 8px; letter-spacing: 0.2em; }
+.tile .alarm .keys button.primary { grid-column: 1 / -1; }
+.alarm.triggered .state { color: #c62828; }
+.alarm.pending .state, .alarm.arming .state { color: #b26a00; }
+.form3 { display: flex; gap: 14px; flex-wrap: wrap; margin: 6px 0; }
+.form3 label { display: flex; align-items: center; gap: 5px; margin: 0; }
+.form3 input { width: 4.5em; }
+.mcol { display: inline-block; width: 3.6em; text-align: center; }
 .scrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .scrow .scset { display: flex; align-items: center; gap: 4px; }
 .tile select.pick { font-size: 1.15em; padding: 4px 8px; min-width: 8em; }
@@ -183,6 +193,7 @@ header label.top { color: #D5DEE8; }
   <button id="btnGroups">Groups</button>
   <button id="btnHelpers">Helpers</button>
   <button id="btnScenes">Scenes</button>
+  <button id="btnAlarm">Alarm</button>
   <button id="btnCams">Cameras</button>
   <button id="btnScan">Scan</button>
   <a class="btn" href="/zwave" id="linkZwave">Z-Wave</a>
@@ -321,6 +332,32 @@ header label.top { color: #D5DEE8; }
   </div>
 </div>
 
+<div class="overlay" id="alarmDlg">
+  <div class="panel">
+    <h3>Alarm</h3>
+    <label class="chk"><input type="checkbox" id="alOn"> Use the alarm panel (a tile to arm and disarm)</label>
+    <label>Name <input type="text" id="alName" maxlength="47" placeholder="Alarm"></label>
+    <label>PIN <input type="password" id="alPin" inputmode="numeric" maxlength="10" autocomplete="new-password" placeholder="4 to 10 digits"></label>
+    <label class="chk"><input type="checkbox" id="alPinArm"> Ask for the PIN to arm too (it's always needed to disarm)</label>
+    <label class="chk"><input type="checkbox" id="alPinClear"> No PIN (anyone can disarm)</label>
+    <div class="form3">
+      <label>Exit delay (s) <input type="text" id="alArmDelay" class="n"></label>
+      <label>Entry delay (s) <input type="text" id="alEntryDelay" class="n"></label>
+      <label>Sound for (s) <input type="text" id="alTrigger" class="n"></label>
+    </div>
+    <div class="sect">Sensors that set it off, per mode</div>
+    <div class="dev">Night sets it off at once (no entry delay).</div>
+    <div class="arealist" id="alSensors"></div>
+    <div class="sect">Sirens to turn on when it goes off</div>
+    <div class="arealist" id="alSirens"></div>
+    <div class="dev">Tip: an automation "Alarm becomes triggered → notify" sends a push when it goes off.</div>
+    <div class="actions">
+      <button id="alCancel">Cancel</button>
+      <button class="primary" id="alSave">Save</button>
+    </div>
+  </div>
+</div>
+
 <div class="overlay" id="scenesDlg">
   <div class="panel">
     <h3 style="display:flex;align-items:center;gap:8px"><span style="flex:1">Scenes</span>
@@ -453,7 +490,7 @@ function ago(t) {
 /* "ago" labels on the tiles, refreshed every half minute */
 /* timers count down on their tiles */
 let timerEls = [];
-setInterval(() => { for (const x of timerEls) x.textContent = timerText(x.e); }, 1000);
+setInterval(() => { for (const x of timerEls) x.textContent = (x.fmt || timerText)(x.e); }, 1000);
 function clockText(s) {
   s = Math.max(0, Math.round(s));
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
@@ -529,7 +566,7 @@ async function call(entity, service, data) {
 
 const ICONS = { switch: "🔌", siren: "🚨", light: "💡", cover: "🪟", fan: "🌀", climate: "🌡️", sensor: "📈",
   binary_sensor: "⚪", button: "🔘", event: "🔔", number: "🔢", camera: "📷", device_tracker: "📱",
-  input_boolean: "🎚️", input_select: "📋", timer: "⏱️", scene: "🎬", lock: "🔒" };
+  input_boolean: "🎚️", input_select: "📋", timer: "⏱️", scene: "🎬", lock: "🔒", alarm_control_panel: "🛡️" };
 const CLASS_ICONS = { door: "🚪", garage_door: "🚪", window: "🪟", motion: "🏃", moisture: "💧", smoke: "🔥",
   carbon_monoxide: "☁️", battery: "🔋", temperature: "🌡️", humidity: "💧", illuminance: "☀️", power: "⚡",
   energy: "⚡", opening: "🚪", lock: "🔒", occupancy: "🏠", tamper: "⚠️", problem: "⚠️", vibration: "📳" };
@@ -691,6 +728,8 @@ function controls(e) {
     }
     case "timer":
       return timerControls(e);
+    case "alarm_control_panel":
+      return alarmControls(e);
     case "scene":
       return [el("div", { class: "row" }, el("span"), el("button", { class: "primary", text: "Activate", disabled: off, onclick: () => call(e, "scene.turn_on") }))];
     case "button":
@@ -1187,6 +1226,7 @@ const SERVICES = {
   climate: ["set_hvac_mode", "set_temperature", "turn_off"], number: ["set_value"], button: ["press"],
   input_boolean: ["turn_on", "turn_off", "toggle"], input_select: ["select_option", "select_next", "select_previous"],
   timer: ["start", "pause", "cancel", "finish"], scene: ["turn_on"],
+  alarm_control_panel: ["alarm_arm_away", "alarm_arm_home", "alarm_arm_night", "alarm_disarm", "alarm_trigger"],
 };
 /* the one setting a service takes: [data key, label, kind] */
 const SERVICE_DATA = {
@@ -1220,6 +1260,7 @@ function stateChoices(e) {
   if (e.domain === "input_select") return ((e.attributes || {}).options || []).map((o) => [o, o]);
   if (e.domain === "timer") return [["active", "Running"], ["paused", "Paused"], ["idle", "Idle"]];
   if (e.domain === "lock") return [["locked", "Locked"], ["unlocked", "Unlocked"]];
+  if (e.domain === "alarm_control_panel") return Object.entries(ALARM_WORDS);
   if (e.domain === "climate") return ((e.attributes || {}).hvac_modes || []).map((m) => [m, m.replace("_", " ")]);
   return null;
 }
@@ -1933,6 +1974,113 @@ $("heCancel").addEventListener("click", () => { $("helperEdit").classList.remove
 $("btnHelpers").addEventListener("click", async () => { await loadHelpers(); $("helpersDlg").classList.add("show"); });
 $("helpersClose").addEventListener("click", () => $("helpersDlg").classList.remove("show"));
 $("btnNewHelper").addEventListener("click", () => openHelper(null));
+
+/* ---- alarm ---- */
+
+const ALARM_WORDS = { disarmed: "Disarmed", arming: "Arming", armed_away: "Armed away", armed_home: "Armed home",
+  armed_night: "Armed night", pending: "Entry delay", triggered: "TRIGGERED" };
+let alarmCfg = null;
+/* when an arming / entry / siren countdown ends, as this browser's clock (from "remaining" when the state came) */
+const alarmEnds = {};
+function alarmText(e) {
+  const a = e.attributes || {}, w = ALARM_WORDS[e.state] || stateText(e);
+  const k = `${e.entity_id}:${e.state}`;
+  if (a.remaining !== undefined && ["arming", "pending", "triggered"].includes(e.state)) {
+    if (!alarmEnds[k]) alarmEnds[k] = Date.now() / 1000 + a.remaining;
+    return `${w} ${clockText(alarmEnds[k] - Date.now() / 1000)}`;
+  }
+  for (const x of Object.keys(alarmEnds)) if (x.startsWith(e.entity_id + ":")) delete alarmEnds[x];
+  return w;
+}
+function alarmControls(e) {
+  const a = e.attributes || {}, off = e.state === "unavailable";
+  const shown = el("span", { class: "state", text: alarmText(e) });
+  shown.e = e;
+  shown.fmt = alarmText;
+  timerEls.push(shown);
+  const box = el("div", { class: "alarm " + e.state });
+  const pin = a.code_format ? el("input", { type: "password", inputmode: "numeric", class: "pin", placeholder: "PIN", maxlength: "10", autocomplete: "off" }) : null;
+  const data = () => (pin && pin.value ? { code: pin.value } : undefined);
+  const go = async (svc) => {
+    if (svc !== "alarm_disarm" && !(await alarmReady(svc))) return;
+    try {
+      await api("POST", `/api/hub/services/alarm_control_panel/${svc}`, Object.assign({ entity_id: e.entity_id }, data() || {}));
+    } catch (err) {
+      toast(/invalid/.test(err.message) ? (pin && pin.value ? "Wrong PIN" : "Enter the PIN") :
+        /busy/.test(err.message) ? (svc === "alarm_disarm" ? "Too many wrong PINs: wait a minute" : "Disarm it first") : err.message);
+    }
+    if (pin) pin.value = "";
+  };
+  const btns = e.state === "disarmed"
+    ? [el("button", { text: "Away", disabled: off, onclick: () => go("alarm_arm_away") }),
+       el("button", { text: "Home", disabled: off, onclick: () => go("alarm_arm_home") }),
+       el("button", { text: "Night", disabled: off, onclick: () => go("alarm_arm_night") })]
+    : [el("button", { class: "primary", text: "Disarm", disabled: off, onclick: () => go("alarm_disarm") })];
+  box.append(el("div", { class: "row" }, shown), el("div", { class: "row keys" }, ...(pin ? [pin] : []), ...btns));
+  if (a.changed_by && e.state !== "disarmed") box.append(el("div", { class: "dev", text: `by ${entityLabel(a.changed_by) || a.changed_by}` }));
+  return [box];
+}
+/* before arming: say which of that mode's sensors are open now */
+async function alarmReady(svc) {
+  const mode = { alarm_arm_away: "armed_away", alarm_arm_home: "armed_home", alarm_arm_night: "armed_night" }[svc];
+  try { if (!alarmCfg) alarmCfg = await api("GET", "/api/hub/alarm"); } catch (e) { return true; }
+  const open = ((alarmCfg.sensors || {})[mode] || []).map(entityById).filter((x) => x && x.state === "on");
+  if (!open.length) return true;
+  return confirm(`${open.map((x) => entityLabel(x.entity_id)).join(", ")} ${open.length === 1 ? "is" : "are"} open now. Arm anyway?`);
+}
+async function openAlarm() {
+  try { alarmCfg = await api("GET", "/api/hub/alarm"); } catch (e) { return toast(e.message); }
+  const c = alarmCfg;
+  $("alOn").checked = !!c.enabled;
+  $("alName").value = c.name || "Alarm";
+  $("alPin").value = "";
+  $("alPin").placeholder = c.has_pin ? "unchanged" : "4 to 10 digits";
+  $("alPinArm").checked = !!c.code_arm_required;
+  $("alPinClear").checked = false;
+  $("alArmDelay").value = c.arm_delay_s; $("alEntryDelay").value = c.entry_delay_s; $("alTrigger").value = c.trigger_s;
+  const modes = [["armed_away", "Away"], ["armed_home", "Home"], ["armed_night", "Night"]];
+  const sensors = allEntities().filter((x) => x.e.domain === "binary_sensor" && !["battery", "problem", "tamper"].includes(x.e.device_class) && !x.e.entity_category);
+  const head = el("div", { class: "chk scrow" }, el("span"), el("span", { class: "scset" }, ...modes.map(([, t]) => el("b", { class: "mcol", text: t }))));
+  $("alSensors").replaceChildren(...(sensors.length ? [head, ...sensors.map((x) => el("div", { class: "chk scrow" }, el("span", { text: x.label }),
+    el("span", { class: "scset" }, ...modes.map(([m, t]) => el("label", { class: "mcol", title: t }, el("input", { type: "checkbox", value: x.e.entity_id, "data-mode": m,
+      checked: ((c.sensors || {})[m] || []).includes(x.e.entity_id) }))))))] : [el("div", { class: "dev", text: "No sensors yet." })]));
+  const sirens = allEntities().filter((x) => ["siren", "switch", "light"].includes(x.e.domain) && !x.e.entity_category);
+  $("alSirens").replaceChildren(...sirens.map((x) => el("label", { class: "chk" }, el("input", { type: "checkbox", value: x.e.entity_id,
+    checked: (c.sirens || []).includes(x.e.entity_id) }), x.label)));
+  $("alarmDlg").classList.add("show");
+}
+$("alSave").addEventListener("click", async () => {
+  const num = (id, lo, hi, what) => { const v = Number($(id).value); if (!Number.isInteger(v) || v < lo || v > hi) throw `${what}: ${lo} to ${hi} seconds`; return v; };
+  const cfg = { enabled: $("alOn").checked, name: $("alName").value.trim() || "Alarm", code_arm_required: $("alPinArm").checked,
+    sensors: { armed_away: [], armed_home: [], armed_night: [] },
+    sirens: __checked($("alSirens")) };
+  try {
+    cfg.arm_delay_s = num("alArmDelay", 0, 600, "Exit delay");
+    cfg.entry_delay_s = num("alEntryDelay", 0, 600, "Entry delay");
+    cfg.trigger_s = num("alTrigger", 10, 3600, "Sound for");
+  } catch (e) { return toast(e); }
+  __walk($("alSensors"), (i) => { if (i.tagName === "INPUT" && i.checked) cfg.sensors[i.getAttribute("data-mode")].push(i.value); });
+  const pin = $("alPin").value.trim();
+  if ($("alPinClear").checked) cfg.pin = "";
+  else if (pin) { if (!/^\d{4,10}$/.test(pin)) return toast("The PIN is 4 to 10 digits"); cfg.pin = pin; }
+  if (cfg.enabled && !$("alPinClear").checked && !pin && !alarmCfg.has_pin) return toast("Set a PIN (or tick No PIN)");
+  if (cfg.sirens.length > 4) return toast("Up to 4 sirens");
+  try {
+    alarmCfg = await api("POST", "/api/hub/alarm", cfg);
+    $("alarmDlg").classList.remove("show");
+    await loadDevices();
+    toast("Saved");
+  } catch (e) { toast(`Not saved: ${e.message}`); }
+});
+$("alCancel").addEventListener("click", () => $("alarmDlg").classList.remove("show"));
+$("btnAlarm").addEventListener("click", openAlarm);
+/* the values of the ticked checkboxes under a node */
+function __walk(n, f) { for (const c of n.children || []) { f(c); __walk(c, f); } }
+function __checked(node) {
+  const out = [];
+  __walk(node, (c) => { if (c.tagName === "INPUT" && c.checked) out.push(c.value); });
+  return out;
+}
 
 /* ---- scenes ---- */
 

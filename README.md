@@ -361,6 +361,35 @@ POST /api/hub/groups                  {"name","type":"binary_sensor|switch|light
 POST /api/hub/groups/{id}/delete
 ```
 
+### Alarm (Home → Alarm)
+
+An alarm panel like Home Assistant's manual one. Turn it on under **Alarm**,
+set a PIN (4 to 10 digits), and tick which sensors set it off in each mode:
+
+- **Away**: everything (doors, windows, motion).
+- **Home**: the outside doors and windows, not the motion sensors inside.
+- **Night**: the doors, at once (no entry delay).
+
+Arming starts the exit delay (60 s by default) to get out. When a ticked
+sensor opens, the entry delay (30 s) gives you time to disarm with the PIN;
+then the chosen sirens sound for "Sound for" seconds (180 s), and the panel
+goes back to armed. Five wrong PINs lock the keypad for a minute. Before
+arming, the tile warns about ticked sensors that are already open. The armed
+state survives a restart; one that was going off comes back armed, quiet.
+
+Automations can arm and disarm it (`alarm_control_panel.alarm_arm_away`, ...,
+with `{"code"}` to disarm) and react to it: "Alarm becomes Triggered →
+notify", "Everyone becomes Away → arm away". The tile shows what changed it
+last (the keypad, an automation, a sensor).
+
+```
+GET  /api/hub/alarm                   settings (no PIN: "has_pin") + state, armed, remaining_s, changed_by
+POST /api/hub/alarm                   {"enabled","name","pin","code_arm_required","arm_delay_s",
+                                       "entry_delay_s","trigger_s","sirens":[..4],"sensors":{"armed_away":[..],
+                                       "armed_home":[..],"armed_night":[..]}} (any part of it; "pin":"" = none)
+Services: alarm_control_panel.alarm_arm_away|alarm_arm_home|alarm_arm_night|alarm_disarm|alarm_trigger {"code"?}
+```
+
 ### Scenes (Home → Scenes)
 
 A scene sets several devices at once, like Home Assistant's: "Movie night"
