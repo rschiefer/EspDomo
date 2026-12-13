@@ -335,6 +335,32 @@ def main():
     segs = json.loads(ctx.eval('JSON.stringify(__find(document.getElementById("edHist"), (e) => e.className === "histbar")[0].children.map((s) => s.className))'))
     check(segs == ["off", "on", "off"], f"bar segments {segs}")
     check(errors() == [], "no errors in history")
+    check(ctx.eval('document.getElementById("edSettings").open') is False, "settings folded away under the history")
+
+    # a numeric sensor: a line chart with low and high; the 7-day switch fetches again
+    num = ctx.eval('(() => { for (const d of devices) for (const e of d.entities) if (e.domain === "sensor" && Number.isFinite(parseFloat(e.state))) return e.entity_id; return ""; })()')
+    check(num != "", f"a numeric sensor in the fixture ({num})")
+    ctx.eval(f'__api["/api/hub/history"] = {json.dumps({"entity_id": "x", "before": "20.5", "changes": [[now - 5000, "21.5"], [now - 2000, "19"]]})}')
+    ctx.eval(f'(() => {{ const e = findEntity({json.dumps(num)}); openEntity(e, devices.find((d) => d.entities.includes(e))); }})()')
+    settle()
+    lines = ctx.eval('__find(document.getElementById("edHist"), (e) => e.attrs.class === "line").length')
+    read = ctx.eval('(__find(document.getElementById("edHist"), (e) => e.className === "chartread")[0] || {}).textContent || ""')
+    check(lines == 1 and read.startswith("Low 19 ·") and "high 21.5" in read, f"numeric chart ({lines} line, {read!r})")
+    ctx.eval('document.getElementById("edR7").click()')
+    settle()
+    check("on" in ctx.eval('document.getElementById("edR7").className') and "on" not in ctx.eval('document.getElementById("edR1").className').split(),
+          "7-day range selected")
+    check(ctx.eval('__find(document.getElementById("edHist"), (e) => e.attrs.class === "line").length') == 1, "7-day chart drawn")
+    check(errors() == [], "no errors in the numeric chart")
+
+    # tiles say how long ago the state changed
+    ctx.eval('document.getElementById("entityDlg").classList.remove("show"); editing = null')
+    ctx.eval(f'findEntity({json.dumps(sw)}).last_changed = Math.floor(Date.now() / 1000) - 300; render()')
+    ag = ctx.eval(f'(__find({tile("Switch")}, (e) => e.className === "ago")[0] || {{}}).textContent || ""')
+    check(ag == "5 min ago", f"tile shows when it changed ({ag!r})")
+    ctx.eval(f'(() => {{ const e = findEntity({json.dumps(sw)}); const was = e.state; tookState(e, "unavailable"); e.state = "unavailable"; tookState(e, was); e.state = was; render(); }})()')
+    ag = ctx.eval(f'(__find({tile("Switch")}, (e) => e.className === "ago")[0] || {{}}).textContent || ""')
+    check(ag == "5 min ago", f"a dropout back to the same state keeps its time ({ag!r})")
 
     # attention banner and batteries
     ctx.eval('document.getElementById("entityDlg").classList.remove("show"); document.getElementById("logDlg").classList.remove("show"); editing = null')

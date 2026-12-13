@@ -13,7 +13,10 @@ bool hub_history_init(hub_history_t *h, int cap)
     h->recs = calloc((size_t)cap, sizeof(hub_hist_rec_t));
     h->ids = calloc(HUB_HIST_MAX_IDS, sizeof(*h->ids));
     h->last = calloc(HUB_HIST_MAX_IDS, sizeof(*h->last));
-    if (!h->recs || !h->ids || !h->last) {
+    h->changed = calloc(HUB_HIST_MAX_IDS, sizeof(*h->changed));
+    h->real = calloc(HUB_HIST_MAX_IDS, sizeof(*h->real));
+    h->real_t = calloc(HUB_HIST_MAX_IDS, sizeof(*h->real_t));
+    if (!h->recs || !h->ids || !h->last || !h->changed || !h->real || !h->real_t) {
         hub_history_free(h);
         return false;
     }
@@ -26,6 +29,9 @@ void hub_history_free(hub_history_t *h)
     free(h->recs);
     free(h->ids);
     free(h->last);
+    free(h->changed);
+    free(h->real);
+    free(h->real_t);
     memset(h, 0, sizeof(*h));
 }
 
@@ -37,7 +43,26 @@ static int id_index(hub_history_t *h, const char *id, bool add)
     if (!add || h->nids >= HUB_HIST_MAX_IDS || strlen(id) >= HUB_ID_LEN) return -1;
     snprintf(h->ids[h->nids], HUB_ID_LEN, "%s", id);
     h->last[h->nids][0] = 0;
+    h->changed[h->nids] = 0;
+    h->real[h->nids][0] = 0;
+    h->real_t[h->nids] = 0;
     return h->nids++;
+}
+
+/* id i takes state st at t: when it changed. The first state seen isn't a change (when it got
+ * it is unknown), and coming back from unavailable/unknown to the state it had before keeps the
+ * time of that state (a restart or a short dropout isn't a change). */
+static void took(hub_history_t *h, int i, const char *st, int64_t t)
+{
+    bool gap = !strcmp(st, "unavailable") || !strcmp(st, "unknown");
+    if (!h->last[i][0]) h->changed[i] = 0;
+    else if (!gap && !strcmp(h->real[i], st)) h->changed[i] = h->real_t[i];
+    else h->changed[i] = t;
+    snprintf(h->last[i], HUB_HIST_STATE_LEN, "%s", st);
+    if (!gap && strcmp(h->real[i], st)) {
+        snprintf(h->real[i], HUB_HIST_STATE_LEN, "%s", st);
+        h->real_t[i] = h->changed[i];
+    }
 }
 
 static void push(hub_history_t *h, int id, char kind, const char *state, int64_t t, bool unsaved)
@@ -61,8 +86,21 @@ void hub_history_state(hub_history_t *h, const char *entity_id, const char *stat
     char st[HUB_HIST_STATE_LEN];
     snprintf(st, sizeof(st), "%s", state);
     if (!strcmp(h->last[i], st)) return;
-    memcpy(h->last[i], st, sizeof(st));
+    took(h, i, st, t);
     push(h, i, 's', st, t, true);
+}
+
+static int find_id(const hub_history_t *h, const char *id)
+{
+    for (int i = 0; i < h->nids; i++)
+        if (!strcmp(h->ids[i], id)) return i;
+    return -1;
+}
+
+int64_t hub_history_last_changed(const hub_history_t *h, const char *entity_id)
+{
+    int i = h && h->changed && entity_id ? find_id(h, entity_id) : -1;
+    return i < 0 ? 0 : h->changed[i];
 }
 
 void hub_history_event(hub_history_t *h, const char *entity_id, const char *event_type, int64_t t)
@@ -172,7 +210,7 @@ bool hub_history_load_line(hub_history_t *h, const char *line)
     st[sl] = 0;
     int i = id_index(h, idb, true);
     if (i < 0) return false;
-    if (kind == 's') memcpy(h->last[i], st, sizeof(st));
+    if (kind == 's') took(h, i, st, t);
     push(h, i, kind, st, t, false);
     return true;
 }

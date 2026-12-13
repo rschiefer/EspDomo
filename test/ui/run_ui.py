@@ -79,6 +79,7 @@ var document = {
   activeElement: null,
   getElementById(id) { if (!__ids[id]) { __ids[id] = new Node_("div"); __ids[id].attrs.id = id; } return __ids[id]; },
   createElement: (t) => new Node_(t),
+  createElementNS: (ns, t) => new Node_(t),
   createTextNode: (t) => Object.assign(new Node_("#text"), { _text: String(t) }),
   querySelectorAll: () => [], querySelector: () => null, addEventListener() {},
   body: new Node_("body"),

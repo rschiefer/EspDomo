@@ -25,6 +25,9 @@ TEST(history_records_changes_only)
     hub_history_event(&h, "btn", "pressed", 126); /* events always are */
     hub_history_state(&h, "door", "off", 130);
     CHECK_EQ(h.count, 5);
+    CHECK_EQ(hub_history_last_changed(&h, "door"), 130); /* the change, not a repeat */
+    CHECK_EQ(hub_history_last_changed(&h, "btn"), 0);    /* events aren't states */
+    CHECK_EQ(hub_history_last_changed(&h, "nope"), 0);
     char *s = js(hub_history_entity_json(&h, "door", 0, 10));
     CHECK_STR(s, "{\"entity_id\":\"door\",\"before\":null,\"changes\":[[100,\"off\"],[120,\"on\"],[130,\"off\"]]}");
     cJSON_free(s);
@@ -55,6 +58,16 @@ TEST(history_records_changes_only)
     s = js(hub_history_logbook_json(&h, 0, 100));
     CHECK(!strstr(s, "\"door\""));
     cJSON_free(s);
+    hub_history_state(&h, "new", "on", 140);
+    CHECK_EQ(hub_history_last_changed(&h, "new"), 0); /* first seen isn't a change */
+    /* a dropout (or restart) back to the same state keeps its time; a real change doesn't */
+    hub_history_state(&h, "door", "unavailable", 150);
+    CHECK_EQ(hub_history_last_changed(&h, "door"), 150);
+    hub_history_state(&h, "door", "off", 160);
+    CHECK_EQ(hub_history_last_changed(&h, "door"), 130);
+    hub_history_state(&h, "door", "unknown", 170);
+    hub_history_state(&h, "door", "on", 180);
+    CHECK_EQ(hub_history_last_changed(&h, "door"), 180);
     hub_history_free(&h);
 }
 
@@ -89,6 +102,9 @@ TEST(history_save_and_load_lines)
     /* loaded states count for change detection */
     hub_history_state(&r, "zwave_1_2_0_48_0_0", "on", 1797100100);
     CHECK_EQ(r.count, 3);
+    CHECK_EQ(hub_history_last_changed(&r, "zwave_1_2_0_48_0_0"), 0); /* only seen in one state */
+    CHECK(hub_history_load_line(&r, "1797100200\ts\tzwave_1_2_0_48_0_0\toff"));
+    CHECK_EQ(hub_history_last_changed(&r, "zwave_1_2_0_48_0_0"), 1797100200); /* a saved change */
     char *s = js(hub_history_entity_json(&r, "cam_1_motion", 0, 5));
     CHECK(strstr(s, "\"a state far longer than\"") != NULL); /* cut to 23 characters */
     cJSON_free(s);
@@ -110,6 +126,7 @@ TEST(history_stamp_untimed)
     char *s = cJSON_PrintUnformatted(o);
     CHECK_STR(s, "{\"entries\":[[1000,\"b\",\"off\",\"s\"],[1000,\"a\",\"on\",\"s\"],[50,\"a\",\"old\",\"s\"]]}");
     cJSON_free(s);
+    CHECK_EQ(hub_history_last_changed(&h, "b"), 0); /* first seen (before the clock): not a change */
     cJSON_Delete(o);
     hub_history_free(&h);
 }

@@ -43,6 +43,20 @@ h2.room:first-child { margin-top: 0; }
         box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 8px; min-height: 92px; }
 .tile.on { border-color: var(--on); }
 .tile.dim { opacity: .55; }
+.tile .ago { color: var(--muted); font-size: 11px; margin-top: auto; padding-top: 4px; }
+.mi-now { font-size: 18px; font-weight: 650; margin: 2px 0 8px; }
+.mi-now .dev { font-size: 13px; font-weight: 400; }
+.mi-range { display: flex; align-items: center; gap: 4px; margin: 6px 0; }
+.seg { padding: 3px 10px; font-size: 12px; }
+.seg.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.chart { width: 100%; height: 170px; display: block; }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .line { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.chart .area { fill: var(--accent); opacity: .12; }
+.chart text { fill: var(--muted); font-size: 11px; }
+.chartread { font-size: 12px; color: var(--muted); min-height: 16px; }
+details#edSettings { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
+details#edSettings summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
 .tile .down { color: var(--warn); font-size: 12px; font-weight: 600; }
 .tile .head { display: flex; align-items: flex-start; gap: 8px; }
 .tile .icon { font-size: 20px; line-height: 1; }
@@ -116,7 +130,7 @@ h2.room:first-child { margin-top: 0; }
 .loglist { display: flex; flex-direction: column; font-size: 14px; }
 .loglist .day { font-weight: 600; color: var(--muted); margin: 10px 0 4px; font-size: 13px; }
 .loglist .row { display: flex; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--line); }
-.loglist .t { color: var(--muted); font-variant-numeric: tabular-nums; width: 44px; flex: none; }
+.loglist .t { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 44px; flex: none; white-space: nowrap; }
 .attention { background: var(--card); border: 1px solid var(--warn); border-radius: 12px; padding: 10px 14px;
         margin-bottom: 16px; display: flex; flex-direction: column; gap: 4px; }
 .attention b { color: var(--warn); }
@@ -166,6 +180,11 @@ header label.top { color: #D5DEE8; }
 <div class="overlay" id="entityDlg">
   <div class="panel">
     <h3 id="edTitle"></h3>
+    <div class="mi-now"><span id="edState"></span> <span class="dev" id="edAgo"></span></div>
+    <div class="mi-range"><span class="dev">History</span><span class="spacer"></span>
+      <button class="seg on" id="edR1">24 h</button><button class="seg" id="edR7">7 days</button></div>
+    <div id="edHist" class="dev">Loading…</div>
+    <details id="edSettings"><summary>Settings</summary>
     <label>Name <input type="text" id="edName" maxlength="47"></label>
     <label>Room <select id="edArea"></select></label>
     <label id="edClassWrap">Shows as <select id="edClass"></select></label>
@@ -173,8 +192,7 @@ header label.top { color: #D5DEE8; }
     <div class="sep">Device</div>
     <label>Device name <input type="text" id="edDevName" maxlength="47"></label>
     <label>Device room <select id="edDevArea"></select></label>
-    <div class="sep">Last 24 hours</div>
-    <div id="edHist" class="dev">Loading…</div>
+    </details>
     <table id="edInfo"></table>
     <div class="actions">
       <button id="edCancel">Cancel</button>
@@ -331,6 +349,26 @@ header label.top { color: #D5DEE8; }
 "use strict";
 let devices = [], areas = [], seq = 0, lastEvents = {}, editing = null, busy = false;
 const $ = (id) => document.getElementById(id);
+
+/* "just now", "5 min ago", "3 h ago", "yesterday", "4 days ago" */
+function ago(t) {
+  const s = Math.max(0, Math.floor(Date.now() / 1000) - t);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  const d = Math.floor(s / 86400);
+  return d === 1 ? "yesterday" : `${d} days ago`;
+}
+/* "ago" labels on the tiles, refreshed every half minute */
+let agoEls = [];
+setInterval(() => { for (const x of agoEls) x.textContent = ago(x.t); }, 30000);
+
+function svg(tag, attrs, ...kids) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs || {})) k === "class" ? e.setAttribute("class", v) : k === "text" ? e.textContent = v : e.setAttribute(k, v);
+  for (const k of kids) if (k) e.append(k);
+  return e;
+}
 
 function el(tag, props, ...kids) {
   const e = document.createElement(tag);
@@ -571,6 +609,12 @@ function tile(e, dev) {
     e.hidden ? el("span", { class: "badge", text: "hidden" }) : null));
   if (down) t.append(el("div", { class: "down", text: `Not responding · ${lastHeard(dev)}` }));
   for (const c of controls(e)) t.append(c);
+  if (e.last_changed && e.domain !== "camera") {
+    const a = el("div", { class: "ago", text: ago(e.last_changed), title: `Changed ${whenText(e.last_changed)}` });
+    a.t = e.last_changed;
+    agoEls.push(a);
+    t.append(a);
+  }
   return t;
 }
 
@@ -808,6 +852,7 @@ $("scStart").addEventListener("click", async () => {
 });
 
 function render() {
+  agoEls = [];
   if (busy) return;  /* the user is moving a slider or the setpoint: don't redraw under them */
   renderAttention();
   const showHidden = $("showHidden").checked;
@@ -847,6 +892,17 @@ async function loadDevices() {
   render();
 }
 
+/* as the hub's history counts it: the first state isn't a change, and a dropout (unavailable,
+ * unknown) back to the state from before it keeps that state's time */
+function tookState(e, st) {
+  const gap = (x) => x === undefined || x === "unknown" || x === "unavailable";
+  const now = Math.floor(Date.now() / 1000);
+  if (!gap(e.state)) { e.realState = e.state; e.realT = e.last_changed; }
+  if (e.state === undefined) e.last_changed = undefined;
+  else if (!gap(st) && st === e.realState) e.last_changed = e.realT;
+  else e.last_changed = now;
+}
+
 function findEntity(id) {
   for (const d of devices) for (const e of d.entities) if (e.entity_id === id) return e;
   return null;
@@ -864,7 +920,10 @@ async function poll() {
     for (const c of j.changes || []) {
       if (c.type === "state") {
         const e = findEntity(c.entity_id);
-        if (e) { e.state = c.state; e.attributes = c.attributes; redraw = true; } else reload = true;
+        if (e) {
+          if (e.state !== c.state) tookState(e, c.state);
+          e.state = c.state; e.attributes = c.attributes; redraw = true;
+        } else reload = true;
       } else if (c.type === "event") {
         const now = new Date();
         lastEvents[c.entity_id] = { type: c.event_type, time: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}` };
@@ -905,6 +964,11 @@ function pickNewRoom(sel) {
 function openEntity(e, d) {
   editing = { e, d };
   $("edTitle").textContent = e.name;
+  $("edState").textContent = e.state === undefined ? "" : stateWord(e.entity_id, e.state);
+  $("edAgo").textContent = e.last_changed ? `· changed ${ago(e.last_changed)}` : "";
+  $("edSettings").open = false;
+  histDays = 1;
+  $("edR1").classList.add("on"); $("edR7").classList.remove("on");
   $("edName").value = e.name === e.original_name ? "" : e.name;
   $("edName").setAttribute("placeholder", e.original_name);
   areaOptions($("edArea"), e.own_area || "", d.area ? `Device's room (${d.area})` : "Device's room");
@@ -1360,30 +1424,91 @@ function dayName(t) {
 }
 function onOff(s) { return ["on", "open", "opening", "heat", "cool", "heat_cool", "auto"].includes(s) ? "on" : s === "unavailable" || s === "unknown" ? "na" : "off"; }
 /* entity settings: a bar of the last 24 h (on/off kinds) and the latest changes */
+let histDays = 1;
+for (const [id, days] of [["edR1", 1], ["edR7", 7]]) $(id).addEventListener("click", () => {
+  histDays = days;
+  $("edR1").classList.toggle("on", days === 1); $("edR7").classList.toggle("on", days === 7);
+  if (editing) showHistory(editing.e);
+});
+
+function isNumeric(e, ch) {
+  if (e.domain !== "sensor" && e.domain !== "number") return false;
+  const vals = ch.map((c) => c[1]).concat(e.state !== undefined ? [e.state] : []);
+  return vals.length > 0 && vals.every((v) => v === "unavailable" || v === "unknown" || Number.isFinite(parseFloat(v)));
+}
+function fmtNum(v) { return String(Math.abs(v) >= 100 ? Math.round(v) : Math.abs(v) >= 10 ? +v.toFixed(1) : +v.toFixed(2)); }
+/* "15:42" today, "Sat 15:42" on other days */
+function axisTime(t, days) {
+  if (new Date(t * 1000).toDateString() === new Date().toDateString()) return hhmm(t);
+  return `${new Date(t * 1000).toLocaleDateString(undefined, { weekday: "short" })} ${hhmm(t)}`;
+}
+
+/* a step line of a numeric entity: [[t, value], ...] from `since` to now, values held until the next */
+function lineChart(e, pts, since, now, days) {
+  const W = 600, H = 170, L = 44, R = 8, T = 10, B = 22;
+  let lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]));
+  if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const x = (t) => L + (t - since) * (W - L - R) / (now - since), y = (v) => T + (hi - v) * (H - T - B) / (hi - lo);
+  let d = "";
+  pts.forEach(([t, v], i) => { const px = x(t).toFixed(1), py = y(v).toFixed(1);
+    d += i ? ` H${px} V${py}` : `M${px} ${py}`; });
+  d += ` H${x(now).toFixed(1)}`;
+  const area = `${d} V${H - B} H${x(pts[0][0]).toFixed(1)} Z`;
+  const unit = e.unit ? ` ${e.unit}` : "";
+  const read = el("div", { class: "chartread", text: `Low ${fmtNum(Math.min(...pts.map((p) => p[1])))}${unit} · high ${fmtNum(Math.max(...pts.map((p) => p[1])))}${unit}` });
+  const box = svg("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none" },
+    svg("line", { class: "grid", x1: L, x2: W - R, y1: T, y2: T }),
+    svg("line", { class: "grid", x1: L, x2: W - R, y1: H - B, y2: H - B }),
+    svg("text", { x: 2, y: T + 4, text: fmtNum(hi) }), svg("text", { x: 2, y: H - B, text: fmtNum(lo) }),
+    svg("text", { x: L, y: H - 4, text: axisTime(since, days) }), svg("text", { x: W - R - 26, y: H - 4, text: "now" }),
+    svg("path", { class: "area", d: area }), svg("path", { class: "line", d }));
+  const base = read.textContent;
+  box.addEventListener("mousemove", (ev) => {
+    const r = box.getBoundingClientRect ? box.getBoundingClientRect() : null;
+    if (!r || !r.width) return;
+    const t = since + ((ev.clientX - r.left) * W / r.width - L) * (now - since) / (W - L - R);
+    let v = null;
+    for (const p of pts) if (p[0] <= t) v = p[1];
+    read.textContent = v === null ? base : `${axisTime(Math.floor(t), days)}: ${fmtNum(v)}${unit}`;
+  });
+  box.addEventListener("mouseleave", () => { read.textContent = base; });
+  return [box, read];
+}
+
 async function showHistory(e) {
   const box = $("edHist");
-  const now = Math.floor(Date.now() / 1000), since = now - 86400;
+  box.textContent = "Loading…";
+  const days = histDays, now = Math.floor(Date.now() / 1000), since = now - days * 86400;
   let j;
-  try { j = await api("GET", `/api/hub/history/${encodeURIComponent(e.entity_id)}?since=${since}`); }
+  try { j = await api("GET", `/api/hub/history/${encodeURIComponent(e.entity_id)}?since=${since}&limit=2000`); }
   catch (err) { box.textContent = "No history."; return; }
-  if (!editing || editing.e !== e) return;
+  if (!editing || editing.e !== e || days !== histDays) return;
   const ch = (j.changes || []).filter((c) => c[2] !== "event");
   const out = [];
-  const binary = ["binary_sensor", "switch", "light", "siren", "fan", "cover"].includes(e.domain);
-  if (binary && (ch.length || j.before)) {
+  const binary = ["binary_sensor", "switch", "light", "siren", "fan", "cover", "device_tracker", "lock"].includes(e.domain);
+  if (isNumeric(e, ch) && (ch.length || j.before)) {
+    const pts = [];
+    const b = parseFloat(j.before);
+    if (Number.isFinite(b)) pts.push([since, b]);
+    for (const [t, v] of ch) { const n = parseFloat(v); if (t && Number.isFinite(n)) pts.push([Math.max(t, since), n]); }
+    if (pts.length) out.push(...lineChart(e, pts, since, now, days));
+  } else if (binary && (ch.length || j.before)) {
+    const span = now - since;
     let at = since, st = j.before || "unknown";
     const segs = [];
     for (const [t, s] of ch) { if (!t) continue; /* before the clock was set: no place on the bar */
       if (t > at) segs.push([at, t, st]); at = Math.max(at, t); st = s; }
     segs.push([at, now, st]);
     out.push(el("div", { class: "histbar" }, ...segs.map(([a, b, s]) => el("span", { class: onOff(s),
-      title: `${stateWord(e.entity_id, s)} ${hhmm(a)}–${hhmm(b)}`, style: `width:${((b - a) * 100 / 86400).toFixed(2)}%` }))));
-    out.push(el("div", { class: "histaxis" }, el("span", { text: hhmm(since) }), el("span", { text: "now" })));
+      title: `${stateWord(e.entity_id, s)} ${axisTime(a, days)}–${axisTime(b, days)}`, style: `width:${((b - a) * 100 / span).toFixed(2)}%` }))));
+    out.push(el("div", { class: "histaxis" }, el("span", { text: axisTime(since, days) }), el("span", { text: "now" })));
   }
   const last = (j.changes || []).slice(-10).reverse();
   if (last.length) out.push(el("div", { class: "loglist" }, ...last.map(([t, s, k]) => el("div", { class: "row" },
-    el("span", { class: "t", text: t ? hhmm(t) : "—" }), el("span", { text: k === "event" ? s.replace(/_/g, " ") : stateWord(e.entity_id, s) })))));
-  else out.push(el("span", { text: j.before ? `${stateWord(e.entity_id, j.before)} all day` : "Nothing recorded yet." }));
+    el("span", { class: "t", text: t ? axisTime(t, days) : "—" }),
+    el("span", { text: k === "event" ? s.replace(/_/g, " ") : stateWord(e.entity_id, s) })))));
+  else out.push(el("span", { text: j.before ? `${stateWord(e.entity_id, j.before)} the whole time` : "Nothing recorded yet." }));
   box.replaceChildren(...out);
 }
 

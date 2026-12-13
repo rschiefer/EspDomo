@@ -1042,6 +1042,8 @@ static cJSON *hub_entity_json(const zw_ctrl_t *c, const zw_api_t *api, const hub
     cJSON *attrs = cJSON_CreateObject();
     if (any_state(c, api, e->unique_id, st, sizeof(st), attrs)) cJSON_AddStringToObject(o, "state", st);
     cJSON_AddItemToObject(o, "attributes", attrs);
+    int64_t lc = api && api->history ? hub_history_last_changed(api->history, e->unique_id) : 0;
+    if (lc) cJSON_AddNumberToObject(o, "last_changed", (double)lc);
     return o;
 }
 

@@ -35,6 +35,9 @@ typedef struct hub_history {
     int cap, head, count; /* head: next slot to write */
     char (*ids)[HUB_ID_LEN];
     char (*last)[HUB_HIST_STATE_LEN]; /* last state recorded per id */
+    int64_t *changed;                 /* when it took that state (unix time, 0 = unknown) */
+    char (*real)[HUB_HIST_STATE_LEN]; /* last state other than unavailable/unknown */
+    int64_t *real_t;                  /* when it took that one */
     int nids;
     int unsaved; /* newest records not yet handed out by take_unsaved */
 } hub_history_t;
@@ -46,6 +49,10 @@ void hub_history_free(hub_history_t *h);
 /* A state (recorded only when it differs from the entity's last one) or an event. */
 void hub_history_state(hub_history_t *h, const char *entity_id, const char *state, int64_t t);
 void hub_history_event(hub_history_t *h, const char *entity_id, const char *event_type, int64_t t);
+
+/* When the entity last changed from one state to another (unix time), 0 = not known (only
+ * seen in one state since the hub started, or the change came before the clock was set). */
+int64_t hub_history_last_changed(const hub_history_t *h, const char *entity_id);
 
 /* {"entity_id", "before": state at `since` or null, "changes": [[t, "state"], ...] oldest first}
  * at most limit changes (the newest ones). Events come as [t, "state", "event"]. */
