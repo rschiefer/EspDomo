@@ -13,6 +13,7 @@
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_attr.h"
 #include "esp_spiffs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -141,7 +142,7 @@ typedef struct {
     UBaseType_t num;
     uint32_t run;
 } prev_t;
-static prev_t s_prev[48];
+EXT_RAM_BSS_ATTR static prev_t s_prev[48];
 static int s_prev_n;
 static uint32_t s_prev_total;
 

@@ -236,6 +236,15 @@ header label.top { color: #D5DEE8; }
     <label for="mqttDisc">Home Assistant</label><label><input type="checkbox" id="mqttDisc" checked> publish discovery</label>
   </div>
   <div class="actions"><button class="primary" id="btnMqtt">Save MQTT</button></div>
+  <h4>Tailscale <span class="muted" id="tsState"></span></h4>
+  <p class="muted">Reach this page from anywhere at the hub's tailnet address, without opening router ports.</p>
+  <div class="form">
+    <label for="tsOn">Remote access</label><label><input type="checkbox" id="tsOn"> join my tailnet</label>
+    <label for="tsName">Device name</label><input type="text" id="tsName" placeholder="espdomo" autocomplete="off">
+    <label for="tsKey">Auth key</label><input type="password" id="tsKey" placeholder="optional: tskey-auth-… (empty: log in with a link)" autocomplete="new-password">
+  </div>
+  <p id="tsInfo"></p>
+  <div class="actions"><button class="primary" id="btnTs">Save Tailscale</button><button id="btnTsLogout">Log out</button></div>
   <h4>Time zone <span class="muted" id="timeState"></span></h4>
   <div class="form">
     <label for="tzSel">Zone</label><select id="tzSel"></select>
@@ -696,6 +705,26 @@ function renderSettings() {
   const m = s.mqtt || {};
   $("mqttState").textContent = !m.configured ? "(off)" : m.connected ? `(connected · ${m.published} sent)` :
     m.error ? `(not connected: ${m.error})` : "(not connected)";
+  const ts = s.tailscale || {};
+  $("tsState").textContent = !ts.enabled ? "(off)" :
+    `(${ts.state || "off"}${ts.ip ? " · " + ts.ip : ""}${ts.error ? ": " + ts.error : ""})`;
+  const info = $("tsInfo");
+  info.replaceChildren();
+  if (ts.login_url && /^https:\/\//.test(ts.login_url)) {
+    info.append("Not logged in yet: ");
+    const a = document.createElement("a");
+    a.href = ts.login_url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "log in to Tailscale";
+    info.append(a, " to add the hub to your tailnet (once).");
+  } else if (ts.state === "connected") {
+    const peers = (ts.peers || []).filter(p => p.online);
+    info.textContent = `Open http://${ts.ip}/ from any device on your tailnet.` +
+      (peers.length ? " Online: " + peers.map(p => p.name + (p.direct ? "" : " (relayed)")).join(", ") : "");
+  }
+  if (!renderSettings.tsLoaded && s.tailscale) {
+    renderSettings.tsLoaded = true;
+    $("tsOn").checked = !!ts.enabled; $("tsName").value = ts.name || "";
+    $("tsKey").placeholder = ts.has_key ? "saved (enter a new one to replace it)" : $("tsKey").placeholder;
+  }
   if (!renderSettings.mqttLoaded && s.mqtt) {
     renderSettings.mqttLoaded = true;
     $("mqttUri").value = m.uri || ""; $("mqttUser").value = m.user || "";
@@ -964,6 +993,21 @@ $("btnMqtt").addEventListener("click", async () => {
   if (await action("POST", "/api/system/mqtt", body, body.uri ? "MQTT saved, connecting…" : "MQTT turned off")) {
     $("mqttPass").value = "";
     setTimeout(refreshStatus, 1500);
+  }
+});
+$("btnTs").addEventListener("click", async () => {
+  const body = { enabled: $("tsOn").checked, name: $("tsName").value.trim().toLowerCase() };
+  if ($("tsKey").value.trim()) body.auth_key = $("tsKey").value.trim();
+  if (await action("POST", "/api/system/tailscale", body, body.enabled ? "Tailscale saved, connecting…" : "Tailscale turned off")) {
+    $("tsKey").value = "";
+    setTimeout(refreshStatus, 3000);
+  }
+});
+$("btnTsLogout").addEventListener("click", async () => {
+  if (!confirm("Log the hub out of Tailscale? It forgets its tailnet identity; joining again needs a new login.")) return;
+  if (await action("POST", "/api/system/tailscale", { logout: true }, "Logged out of Tailscale")) {
+    $("tsOn").checked = false;
+    setTimeout(refreshStatus, 3000);
   }
 });
 const TZ_PRESETS = [

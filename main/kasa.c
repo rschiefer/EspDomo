@@ -28,7 +28,7 @@ static const char *TAG = "kasa";
 #define REPLY_MAX 4096
 
 static EXT_RAM_BSS_ATTR kasa_list_t s_list;
-static struct { char id[16]; int64_t polled; } s_poll[KASA_MAX];
+EXT_RAM_BSS_ATTR static struct { char id[16]; int64_t polled; } s_poll[KASA_MAX];
 static SemaphoreHandle_t s_lock;
 static TaskHandle_t s_task;
 

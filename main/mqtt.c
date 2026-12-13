@@ -546,7 +546,8 @@ esp_err_t mqtt_start(void)
     s_ring = xRingbufferCreateWithCaps(RING_SIZE, RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_SPIRAM);
     if (!s_lock || !s_cfg_lock || !s_ring) return ESP_ERR_NO_MEM;
     /* publishing runs mbedtls_ssl_write on this stack for mqtts:// */
-    xTaskCreate(publisher_task, "mqtt_pub", 6144, NULL, 4, NULL);
+    /* stack in PSRAM: this task never writes flash */
+    xTaskCreatePinnedToCoreWithCaps(publisher_task, "mqtt_pub", 6144, NULL, 4, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
     load_cfg(&s_cfg);
     return client_start();
 }

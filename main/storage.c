@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "esp_log.h"
+#include "esp_attr.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 
@@ -115,7 +116,7 @@ typedef struct {
     uint16_t size;
     zw_value_t values[ZW_MAX_VALUES];
 } values_blob_t;
-static values_blob_t s_values; /* driver task only */
+EXT_RAM_BSS_ATTR static values_blob_t s_values; /* driver task only */
 
 void storage_save_values(void *ctx, uint32_t home_id, uint16_t node_id, const zw_value_t *values,
                          uint8_t count)
@@ -145,7 +146,7 @@ typedef struct {
     uint16_t size;
     zw_rule_t rules[ZW_MAX_RULES];
 } rules_blob_t;
-static rules_blob_t s_rules; /* driver task only */
+EXT_RAM_BSS_ATTR static rules_blob_t s_rules; /* driver task only */
 
 /* Open the registry for writing, bound to home_id: a registry of another network is wiped. */
 static esp_err_t open_registry(uint32_t home_id, nvs_handle_t *h)
@@ -219,7 +220,7 @@ void storage_load_nodes(void *ctx, zw_ctrl_t *c, uint32_t home_id)
     int loaded = 0;
     nvs_iterator_t it = NULL;
     esp_err_t err = nvs_entry_find(s_reg_part, NS_REG, NVS_TYPE_BLOB, &it);
-    static node_blob_t blob; /* runs in driver task only */
+    EXT_RAM_BSS_ATTR static node_blob_t blob; /* runs in driver task only */
     while (err == ESP_OK) {
         nvs_entry_info_t info;
         nvs_entry_info(it, &info);
@@ -251,7 +252,7 @@ void storage_save_node(void *ctx, uint32_t home_id, const zw_node_info_t *info)
 {
     nvs_handle_t h;
     if (open_registry(home_id, &h) != ESP_OK) return;
-    static node_blob_t blob;
+    EXT_RAM_BSS_ATTR static node_blob_t blob;
     blob.version = ZW_NODE_INFO_VERSION;
     blob.size = sizeof(blob.info);
     blob.info = *info;

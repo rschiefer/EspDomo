@@ -742,6 +742,34 @@ def main():
     for _ in range(3):
         ctx.eval("0")
     check("SSL_HANDSHAKE" in ctx.eval('document.getElementById("mqttState").textContent'), "mqtt error shown")
+    # Tailscale: a pending login shows the link (https only), a connection shows the address
+    ctx.eval("""__api["/api/status"].system.tailscale = { enabled: true, name: "espdomo", has_key: false,
+      state: "needs login", login_url: "https://login.tailscale.com/a/abc123", peers: [] }; refreshStatus()""")
+    for _ in range(3):
+        ctx.eval("0")
+    links = json.loads(ctx.eval('JSON.stringify(__find(document.getElementById("tsInfo"), (e) => e.tagName === "A").map((e) => e.href))'))
+    check(links == ["https://login.tailscale.com/a/abc123"] and
+          "needs login" in ctx.eval('document.getElementById("tsState").textContent'), f"tailscale login link shown {links}")
+    check(ctx.eval('document.getElementById("tsOn").checked') is True, "tailscale switch loaded")
+    ctx.eval("""__api["/api/status"].system.tailscale.login_url = "javascript:alert(1)"; refreshStatus()""")
+    for _ in range(3):
+        ctx.eval("0")
+    check(ctx.eval('__find(document.getElementById("tsInfo"), (e) => e.tagName === "A").length') == 0, "tailscale non-https link not shown")
+    ctx.eval("""__api["/api/status"].system.tailscale = { enabled: true, name: "espdomo", has_key: true, state: "connected",
+      ip: "100.64.1.2", peers: [{ name: "phone", ip: "100.64.1.3", online: true, direct: false },
+                                { name: "nas", ip: "100.64.1.4", online: false, direct: true }] }; refreshStatus()""")
+    for _ in range(3):
+        ctx.eval("0")
+    info = ctx.eval('document.getElementById("tsInfo").textContent')
+    check("http://100.64.1.2/" in info and "phone (relayed)" in info and "nas" not in info, f"tailscale connected info {info!r}")
+    posts()
+    ctx.eval('document.getElementById("tsName").value = "Hub-1"; document.getElementById("tsKey").value = " tskey-auth-x "; '
+             'document.getElementById("btnTs").click()')
+    for _ in range(3):
+        ctx.eval("0")
+    p = posts()
+    check(p and p[0]["path"] == "/api/system/tailscale" and p[0]["body"] == {"enabled": True, "name": "hub-1", "auth_key": "tskey-auth-x"},
+          f"tailscale save posts settings {p}")
     ctx.eval('__api["/api/backups"].last_error = "saving the automatic backup failed (flash full?)"; refreshSavedBackups()')
     for _ in range(3):
         ctx.eval("0")

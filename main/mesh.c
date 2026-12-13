@@ -75,7 +75,7 @@ static void hex(const uint8_t *d, int n, char *out)
 /* ---- what the task is doing ---- */
 
 /* unprovisioned bulbs heard lately */
-static struct {
+EXT_RAM_BSS_ATTR static struct {
     uint8_t uuid[16];
     esp_ble_mesh_bd_addr_t addr[2]; /* heard as PB-ADV [0], PB-GATT [1] */
     esp_ble_mesh_addr_type_t addr_type[2];
@@ -120,7 +120,7 @@ static struct {
 } s_cfg;
 
 /* reading each bulb */
-static struct {
+EXT_RAM_BSS_ATTR static struct {
     char id[16];
     int64_t next;
     int step;

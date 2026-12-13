@@ -403,7 +403,7 @@ static void hubscan_task(void *arg)
     snprintf(s_res->phase, sizeof(s_res->phase), "done");
     ESP_LOGI(TAG, "done: %d devices, %d networks, %d bluetooth", s_res->n_hosts, s_res->n_aps, s_res->n_ble);
     UNLOCK();
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL); /* the stack is in PSRAM: this task never writes flash */
 }
 
 esp_err_t hubscan_start(bool network, bool wifi, bool bluetooth)
@@ -421,7 +421,8 @@ esp_err_t hubscan_start(bool network, bool wifi, bool bluetooth)
     s_want_net = network;
     s_want_wifi = wifi;
     s_want_ble = bluetooth;
-    if (xTaskCreate(hubscan_task, "scan", 6144, NULL, 3, NULL) != pdPASS) {
+    if (xTaskCreatePinnedToCoreWithCaps(hubscan_task, "scan", 6144, NULL, 3, NULL, tskNO_AFFINITY,
+                                        MALLOC_CAP_SPIRAM) != pdPASS) {
         LOCK();
         s_res->running = false;
         UNLOCK();

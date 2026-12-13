@@ -8,6 +8,7 @@
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_attr.h"
 #include "lwip/sockets.h"
 #include <time.h>
 #include "esp_ota_ops.h"
@@ -322,7 +323,7 @@ typedef struct {
     int64_t first, seen;
 } probe_t;
 #define PROBE_SLOTS 16
-static probe_t s_probes[PROBE_SLOTS];
+EXT_RAM_BSS_ATTR static probe_t s_probes[PROBE_SLOTS];
 static portMUX_TYPE s_probe_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static void peer_ip(httpd_req_t *req, char *out, size_t len)
@@ -381,7 +382,7 @@ static esp_err_t not_found(httpd_req_t *req, httpd_err_code_t code)
 /* {"probes":[{ip,user_agent,first_path,last_path,count,first,seen}]} most recent first */
 static char *probes_json(void)
 {
-    static probe_t copy[PROBE_SLOTS];
+    EXT_RAM_BSS_ATTR static probe_t copy[PROBE_SLOTS];
     portENTER_CRITICAL(&s_probe_mux);
     memcpy(copy, s_probes, sizeof(copy));
     portEXIT_CRITICAL(&s_probe_mux);

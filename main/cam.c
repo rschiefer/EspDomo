@@ -41,7 +41,7 @@ typedef struct {
 } slot_t;
 
 static EXT_RAM_BSS_ATTR cam_list_t s_cams;
-static slot_t s_slots[CAM_MAX];
+EXT_RAM_BSS_ATTR static slot_t s_slots[CAM_MAX];
 static SemaphoreHandle_t s_lock;
 static TaskHandle_t s_task;
 

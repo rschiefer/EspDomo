@@ -20,6 +20,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "mqtt.h"
+#include "tailscale.h"
 #include "clock.h"
 #include "diag.h"
 #include "backup.h"
@@ -70,6 +71,7 @@ static void sys_status(void *ctx, cJSON *o)
     cJSON *w = cJSON_AddObjectToObject(o, "wifi");
     wifi_status_json(w);
     mqtt_status_json(cJSON_AddObjectToObject(o, "mqtt"));
+    tailscale_status_json(cJSON_AddObjectToObject(o, "tailscale"));
     clock_status_json(cJSON_AddObjectToObject(o, "time"));
 }
 
@@ -125,6 +127,17 @@ static int sys_request(void *ctx, const char *method, const char *path, cJSON *b
         }
         return err == ESP_OK ? json_reply(out, 200, "{\"result\":\"ok\"}")
                              : json_reply(out, 500, "{\"error\":\"out of memory\"}");
+    }
+    if (!strcmp(path, "/api/system/tailscale") && post) {
+        const char *why = tailscale_configure(body);
+        if (why) {
+            cJSON *e = cJSON_CreateObject();
+            cJSON_AddStringToObject(e, "error", why);
+            *out = cJSON_PrintUnformatted(e);
+            cJSON_Delete(e);
+            return 400;
+        }
+        return json_reply(out, 200, "{\"result\":\"ok\"}");
     }
     if (!strcmp(path, "/api/system/time") && post) {
         cJSON *tz = cJSON_GetObjectItem(body, "tz"), *epoch = cJSON_GetObjectItem(body, "epoch");
@@ -240,6 +253,7 @@ void app_main(void)
         if (kasa_start() != ESP_OK) ESP_LOGE(TAG, "plugs failed to start");
         if (presence_start() != ESP_OK) ESP_LOGE(TAG, "presence failed to start");
         if (mesh_start() != ESP_OK) ESP_LOGE(TAG, "mesh lights failed to start");
+        if (tailscale_start() != ESP_OK) ESP_LOGE(TAG, "tailscale failed to start");
         err = web_start();
         if (err != ESP_OK) ESP_LOGE(TAG, "web server failed: %s", esp_err_to_name(err));
         web_ok = err == ESP_OK;

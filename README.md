@@ -715,6 +715,31 @@ When a device is removed (excluded, removed as failed), its entities are
 removed from Home Assistant too. This only happens if MQTT is connected at
 the time.
 
+### Tailscale remote access (Z-Wave → Settings → Tailscale)
+
+The hub can join your [Tailscale](https://tailscale.com) tailnet, so its web
+page and API are reachable at its tailnet address (`http://100.x.y.z/`) from
+your phone or laptop anywhere, without opening ports on your router. It uses
+[MicroLink](https://github.com/CamM2325/microlink), a Tailscale-compatible
+WireGuard client for the ESP32.
+
+1. Tick **join my tailnet** and save. Without an auth key, the section shows a
+   **log in to Tailscale** link: open it and approve the hub. This is needed
+   once; the hub keeps its keys.
+   Or paste an auth key (`tskey-auth-…`, from the Tailscale admin console →
+   Settings → Keys) before saving.
+2. Once connected, the section shows the hub's address and which of your
+   devices are online ("relayed" means traffic goes through Tailscale's relay
+   servers rather than directly; it works, just slower).
+
+**Log out** makes the hub forget its tailnet identity (remove the old machine in
+the admin console). The web password still applies over the tailnet. Your
+tailnet's access rules decide which devices may connect.
+
+Memory: MicroLink's tasks keep their stacks in PSRAM, except the one that
+writes flash, so running it costs about 18 KB of internal RAM
+(`components/microlink/ESPDOMO.md` lists the changes made to it).
+
 ### 6. Serial console
 
 Type `help` at the `zwave>` prompt for the full list. Useful commands:
@@ -776,6 +801,9 @@ POST /api/rules                       {"name","trigger":{"node","ep","cc","prop"
                                        (prop2: e.g. the meter scale; left out = any; for_s up to 604800)
                                        409 until the stick has reported its Home ID (rules are saved per network)
 POST /api/rules/{id}/run|enable|disable|delete
+POST /api/system/tailscale           {"enabled":true,"name":"espdomo","auth_key":"tskey-auth-..."} or {"logout":true}
+                                       status: /api/status → system.tailscale {enabled,name,has_key,state,ip,
+                                       peers:[{name,ip,online,direct}],login_url?,error?}
 POST /api/system/reboot|wifi|password POST /api/system/ota (raw .bin body)
                                       (reboot and wifi: 409 while a controller backup/restore runs)
 ```
@@ -921,6 +949,10 @@ It builds on, without including their source in this repository:
   the IDF component manager at build time.
 - Apache NimBLE (Apache-2.0), the Bluetooth stack inside ESP-IDF, for the scan.
 
+It includes, in `components/microlink`, [MicroLink](https://github.com/CamM2325/microlink)
+(MIT) with its bundled [wireguard-lwip](https://github.com/smartalock/wireguard-lwip)
+(BSD-3-Clause), with small memory changes listed in `components/microlink/ESPDOMO.md`.
+
 The wordmark in the logo files is IBM Plex Sans (SIL Open Font License 1.1),
 converted to outlines; no font files are included.
 
@@ -928,7 +960,7 @@ converted to outlines; no font files are included.
 registry (manufacturer prefixes of hardware addresses), keeping only makers of
 home devices.
 
-All code here was written for this project. [Z-Wave JS](https://github.com/zwave-js/zwave-js)
+Apart from `components/microlink`, all code here was written for this project. [Z-Wave JS](https://github.com/zwave-js/zwave-js)
 (MIT) and the public Z-Wave specifications were used as behavioural references
 only; no Silicon Labs SDK code (MSLA) is included.
 
