@@ -8,3 +8,7 @@ test/host/build/
 test/ui/build/
 __pycache__/
 *.pyc
+
+# crash dumps from test runs
+core
+core.[0-9]*
