@@ -260,6 +260,11 @@ void wifi_status_line(char *buf, size_t len)
     }
 }
 
+bool wifi_connected(void)
+{
+    return s_connected;
+}
+
 bool wifi_setup_ap_on(void) { return s_ap_on; }
 
 esp_err_t wifi_home_credentials(char *ssid, size_t ssid_len, char *pass, size_t pass_len)

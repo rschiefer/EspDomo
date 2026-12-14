@@ -20,6 +20,8 @@ esp_err_t wifi_start(void);
 esp_err_t wifi_set_credentials(const char *ssid, const char *password);
 esp_err_t wifi_forget(void);
 void wifi_status_json(struct cJSON *obj);
+/* Connected to the home network (with an address). */
+bool wifi_connected(void);
 /* The setup access point is up (no working WiFi yet). */
 bool wifi_setup_ap_on(void);
 /* The home network's name and password (for handing to a device). ESP_ERR_NOT_FOUND = none. */

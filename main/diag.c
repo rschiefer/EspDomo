@@ -15,6 +15,7 @@
 #include "esp_log.h"
 #include "esp_attr.h"
 #include "esp_spiffs.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs.h"
@@ -29,6 +30,25 @@ typedef struct {
 } log_line_t;
 
 static log_line_t *s_ring;     /* PSRAM */
+
+/* The end of the log in RTC memory: it survives a crash, a watchdog and a restart (not a power
+ * cut), and the next boot's log starts with it. */
+#define TAIL_SIZE  3072
+#define TAIL_MAGIC 0x45444c47u
+typedef struct {
+    uint32_t magic, pos, len;
+    char data[TAIL_SIZE];
+} tail_t;
+static RTC_NOINIT_ATTR tail_t s_tail;
+
+static void tail_put(const char *p, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        s_tail.data[s_tail.pos] = p[i];
+        s_tail.pos = (s_tail.pos + 1) % TAIL_SIZE;
+    }
+    s_tail.len = s_tail.len + n > TAIL_SIZE ? TAIL_SIZE : s_tail.len + (uint32_t)n;
+}
 static uint32_t s_seq;         /* seq of the newest line; line i is in s_ring[(seq) % LOG_LINES] */
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static vprintf_like_t s_orig;
@@ -72,15 +92,85 @@ static int log_hook(const char *fmt, va_list ap)
             l->seq = seq;
             l->time = now > 1700000000 ? (uint32_t)now : 0;
             memcpy(l->text, clean, n + 1);
+            tail_put(clean, n);
+            tail_put("\n", 1);
             portEXIT_CRITICAL_SAFE(&s_mux);
         }
     }
     return s_orig ? s_orig(fmt, ap) : vprintf(fmt, ap);
 }
 
+/* a line into the ring without logging it (no time: from before the clock was set) */
+static void ring_add(const char *text, size_t n)
+{
+    if (!s_ring) return;
+    if (n >= LOG_LEN) n = LOG_LEN - 1;
+    uint32_t seq = ++s_seq;
+    log_line_t *l = &s_ring[seq % LOG_LINES];
+    l->seq = seq;
+    l->time = 0;
+    memcpy(l->text, text, n);
+    l->text[n] = 0;
+}
+
+/* the previous boot's last lines, then a marker for this boot */
+static void tail_restore(void)
+{
+    bool ok = s_tail.magic == TAIL_MAGIC && s_tail.len <= TAIL_SIZE && s_tail.pos < TAIL_SIZE && s_tail.len &&
+              esp_reset_reason() != ESP_RST_POWERON;
+    if (ok) {
+        char *buf = malloc(TAIL_SIZE + 1);
+        if (buf) {
+            uint32_t start = s_tail.len < TAIL_SIZE ? 0 : s_tail.pos;
+            for (uint32_t i = 0; i < s_tail.len; i++) {
+                char ch = s_tail.data[(start + i) % TAIL_SIZE];
+                buf[i] = (ch == '\n' || (ch >= 0x20 && ch < 0x7f)) ? ch : '?';
+            }
+            buf[s_tail.len] = 0;
+            char *p = buf;
+            if (s_tail.len == TAIL_SIZE) { /* the first line is cut: skip it */
+                char *nl = strchr(p, '\n');
+                p = nl ? nl + 1 : p + s_tail.len;
+            }
+            const char *hdr = "==== the end of the previous boot's log ====";
+            ring_add(hdr, strlen(hdr));
+            while (*p) {
+                size_t n = strcspn(p, "\n");
+                if (n) ring_add(p, n);
+                p += n;
+                if (*p) p++;
+            }
+            free(buf);
+        }
+    }
+    char hdr[64];
+    snprintf(hdr, sizeof(hdr), "==== boot (reset: %s) ====", diag_reset_reason());
+    ring_add(hdr, strlen(hdr));
+    s_tail.magic = TAIL_MAGIC;
+    s_tail.pos = s_tail.len = 0;
+}
+
+const char *diag_reset_reason(void)
+{
+    switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power-on";
+    case ESP_RST_SW: return "software";
+    case ESP_RST_PANIC: return "panic (crash)";
+    case ESP_RST_INT_WDT: return "interrupt watchdog";
+    case ESP_RST_TASK_WDT: return "task watchdog";
+    case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_USB: return "usb";
+    case ESP_RST_EXT: return "external";
+    case ESP_RST_DEEPSLEEP: return "deep sleep";
+    default: return "other";
+    }
+}
+
 void diag_init(void)
 {
     s_ring = heap_caps_calloc(LOG_LINES, sizeof(log_line_t), MALLOC_CAP_SPIRAM);
+    tail_restore();
     s_orig = esp_log_set_vprintf(log_hook);
     /* noise that would push the useful lines out: probes for URLs the hub doesn't have (other
      * devices' web pages), Bluetooth advertising chatter */

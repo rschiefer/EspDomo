@@ -15,6 +15,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -38,6 +39,7 @@
 #include "hub_provider.h"
 
 static const char *TAG = "espdomo";
+static uint32_t s_boot_id; /* random, new each boot: tells a client the hub restarted */
 
 static const char *reset_reason_str(esp_reset_reason_t r)
 {
@@ -68,6 +70,17 @@ static void sys_status(void *ctx, cJSON *o)
     cJSON_AddStringToObject(o, "reset_reason", reset_reason_str(esp_reset_reason()));
     const esp_partition_t *run = esp_ota_get_running_partition();
     if (run) cJSON_AddStringToObject(o, "partition", run->label);
+    /* for tools/remote.py: which build runs (the start of its ELF's SHA-256, as the build
+     * archive names it), whether it was confirmed after an update, and a number new each boot */
+    char sha[17], bid[9];
+    for (int i = 0; i < 8; i++) snprintf(sha + 2 * i, 3, "%02x", app->app_elf_sha256[i]);
+    cJSON_AddStringToObject(o, "elf_sha", sha);
+    snprintf(bid, sizeof(bid), "%08lx", (unsigned long)s_boot_id);
+    cJSON_AddStringToObject(o, "boot_id", bid);
+    esp_ota_img_states_t ost;
+    cJSON_AddStringToObject(o, "ota_state", !run || esp_ota_get_state_partition(run, &ost) != ESP_OK ? "flashed"
+                                            : ost == ESP_OTA_IMG_PENDING_VERIFY ? "pending"
+                                            : ost == ESP_OTA_IMG_VALID ? "valid" : "other");
     cJSON_AddBoolToObject(o, "stick_connected", zw_driver_connected());
     cJSON_AddNumberToObject(o, "usb_rx_dropped", zw_driver_rx_dropped());
     cJSON *w = cJSON_AddObjectToObject(o, "wifi");
@@ -178,15 +191,35 @@ static int sys_request(void *ctx, const char *method, const char *path, cJSON *b
 
 #define OTA_CONFIRM_S 60
 
-/* A new OTA image is kept only once it has run for a while with the web UI up (so a fixed
- * image can still be uploaded): a crash before then (stick connecting, nodes restored, first
- * requests) reboots into the previous image. */
+/* A new OTA image is kept only once it has been healthy (on the home network, web UI up) for
+ * OTA_CONFIRM_S in a row, so a fixed image can still be uploaded to it. A crash before then
+ * (stick connecting, nodes restored, first requests) reboots into the previous image, and so
+ * does an image that isn't healthy within OTA_GIVE_UP_S. */
+#define OTA_CONFIRM_S 60
+#define OTA_GIVE_UP_S 600
 static void ota_confirm_task(void *arg)
 {
-    vTaskDelay(pdMS_TO_TICKS(OTA_CONFIRM_S * 1000));
-    esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
-    if (err == ESP_OK) ESP_LOGI(TAG, "new firmware confirmed after %d s", OTA_CONFIRM_S);
-    else ESP_LOGE(TAG, "could not confirm the new firmware: %s", esp_err_to_name(err));
+    int ok_for = 0;
+    for (int t = 0; t < OTA_GIVE_UP_S; t++) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        const esp_partition_t *run = esp_ota_get_running_partition();
+        esp_ota_img_states_t st;
+        if (!run || esp_ota_get_state_partition(run, &st) != ESP_OK || st != ESP_OTA_IMG_PENDING_VERIFY) {
+            vTaskDelete(NULL); /* confirmed meanwhile (another upload, a reboot asked for) */
+            return;
+        }
+        ok_for = wifi_connected() ? ok_for + 1 : 0;
+        if (ok_for >= OTA_CONFIRM_S) {
+            esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+            if (err == ESP_OK) ESP_LOGW(TAG, "new firmware confirmed: healthy for %d s", OTA_CONFIRM_S);
+            else ESP_LOGE(TAG, "could not confirm the new firmware: %s", esp_err_to_name(err));
+            vTaskDelete(NULL);
+            return;
+        }
+    }
+    ESP_LOGE(TAG, "new firmware not on the network after %d s: going back to the previous one", OTA_GIVE_UP_S);
+    vTaskDelay(pdMS_TO_TICKS(500));
+    esp_ota_mark_app_invalid_rollback_and_reboot();
     vTaskDelete(NULL);
 }
 
@@ -199,7 +232,7 @@ static void ota_confirm_later(bool web_ok)
         ESP_LOGE(TAG, "new firmware: web server down, not confirming it (the next reboot rolls back)");
         return;
     }
-    ESP_LOGW(TAG, "new firmware: confirming it after %d s of normal running", OTA_CONFIRM_S);
+    ESP_LOGW(TAG, "new firmware: confirming it once it has been on the network for %d s", OTA_CONFIRM_S);
     if (xTaskCreate(ota_confirm_task, "ota_ok", 3072, NULL, 2, NULL) != pdPASS) {
         esp_ota_mark_app_valid_cancel_rollback(); /* can't wait: keep it rather than roll back a good image */
     }
@@ -214,6 +247,7 @@ void app_main(void)
     cJSON_Hooks json_hooks = {.malloc_fn = json_malloc, .free_fn = free};
     cJSON_InitHooks(&json_hooks);
     diag_init(); /* log lines from here on are kept for the System page */
+    s_boot_id = esp_random();
     const esp_app_desc_t *app = esp_app_get_description();
     ESP_LOGI(TAG, "EspDomo %s (%s %s), reset: %s", app->version, app->date, app->time,
              reset_reason_str(esp_reset_reason()));

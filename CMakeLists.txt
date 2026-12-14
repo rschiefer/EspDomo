@@ -36,3 +36,10 @@ if("bt" IN_LIST _bt_comps)
     list(APPEND _bt_srcs "${_pv_dst}")
     set_property(TARGET ${_bt_lib} PROPERTY SOURCES ${_bt_srcs})
 endif()
+
+# Keep every build's ELF as elf-archive/<start of its SHA-256>.elf: the hub reports that SHA for
+# its running build and for a crash, so tools/remote.py crash can name the functions later.
+idf_build_get_property(_py PYTHON)
+add_custom_command(TARGET ${CMAKE_PROJECT_NAME}.elf POST_BUILD
+    COMMAND ${_py} ${CMAKE_SOURCE_DIR}/tools/remote.py archive --quiet --elf $<TARGET_FILE:${CMAKE_PROJECT_NAME}.elf>
+    VERBATIM)

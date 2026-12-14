@@ -12,6 +12,10 @@
 #include "lwip/sockets.h"
 #include <time.h>
 #include "esp_ota_ops.h"
+#include "camsetup.h"
+#include "esp_timer.h"
+#include "esp_app_desc.h"
+#include "esp_image_format.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -827,51 +831,92 @@ static void restart_task(void *arg)
     esp_restart();
 }
 
+/* Checks the start of an uploaded image: an app for this chip, from this project (not a
+ * firmware for another board, or the .elf). NULL = fine. */
+static const char *check_image(const uint8_t *p, size_t n)
+{
+    const size_t desc_ofs = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
+    if (n < desc_ofs + sizeof(esp_app_desc_t)) return "image too small";
+    const esp_image_header_t *ih = (const esp_image_header_t *)p;
+    if (ih->magic != ESP_IMAGE_HEADER_MAGIC) return "not a firmware image (use espdomo.bin, not the .elf)";
+    if (ih->chip_id != CONFIG_IDF_FIRMWARE_CHIP_ID) return "this image is for another kind of chip";
+    const esp_app_desc_t *d = (const esp_app_desc_t *)(p + desc_ofs);
+    if (d->magic_word != ESP_APP_DESC_MAGIC_WORD) return "the image has no app description";
+    if (strncmp(d->project_name, esp_app_get_description()->project_name, sizeof(d->project_name)))
+        return "this image is another project's firmware";
+    return NULL;
+}
+
 /* POST raw firmware image (application/octet-stream) */
 static esp_err_t ota_handler(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
     if (!post_type_ok(req, "application/octet-stream")) return ESP_OK;
+    if (camsetup_busy()) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "a camera is being set up: update when it is done");
+        return ESP_OK;
+    }
     /* still on probation after the last update (main.c), yet its web UI works well enough to
      * upload another image: keep it, or esp_ota_begin refuses */
     ota_confirm_if_pending();
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
-    if (!part || req->content_len <= 0 || req->content_len > (int)part->size) {
+    if (!part || req->content_len < 4096 || req->content_len > part->size) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad image size");
         return ESP_OK;
     }
-    esp_ota_handle_t ota;
-    esp_err_t err = esp_ota_begin(part, req->content_len, &ota);
-    if (err != ESP_OK) {
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
-        return ESP_OK;
-    }
-    ESP_LOGI(TAG, "OTA: receiving %d bytes into %s", req->content_len, part->label);
     char *buf = malloc(4096);
-    if (!buf) err = ESP_ERR_NO_MEM;
-    int remaining = req->content_len;
-    int timeouts = 0;
-    while (remaining > 0 && err == ESP_OK) {
-        int r = httpd_req_recv(req, buf, remaining < 4096 ? remaining : 4096);
-        if (r == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 5) continue;
-        if (r <= 0) {
-            err = r == HTTPD_SOCK_ERR_TIMEOUT ? ESP_ERR_TIMEOUT : ESP_FAIL;
-            break;
+    if (!buf) return httpd_resp_send_500(req);
+    ESP_LOGI(TAG, "OTA: receiving %d bytes into %s", req->content_len, part->label);
+    int64_t t0 = esp_timer_get_time();
+    esp_ota_handle_t ota = 0;
+    const char *bad = NULL;
+    esp_err_t err = ESP_OK;
+    size_t done = 0, total = req->content_len;
+    int timeouts = 0, last_pct = -1;
+    while (done < total && err == ESP_OK && !bad) {
+        /* the first 4 KB whole, to check it before erasing anything */
+        size_t want = total - done < 4096 ? total - done : 4096, got = 0;
+        while (got < want && err == ESP_OK) {
+            int r = httpd_req_recv(req, buf + got, want - got);
+            /* up to a minute without data: the link is slow while Bluetooth shares the radio */
+            if (r == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 12) continue;
+            if (r <= 0) err = r == HTTPD_SOCK_ERR_TIMEOUT ? ESP_ERR_TIMEOUT : ESP_FAIL;
+            else got += (size_t)r, timeouts = 0;
+            if (done > 0) break; /* after the first block: write what came */
         }
-        timeouts = 0;
-        err = esp_ota_write(ota, buf, (size_t)r);
-        remaining -= r;
+        if (err != ESP_OK) break;
+        if (done == 0) {
+            if ((bad = check_image((const uint8_t *)buf, got))) break;
+            /* erased as it is written, not all up front (that stalls the web server for seconds) */
+            err = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &ota);
+            if (err != ESP_OK) break;
+        }
+        err = esp_ota_write(ota, buf, got);
+        done += got;
+        int pct = (int)(done * 4 / total) * 25;
+        if (pct != last_pct) {
+            last_pct = pct;
+            ESP_LOGI(TAG, "OTA: %d%%", pct);
+        }
     }
     free(buf);
-    if (err == ESP_OK) err = esp_ota_end(ota);
-    else esp_ota_abort(ota);
-    if (err == ESP_OK) err = esp_ota_set_boot_partition(part);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "OTA failed: %s", esp_err_to_name(err));
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
+    if (bad || err != ESP_OK) {
+        if (ota) esp_ota_abort(ota);
+        const char *msg = bad ? bad : esp_err_to_name(err);
+        ESP_LOGE(TAG, "OTA refused or failed: %s", msg);
+        httpd_resp_send_err(req, bad ? HTTPD_400_BAD_REQUEST : HTTPD_500_INTERNAL_SERVER_ERROR, msg);
         return ESP_OK;
     }
-    ESP_LOGI(TAG, "OTA complete, rebooting into %s", part->label);
+    err = esp_ota_end(ota);
+    if (err == ESP_OK) err = esp_ota_set_boot_partition(part);
+    if (err != ESP_OK) {
+        const char *msg = err == ESP_ERR_OTA_VALIDATE_FAILED ? "the image is damaged (check failed)" : esp_err_to_name(err);
+        ESP_LOGE(TAG, "OTA failed: %s", msg);
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, msg);
+        return ESP_OK;
+    }
+    ESP_LOGW(TAG, "OTA: %u bytes into %s in %.1f s, rebooting", (unsigned)total, part->label,
+             (esp_timer_get_time() - t0) / 1e6);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_sendstr(req, "{\"result\":\"ok\",\"rebooting\":true}");
     xTaskCreate(restart_task, "restart", 4096, NULL, 5, NULL);

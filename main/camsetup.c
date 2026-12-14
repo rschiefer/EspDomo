@@ -463,6 +463,11 @@ static bool busy(void)
     return s.state != ST_IDLE && s.state != ST_DONE && s.state != ST_FAILED;
 }
 
+bool camsetup_busy(void)
+{
+    return busy();
+}
+
 static int reply(char **out, int code, cJSON *o)
 {
     *out = cJSON_PrintUnformatted(o);

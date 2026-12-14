@@ -11,6 +11,8 @@
 
 /* Call early: from then on log lines are kept. */
 void diag_init(void);
+/* why the chip last restarted, in words */
+const char *diag_reset_reason(void);
 
 /* /api/diag/...: GET log?since=N | health | coredump; POST coredump/erase. Returns the HTTP
  * status; *out is malloc'd JSON. */

@@ -12,3 +12,6 @@ __pycache__/
 # crash dumps from test runs
 core
 core.[0-9]*
+
+# every build's ELF, by the start of its SHA-256 (tools/remote.py archive / crash)
+elf-archive/

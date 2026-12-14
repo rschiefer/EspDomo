@@ -8,4 +8,8 @@
  */
 #pragma once
 
+#include <stdbool.h>
+
+/* a camera is being set up (the hotspot is open) */
+bool camsetup_busy(void);
 int camsetup_api(const char *method, const char *rest, const char *body, char **out);

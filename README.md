@@ -1010,11 +1010,45 @@ open in your browser from sending commands to the device.
 Thermostat setpoints are set in tenths (`705` = 70.5). The device's own
 unit (°C or °F) is kept.
 
-Firmware update from the PC:
+Firmware update from the PC: `tools/remote.py upload` (below), or
 `curl -H 'Content-Type: application/octet-stream' --data-binary @build/espdomo.bin http://espdomo.local/api/system/ota`.
-A new image is kept once it has run for a minute with the web UI up. If it
-crashes or reboots before then, the previous firmware comes back
+The hub refuses an image for another chip or another project, and refuses
+updates while a camera is being set up. A new image is kept once it has been
+on the home network for a minute in a row. If it crashes or reboots before then,
+or isn't on the network within 10 minutes, the previous firmware comes back
 automatically.
+
+### Remote debugging and updates (`tools/remote.py`)
+
+Everything over the network (home Wi-Fi or Tailscale), no USB cable:
+
+```
+tools/remote.py info                 firmware, build, uptime, last reset, memory, update state
+tools/remote.py log [-f]             the hub's log; -f follows it (and notices a restart)
+tools/remote.py upload [image.bin]   update (default build/espdomo.bin), then check the hub
+                                     restarted into that build and confirmed it
+tools/remote.py crash [--full] [--erase]
+                                     the last crash's backtrace with function names
+tools/remote.py reboot
+```
+
+The hub is `espdomo.local`, or `--host` / `$ESPDOMO_HOST` (a Tailscale address
+works); a web password goes in `$ESPDOMO_PASSWORD`. `upload` won't send while
+the hub is busy (Z-Wave inclusion, a stick backup, a camera setup) unless
+`--force`.
+
+- **Which build runs**: `/api/status` reports `elf_sha` (the start of the
+  build's ELF SHA-256), `boot_id` (new each boot) and `ota_state` (`pending`
+  until the new image confirms itself, then `valid`).
+- **Every build's ELF is kept** as `elf-archive/<elf_sha>.elf` (a post-build
+  step in `CMakeLists.txt`), so a crash report from any earlier build can still
+  be decoded: `crash` finds the ELF by the crashed build's SHA and names each
+  backtrace address with addr2line; `--full` decodes the whole core dump with
+  `esp_coredump`.
+- **The log survives a restart**: its last 3 KB are kept in RTC memory (kept
+  through a crash, a watchdog or a restart, not a power cut), and the next
+  boot's log starts with "the end of the previous boot's log". So after a crash
+  `log` shows what led up to it.
 
 ## Architecture
 
