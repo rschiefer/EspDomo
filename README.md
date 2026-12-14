@@ -11,6 +11,11 @@ take several radios. Today: Z-Wave through a USB stick, IP cameras, TP-Link
 Kasa Wi-Fi plugs, Tasmota and Shelly Wi-Fi switches, Bluetooth Mesh lights and
 phone presence (home / away).
 
+Live demo and overview: [espdomo.com](https://espdomo.com), where the
+simulator runs in your browser.
+
+[![GitHub stars](https://img.shields.io/github/stars/rschiefer/EspDomo?style=social)](https://github.com/rschiefer/EspDomo)
+
 Standalone Z-Wave smart-home controller: ESP32-S3-DevKitC-1 acting as USB host
 for a Zooz ZST39 (800-series Z-Wave LR stick in Serial API mode). The stick
 handles radio/MAC/routing; this firmware implements the host side — everything
@@ -99,9 +104,10 @@ Working today (v0.3.0), verified on the real ZST39 unless noted:
   server, password check and OTA were verified on the board over loopback
   (`selftest`, `selftest-ota`).
 
-Inclusion, device control and the interview have been tested against
-simulated devices in the host test suite only. When this was written, no
-real Z-Wave device had been paired.
+Inclusion, device control and the interview are covered by simulated
+devices in the host test suite. On real hardware, the stick link is verified
+on the ZST39, and three Z-Wave door sensors and a Z-Wave siren are paired
+and running, with a simple automation tested end to end (December 2026).
 
 Not done yet: S0/S2 security (devices are included without encryption),
 SmartStart and Long Range inclusion, NVM conversion between firmware versions.
