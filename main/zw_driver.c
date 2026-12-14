@@ -36,6 +36,7 @@
 #include "storage.h"
 #include "usb/cdc_acm_host.h"
 #include "usb/usb_host.h"
+#include "soc/usb_dwc_struct.h"
 
 static const char *TAG = "zw";
 
@@ -591,8 +592,15 @@ static void usb_task(void *arg)
                 uint8_t addrs[8];
                 int n = 0;
                 usb_host_device_addr_list_fill(sizeof(addrs), addrs, &n);
-                ESP_LOGW(TAG, "no Z-Wave stick after %lu s (USB devices seen: %d): switching the USB port off and on",
-                         (unsigned long)((xTaskGetTickCount() - waiting_since) * portTICK_PERIOD_MS / 1000), n);
+                /* the port's wires, as the S3 sees them: a powered hub or stick holds D+ high (idle);
+                 * both low means nothing is electrically there (no power, loose cable or adapter) */
+                usb_dwc_hprt_reg_t h = {.val = USB_DWC.hprt_reg.val};
+                int dp = h.prtlnsts & 1, dm = (h.prtlnsts >> 1) & 1;
+                ESP_LOGW(TAG, "no Z-Wave stick after %lu s (USB devices seen: %d; wires D+=%d D-=%d: %s): "
+                         "switching the USB port off and on",
+                         (unsigned long)((xTaskGetTickCount() - waiting_since) * portTICK_PERIOD_MS / 1000), n, dp, dm,
+                         !dp && !dm ? "nothing attached electrically - check the USB hub's power and cable"
+                                    : "something is attached but not answering");
                 esp_err_t e = usb_host_lib_set_root_port_power(false);
                 if (e != ESP_OK) ESP_LOGW(TAG, "USB port off: %s", esp_err_to_name(e));
                 vTaskDelay(pdMS_TO_TICKS(1000));
@@ -619,6 +627,15 @@ static void usb_task(void *arg)
         msg_t d = {.type = MSG_DISCONNECTED};
         send_sync(&d); /* driver stops using dev before we close it */
         cdc_acm_host_close(dev);
+        if (!(bits & USB_EVT_REOPEN)) {
+            /* gone by itself: say whether the whole USB hub went with it, for the next time this happens */
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            uint8_t addrs[8];
+            int n = 0;
+            usb_host_device_addr_list_fill(sizeof(addrs), addrs, &n);
+            ESP_LOGW(TAG, "stick gone at uptime %llu s; USB devices still seen: %d (0 = the USB hub went too)",
+                     (unsigned long long)(esp_timer_get_time() / 1000000), n);
+        }
         if (bits & USB_EVT_REOPEN) vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
