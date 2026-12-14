@@ -242,6 +242,12 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
 @media(max-width:520px){.verified-facts{grid-template-columns:1fr}}
 .verified-facts div{font-size:13.5px;line-height:1.45;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
 .verified-facts strong{color:var(--ink);font-weight:600}
+.parts-cost{margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.parts-cost h3{margin:0 0 6px;font-size:16px;letter-spacing:-.01em}
+.parts-cost p{margin:0 0 10px;color:var(--muted);font-size:15px}
+.parts-cost ul{margin:0;padding-left:18px;color:var(--muted);font-size:15px;line-height:1.55}
+.parts-cost li{margin:5px 0}
+.parts-cost li strong{color:var(--ink)}
 .faq-list{display:grid;gap:0;max-width:820px}
 .faq-item{padding:16px 0;border-top:1px solid var(--line)}
 .faq-item h3{margin:0 0 6px;font-size:16.5px;letter-spacing:-.01em}
@@ -413,6 +419,15 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
         <div><strong>History:</strong> about 30,000 state changes kept on the hub, surviving restarts</div>
         <div><strong>Signal map:</strong> every device rated Strong, OK, or Weak against the noise floor the stick measures</div>
         <div><strong>Automations</strong> run on the ESP32 itself, with the browser closed</div>
+      </div>
+      <div class="parts-cost">
+        <h3>What the parts cost</h3>
+        <p>You only buy the radio you need.</p>
+        <ul>
+          <li><strong>Board only, about $15:</strong> the ESP32-S3 DevKitC-1 N16R8 on its own runs today's Wi-Fi and Bluetooth Mesh devices.</li>
+          <li><strong>With Z-Wave, roughly $55 to $70 all in:</strong> add the Zooz ZST39 LR stick and a powered USB hub, at December 2026 prices.</li>
+          <li><strong>Zigbee and Thread path, about $15:</strong> an ESP32-C5 board with the 802.15.4 radio built in, so no stick at all. That is the hardware path for those roadmap radios.</li>
+        </ul>
       </div>
     </section>
 
