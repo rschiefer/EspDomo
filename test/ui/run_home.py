@@ -60,6 +60,12 @@ def main():
     check("Add device" not in text and "Inclusion" not in text, "controller's own entities stay on the Z-Wave page")
     check("Node status" not in text and "Signal strength" not in text, "diagnostic entities not on the dashboard")
 
+    # start: the list and the rooms together; the feed followed from the list's own position, not replayed
+    g = json.loads(ctx.eval("JSON.stringify(__gets.splice(0))"))
+    check("/api/hub/devices" in g and "/api/hub/areas" in g, f"devices and rooms fetched ({g[:4]})")
+    check("/api/hub/changes?since=0" not in g and f"/api/hub/changes?since={seq}" in g,
+          f"the feed is followed from the device list's position ({[x for x in g if 'changes' in x]})")
+
     def tile(name):
         return (f'__find(document.getElementById("rooms"), (e) => e.className.split(" ").includes("tile") && '
                 f'e.attrs["data-name"] === {json.dumps(name)})[0]')
@@ -203,6 +209,27 @@ def main():
     on = ctx.eval(f'(() => {{ const t = {tile("Switch")}; return t.className.includes("on") && t.textContent.includes("On"); }})()')
     check(on, "a state change from the feed turns the tile on")
 
+    # a tap shows at once; if the hub says no, the tile goes back
+    tap_body = f'const i = __find({tile("Switch")}, (e) => e.attrs.type === "checkbox")[0]; i.checked = false; i.fire("change");'
+    tap = f'(() => {{ {tap_body} }})()'
+    state = f'__find({tile("Switch")}, (e) => e.className === "state")[0].textContent'
+    ctx.eval(f'__postReplies["/api/hub/services/switch/turn_off"] = {{__status: 500, error: "no answer"}}')
+    # (the fake hub answers within the same step: read the tile in that step, before the answer)
+    first = ctx.eval(f'(() => {{ {tap_body} return {state}; }})()')
+    check(first == "Off", f"a tap shows the new state before the hub answers ({first})")
+    settle()
+    check(ctx.eval(state) == "On", f"refused: the tile goes back ({ctx.eval(state)})")
+    posts()
+    # accepted, but the device never says: back after a while
+    ctx.eval('delete __postReplies["/api/hub/services/switch/turn_off"]; __timers = []')
+    ctx.eval(tap)
+    settle()
+    check(ctx.eval(state) == "Off", "accepted: the new state stays while the device answers")
+    ctx.eval("__runTimers()")
+    settle()
+    check(ctx.eval(state) == "On", f"no word from the device: back to what the hub last knew ({ctx.eval(state)})")
+    posts()
+
     # rooms dialog: add
     ctx.eval('document.getElementById("btnRooms").click(); document.getElementById("newRoom").value = "Garage";'
              'document.getElementById("btnAddRoom").click()')
@@ -265,7 +292,8 @@ def main():
                    ' if (__find(c, (x) => x.attrs && x.attrs["data-name"] === "Porch cam").length) return __find(c, (x) => x.tagName === "H2")[0].textContent; })()')
     check(sec == "Cameras", f"cameras together at the top ({sec})")
     check("Offline: no answer from the camera" in ctx.eval(f'{tile("Garage cam")}.textContent'), "offline camera says why")
-    ctx.eval("refreshCams()")
+    # (a first try ran as the tile appeared, before this test gave the picture: start afresh)
+    ctx.eval("camShots.clear(); refreshCams()")
     settle()
     check(ctx.eval(f'__find({porch}, (e) => e.tagName === "IMG")[0].src') == "blob:fake", "camera picture loaded")
     # a redraw keeps the same picture element (no flicker)
@@ -421,7 +449,7 @@ def main():
     # today (even just after midnight) and yesterday evening
     log = {"entries": [[max(now - 60, midnight + 2), sw, "on", "s"], [max(now - 120, midnight + 1), "cam_1_camera", "unavailable", "s"],
                        [midnight - 3600, sw, "off", "s"], [midnight - 3601, f"zwave_{home}_3_x_battery_low", "on", "s"]]}
-    ctx.eval(f'__api["/api/hub/history"] = {json.dumps(hist)}; __api["/api/hub/logbook?limit=100"] = {json.dumps(log)};'
+    ctx.eval(f'__api["/api/hub/history"] = {json.dumps(hist)}; __api["/api/hub/logbook?limit=250"] = {json.dumps(log)};'
              'const __realFetch = fetch; fetch = async (p, o) => __realFetch(p.startsWith("/api/hub/history/") ? "/api/hub/history" : p, o);')
     ctx.eval('document.getElementById("btnLog").click()')
     settle()
@@ -822,7 +850,7 @@ def main():
           not ctx.eval('document.getElementById("settingsDlg").classList.contains("page")') and
           not ctx.eval('document.getElementById("settingsDlg").classList.contains("show")'), "back to Home closes the page")
     # logbook filter
-    ctx.eval('__api["/api/hub/logbook?limit=100"] = {entries: [[1797100000, "helper_h2_state", "Night", "s"], [1797090000, "helper_h1_state", "on", "s"]]};'
+    ctx.eval('__api["/api/hub/logbook?limit=250"] = {entries: [[1797100000, "helper_h2_state", "Night", "s"], [1797090000, "helper_h1_state", "on", "s"]]};'
              'document.getElementById("btnLog").click()')
     settle()
     ctx.eval('document.getElementById("logFilter").value = "night"; document.getElementById("logFilter").fire("input")')
@@ -1327,7 +1355,7 @@ def main():
     check(json.loads(f) == [[100, "a", "on"], [230, "a", "off"]], f"a dropout that comes back changed keeps the change ({f})")
     check(ctx.eval('DIAG_ID.test("zwave_e1_7_x_rssi") && DIAG_ID.test("zwave_e1_7_x_status") && !DIAG_ID.test("zwave_e1_7_0_37_0_0")'), "diagnostic ids are known")
     check(ctx.eval('autoLabel("zwave_gone_9_0_37_0_0")') == "a Z-Wave device the hub can't find", "the logbook names a removed device in words")
-    ctx.eval(f'__api["/api/hub/logbook?limit=100"] = {{entries: [[1797100090, "{sw}", "off", "s"], [1797100030, "{sw}", "unavailable", "s"],'
+    ctx.eval(f'__api["/api/hub/logbook?limit=250"] = {{entries: [[1797100090, "{sw}", "off", "s"], [1797100030, "{sw}", "unavailable", "s"],'
              f' [1797100000, "zwave_gone_9_x_rssi", "-74", "s"], [1797099000, "zwave_gone_9_0_37_0_0", "unknown", "s"], [1797098000, "zwave_gone_9_0_37_0_0", "on", "s"], [1797090000, "{sw}", "off", "s"]]}};'
              'document.getElementById("btnLog").click()')
     settle()

@@ -1032,10 +1032,12 @@ app does not need to know Z-Wave. A Thread/Zigbee co-processor would answer
 the same calls with `"provider"` set to its own name.
 
 ```
-GET  /api/hub/devices                 {"provider":"zwave","devices":[{id,name,manufacturer,model,
+GET  /api/hub/devices                 {"provider":"zwave","seq":N,"devices":[{id,name,manufacturer,model,
                                        sw_version,area,via_device,entities:[{entity_id,domain,name,
                                        device_class,state_class,unit,entity_category,
                                        supported_features,state,attributes}]}]}
+                                       seq = the change feed's position as the list was made:
+                                       follow /api/hub/changes?since=seq from there
 GET  /api/hub/states/{entity_id}      {"entity_id","state","attributes"}
 GET  /api/hub/changes?since=N         {"seq","resync","changes":[{seq,type:"state",entity_id,state,attributes} |
                                        {seq,type:"event",entity_id,event_type,data} |

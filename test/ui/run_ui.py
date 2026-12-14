@@ -100,6 +100,7 @@ async function fetch(path, opts) {
                                          ctype: (opts.headers || {})["Content-Type"] || null }); __allPosts.push(__posts[__posts.length - 1]); }
   let body;
   if (method === "GET") {
+    __gets.push(path);
     if (path.startsWith("/api/events")) body = path.endsWith("since=0") ? __api["/api/events?since=0"] : { events: [], next: __api["/api/events?since=0"].next };
     else body = __api[path];
   } else body = __postReplies[path] || { result: "ok" };
@@ -109,7 +110,7 @@ async function fetch(path, opts) {
            blob: async () => ({ size: JSON.stringify(body).length }),
            headers: { get: (k) => (__headers[path] || {})[k.toLowerCase()] || null } };
 }
-var __headers = {}, __downloads = [];
+var __headers = {}, __downloads = [], __gets = [];
 var URL = { createObjectURL: () => "blob:fake", revokeObjectURL() {} };
 function __dump(el, depth) {
   depth = depth || 0;

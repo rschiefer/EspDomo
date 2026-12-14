@@ -1122,7 +1122,9 @@ async function call(entity, service, data) {
   const [domain, svc] = service.split(".");
   try {
     await api("POST", `/api/hub/services/${domain}/${svc}`, Object.assign({ entity_id: entity.entity_id }, data || {}));
-  } catch (e) { toast(`${entity.name}: ${e.message}`); }
+    pollSoon();
+    return true;
+  } catch (e) { toast(`${entity.name}: ${e.message}`); return false; }
 }
 
 /* ---- state display ---- */
@@ -1163,9 +1165,15 @@ function isOn(e) {
 function toggle(e, onData, ask) {
   const w = el("label", { class: "switch" });
   const i = el("input", { type: "checkbox", role: "switch", checked: e.state === "on", disabled: e.state === "unavailable" });
-  i.addEventListener("change", () => {
+  i.addEventListener("change", async () => {
     if (ask && i.checked && !confirm(ask)) { i.checked = false; return; }
-    call(e, `${e.domain}.${i.checked ? "turn_on" : "turn_off"}`, i.checked && onData ? onData() : undefined);
+    const want = i.checked ? "on" : "off", guess = { was: e.guess ? e.guess.was : e.state };
+    e.guess = guess; e.state = want;
+    render();
+    const ok = await call(e, `${e.domain}.${i.checked ? "turn_on" : "turn_off"}`, i.checked && onData ? onData() : undefined);
+    const undo = () => { if (e.guess === guess) { e.state = guess.was; e.guess = null; render(); } };
+    if (!ok) undo();
+    else setTimeout(undo, 10000); /* the device never said: show what the hub last knew */
   });
   w.append(i, el("span"));
   return w;
@@ -1564,10 +1572,10 @@ $("devAdd").addEventListener("click", () => $("btnAdd").click());
 
 let scanTimer = null, kasaPlugs = [], relays = [], tracked = [], tuyaDevs = [], lastScan = null;
 async function loadPlugs() {
-  try { kasaPlugs = (await api("GET", "/api/kasa")).plugs || []; } catch (e) { kasaPlugs = []; }
-  try { relays = (await api("GET", "/api/plugs")).plugs || []; } catch (e) { relays = []; }
-  try { tracked = (await api("GET", "/api/presence")).devices || []; } catch (e) { tracked = []; }
-  try { tuyaDevs = (await api("GET", "/api/tuya")).devices || []; } catch (e) { tuyaDevs = []; }
+  /* all at once: one wait, not four */
+  const get = (path, key) => api("GET", path).then((j) => (j && j[key]) || [], () => []);
+  [kasaPlugs, relays, tracked, tuyaDevs] = await Promise.all([get("/api/kasa", "plugs"), get("/api/plugs", "plugs"),
+    get("/api/presence", "devices"), get("/api/tuya", "devices")]);
   renderPlugs();
   renderTracked();
   if (lastScan) renderScan(lastScan);
@@ -2230,9 +2238,12 @@ function render() {
 /* ---- data ---- */
 
 async function loadDevices() {
-  const j = await api("GET", "/api/hub/devices");
+  /* both at once: on a slow link (away from home) that is one wait, not two */
+  const [j, a] = await Promise.all([api("GET", "/api/hub/devices"), api("GET", "/api/hub/areas").catch(() => null)]);
   devices = j.devices || [];
-  try { areas = (await api("GET", "/api/hub/areas")).areas || []; } catch (e) { areas = []; }
+  areas = (a && a.areas) || [];
+  /* the list is current: follow the change feed from where it was made, not replay all it holds */
+  if (!seq && typeof j.seq === "number") seq = j.seq;
   render();
   if ($("devsDlg").classList.contains("show")) renderDevs();
 }
@@ -2258,7 +2269,17 @@ function setLive(ok, text) {
   p.replaceChildren(el("span", { class: ok ? "dot ok" : "dot bad" }), el("span", { text }));
 }
 
+let pollTimer = null, polling = false, pollAgain = false;
+/* fetch the changes now rather than at the next beat: a tap's result shows at once */
+function pollSoon() {
+  if (polling) { pollAgain = true; return; }
+  if (!pollTimer) return; /* not started yet: the first load does it */
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(poll, 0);
+}
 async function poll() {
+  clearTimeout(pollTimer);
+  polling = true;
   try {
     const j = await api("GET", `/api/hub/changes?since=${seq}`);
     let reload = j.resync && seq !== 0, redraw = false;
@@ -2266,6 +2287,7 @@ async function poll() {
       if (c.type === "state") {
         const e = findEntity(c.entity_id);
         if (e) {
+          if (e.guess) { e.state = e.guess.was; e.guess = null; } /* the hub's answer replaces the tap's guess */
           if (e.state !== c.state) tookState(e, c.state);
           e.state = c.state; e.attributes = c.attributes; redraw = true;
         } else reload = true;
@@ -2284,8 +2306,19 @@ async function poll() {
   } catch (e) {
     setLive(false, "offline");
   }
-  setTimeout(poll, 1500);
+  polling = false;
+  /* in a tab no one is looking at, now and then; back to it, at once (below) */
+  const next = pollAgain ? 0 : document.hidden ? 15000 : 1500;
+  pollAgain = false;
+  pollTimer = setTimeout(poll, next);
 }
+try {
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    pollSoon();
+    refreshCams();
+  });
+} catch (e) { /* no document events */ }
 
 /* ---- settings ---- */
 
@@ -3181,10 +3214,12 @@ $("pushTest").addEventListener("click", async () => {
 
 /* logbook: everything, newest first */
 let logOldest = 0, logRaw = [];
+const LOG_PAGE = 250;
 const DIAG_ID = /_x_(rssi|status|battery_low)$|_0_49_/;
 async function loadLog(more, depth) {
   let j;
-  try { j = await api("GET", `/api/hub/logbook?limit=100${more && logOldest ? "&before=" + logOldest : ""}`); }
+  /* a page big enough that blips and diagnostics rarely leave it short: one wait, not several */
+  try { j = await api("GET", `/api/hub/logbook?limit=${LOG_PAGE}${more && logOldest ? "&before=" + logOldest : ""}`); }
   catch (e) { toast(e.message); return; }
   const got = j.entries || [];
   logRaw = more ? logRaw.concat(got) : got.slice(); /* newest first; folded as a whole, so a blip across pages folds too */
@@ -3205,8 +3240,8 @@ async function loadLog(more, depth) {
     list.append(row);
   }
   /* a page that was mostly blips and diagnostics: fetch on, so there is something to read */
-  const full = got.length >= 100;
-  if (full && (depth || 0) < 4 && Array.from(list.children).filter((r) => r.hay !== undefined).length < 25)
+  const full = got.length >= LOG_PAGE;
+  if (full && (depth || 0) < 2 && Array.from(list.children).filter((r) => r.hay !== undefined).length < 25)
     return loadLog(true, (depth || 0) + 1);
   if (!list.children.length) list.append(el("div", { class: "dev", text: "Nothing yet." }));
   $("logMore").disabled = !full;
@@ -3978,42 +4013,61 @@ $("btnNewScene").addEventListener("click", () => openScene(null));
 
 /* ---- cameras ---- */
 
-/* one <img> per camera entity, kept across redraws so the picture doesn't flicker */
+/* one <img> per camera entity and place, kept across redraws so the picture doesn't flicker */
 const camImgs = new Map();
+/* the newest picture of each camera, shared by its places: a page opened later shows it at once */
+const camShots = new Map();
 function showBlob(img, blob, holder) {
   const u = URL.createObjectURL(blob);
   img.src = u;
   if (holder.url) URL.revokeObjectURL(holder.url);
   holder.url = u;
 }
-/* where: "" on Home, "page" on the Cameras page (one picture element each, kept across redraws) */
+/* where: "" on Home, "page" on the Cameras page */
 function camPicture(e, where) {
   const key = (where ? where + ":" : "") + e.entity_id;
   let c = camImgs.get(key);
   if (!c) {
-    c = { img: el("img", { alt: `${e.name}: picture`, title: "Live view" }), url: null, last: 0, busy: false };
+    c = { img: el("img", { alt: `${e.name}: picture`, title: "Live view" }) };
     c.img.addEventListener("click", () => openLive(c.e));
     camImgs.set(key, c);
+    const shot = camShots.get(e.entity_id);
+    if (shot && shot.url) c.img.src = shot.url;
+    else setTimeout(refreshCams, 0); /* a camera not seen yet: its first picture now, not at the next beat */
   }
   c.e = e;
   return c.img;
 }
 async function refreshCams() {
   if (document.hidden || live) return;
+  /* the cameras with a place on screen, each fetched once, all at the same time */
+  const due = new Map();
   for (const c of camImgs.values()) {
-    if (!c.img.isConnected || c.busy || Date.now() - c.last < 5000 || !c.e.attributes) continue;
-    if (c.last && c.img.getBoundingClientRect) { /* off screen (or in a closed section): not now */
+    if (!c.img.isConnected || !c.e.attributes || !c.e.attributes.entity_picture) continue;
+    const id = c.e.entity_id;
+    let shot = camShots.get(id);
+    if (!shot) camShots.set(id, shot = { url: null, last: 0, busy: false });
+    if (shot.busy || Date.now() - shot.last < 5000) continue;
+    if (shot.last && c.img.getBoundingClientRect) { /* off screen (or in a closed section): not for this one */
       const box = c.img.getBoundingClientRect();
       if (!box.height || box.bottom < 0 || box.top > innerHeight) continue;
     }
-    c.busy = true;
-    c.last = Date.now();
-    try {
-      const r = await fetch(c.e.attributes.entity_picture);
-      if (r.ok) showBlob(c.img, await r.blob(), c);
-    } catch (err) { /* offline: keep the last picture */ }
-    c.busy = false;
+    due.set(id, [shot, c.e.attributes.entity_picture]);
   }
+  await Promise.all(Array.from(due, async ([id, [shot, url]]) => {
+    shot.busy = true;
+    shot.last = Date.now();
+    try {
+      const r = await fetch(url);
+      if (r.ok) {
+        const u = URL.createObjectURL(await r.blob());
+        for (const c of camImgs.values()) if (c.e.entity_id === id) c.img.src = u;
+        if (shot.url) URL.revokeObjectURL(shot.url);
+        shot.url = u;
+      }
+    } catch (err) { /* offline: keep the last picture */ }
+    shot.busy = false;
+  }));
 }
 setInterval(refreshCams, 1000);
 

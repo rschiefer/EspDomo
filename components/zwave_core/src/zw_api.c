@@ -1328,6 +1328,9 @@ static int handle_hub(zw_ctrl_t *c, const zw_api_t *api, bool get, bool post, co
         if (!list) return reply_msg(out, 503, "error", "out of memory");
         cJSON *o = cJSON_CreateObject();
         cJSON_AddStringToObject(o, "provider", "zwave");
+        /* the change feed's position as this list is made: the page follows the feed from here
+         * instead of fetching (and replaying) every change it still holds */
+        if (api && api->hub) cJSON_AddNumberToObject(o, "seq", api->hub->next_seq - 1);
         cJSON *arr = cJSON_AddArrayToObject(o, "devices");
         hub_device_t d;
         hub_registry_t *reg = api ? api->registry : NULL;
