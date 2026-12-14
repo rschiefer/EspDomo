@@ -568,6 +568,8 @@ static void usb_task(void *arg)
     };
 
     bool announced = false;
+    TickType_t waiting_since = 0;
+    uint32_t reset_after_ms = 20000; /* then longer each time, up to 10 min */
     for (;;) {
         cdc_acm_dev_hdl_t dev = NULL;
         /* Clear before opening, so a disconnect that happens right after the open isn't lost. */
@@ -582,11 +584,29 @@ static void usb_task(void *arg)
             if (!announced) {
                 ESP_LOGW(TAG, "waiting for Z-Wave stick on the USB port...");
                 announced = true;
+                waiting_since = xTaskGetTickCount();
+            } else if (xTaskGetTickCount() - waiting_since >= pdMS_TO_TICKS(reset_after_ms)) {
+                /* A stick left powered through a restart can sit there unseen. Switching the port
+                 * off and on makes it connect afresh, as a replug would (its power stays on). */
+                uint8_t addrs[8];
+                int n = 0;
+                usb_host_device_addr_list_fill(sizeof(addrs), addrs, &n);
+                ESP_LOGW(TAG, "no Z-Wave stick after %lu s (USB devices seen: %d): switching the USB port off and on",
+                         (unsigned long)((xTaskGetTickCount() - waiting_since) * portTICK_PERIOD_MS / 1000), n);
+                esp_err_t e = usb_host_lib_set_root_port_power(false);
+                if (e != ESP_OK) ESP_LOGW(TAG, "USB port off: %s", esp_err_to_name(e));
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                e = usb_host_lib_set_root_port_power(true);
+                if (e != ESP_OK) ESP_LOGW(TAG, "USB port on: %s", esp_err_to_name(e));
+                waiting_since = xTaskGetTickCount();
+                reset_after_ms = reset_after_ms >= 300000 ? 600000 : reset_after_ms * 2;
             }
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;
         }
+        if (announced) ESP_LOGI(TAG, "Z-Wave stick found on the USB port");
         announced = false;
+        reset_after_ms = 20000;
         const cdc_acm_line_coding_t lc = {.dwDTERate = 115200, .bCharFormat = 0, .bParityType = 0, .bDataBits = 8};
         if (cdc_acm_host_line_coding_set(dev, &lc) != ESP_OK) ESP_LOGW(TAG, "line coding not accepted");
         cdc_acm_host_set_control_line_state(dev, true, true);
