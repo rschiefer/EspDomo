@@ -1019,6 +1019,12 @@ The controller is single-threaded. The web server and the console never
 touch it directly: they call `zw_driver_api()`, which runs the request on
 the driver task. Large buffers are in PSRAM.
 
+The web pages are gzip'd at build time (`main/gzip_page.py`; the dashboard is
+about 50 KB on the wire instead of 180 KB) and sent with an ETag, so a browser
+that already has the page gets a `304` instead of downloading it again. In the
+dashboard, anything clicked that sends a request shows a spinner (and a bar at
+the top of the page) until the hub answers.
+
 ## Tests
 
 ```bash

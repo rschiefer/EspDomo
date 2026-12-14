@@ -508,7 +508,7 @@ static int cmd_selftest(int argc, char **argv)
     int fail = 0;
     s_selftest_pass = argc > 1 ? argv[1] : NULL;
     static const char junk[16] = "not an nvm file";
-    fail += !http_check("GET", "/", NULL, NULL, 0, 200, "<!DOCTYPE html>", 10000);
+    fail += !http_check("GET", "/", NULL, NULL, 0, 200, NULL, 10000);
     fail += !http_check("GET", "/api/status", NULL, NULL, 0, 200, "{", 200);
     fail += !http_check("GET", "/api/nodes", NULL, NULL, 0, 200, "[", 2);
     fail += !http_check("GET", "/api/rules", NULL, NULL, 0, 200, "[", 2);

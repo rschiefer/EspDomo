@@ -37,10 +37,32 @@ static const char *TAG = "web";
 #define NS_WEB "web"
 #define MAX_BODY (32 * 1024) /* settings import with all rules */
 
-extern const char index_html_start[] asm("_binary_index_html_start");
-extern const char home_html_start[] asm("_binary_home_html_start");
-extern const char home_html_end[] asm("_binary_home_html_end");
-extern const char index_html_end[] asm("_binary_index_html_end");
+extern const char index_gz_start[] asm("_binary_index_html_gz_start");
+extern const char index_gz_end[] asm("_binary_index_html_gz_end");
+extern const char home_gz_start[] asm("_binary_home_html_gz_start");
+extern const char home_gz_end[] asm("_binary_home_html_gz_end");
+
+/* A page (gzip'd at build time) with an ETag: a browser that has it gets "304 Not Modified"
+ * (a few bytes) instead of the whole page again. */
+static esp_err_t send_page(httpd_req_t *req, const char *start, const char *end, char *etag, size_t etag_len)
+{
+    if (!etag[0]) {
+        uint32_t h = 2166136261u; /* FNV-1a of the compressed page */
+        for (const char *p = start; p < end; p++) h = (h ^ (uint8_t)*p) * 16777619u;
+        snprintf(etag, etag_len, "\"%08lx\"", (unsigned long)h);
+    }
+    char have[16] = "";
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache"); /* use it, but ask whether it changed */
+    httpd_resp_set_hdr(req, "ETag", etag);
+    if (httpd_req_get_hdr_value_str(req, "If-None-Match", have, sizeof(have)) == ESP_OK && !strcmp(have, etag)) {
+        httpd_resp_set_status(req, "304 Not Modified");
+        return httpd_resp_send(req, NULL, 0);
+    }
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip"); /* every browser takes it */
+    httpd_resp_set_hdr(req, "Vary", "Accept-Encoding");
+    return httpd_resp_send(req, start, end - start);
+}
 
 static char s_auth[128]; /* expected "Basic ..." header, empty = no auth */
 
@@ -91,9 +113,8 @@ static bool authorized(httpd_req_t *req)
 static esp_err_t index_get(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-    return httpd_resp_send(req, index_html_start, index_html_end - index_html_start);
+    static char etag[12];
+    return send_page(req, index_gz_start, index_gz_end, etag, sizeof(etag));
 }
 
 static const char *status_line(int code)
@@ -874,9 +895,8 @@ static esp_err_t root_get(httpd_req_t *req)
 static esp_err_t home_get(httpd_req_t *req)
 {
     if (!authorized(req)) return ESP_OK;
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-    return httpd_resp_send(req, home_html_start, home_html_end - home_html_start);
+    static char etag[12];
+    return send_page(req, home_gz_start, home_gz_end, etag, sizeof(etag));
 }
 
 esp_err_t web_start(void)
