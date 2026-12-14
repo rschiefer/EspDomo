@@ -697,6 +697,49 @@ header label.top { color: #D5DEE8; }
   </div>
 </div>
 
+<div class="overlay" id="camSet">
+  <div class="panel">
+    <h3 id="csetTitle">Camera settings</h3>
+    <h4>Picture</h4>
+    <label>Size <select id="csetSize">
+      <option value="4">1280 × 720, full wide view (best)</option>
+      <option value="3">640 × 480, middle of the view</option>
+      <option value="2">320 × 240, middle of the view (fastest)</option></select></label>
+    <label>Quality <select id="csetQuality">
+      <option value="1">Best</option><option value="2">High</option><option value="3">Normal</option>
+      <option value="4">Low</option><option value="5">Lowest (fastest)</option></select></label>
+    <div class="dev">Live view uses these. Dashboard pictures use the same size at low quality, so the page stays quick.</div>
+    <h4>Camera <span class="dev" id="csetCamState"></span></h4>
+    <div id="csetCam">
+      <label>Night vision <select id="csetNight">
+        <option value="0">Automatic</option><option value="2">Always day (colour)</option><option value="3">Always night (infrared)</option></select></label>
+      <label>Infrared light <select id="csetIr">
+        <option value="0">Automatic</option><option value="1">Lightest</option><option value="2">Lighter</option>
+        <option value="3">Normal</option><option value="4">Stronger</option><option value="5">Strongest</option></select></label>
+      <label>Lighting <select id="csetLight">
+        <option value="0">Automatic</option><option value="1">Indoor (incandescent)</option><option value="2">Fluorescent (white)</option>
+        <option value="3">Fluorescent (yellow)</option><option value="4">Outdoor</option><option value="5">Black and white</option></select></label>
+      <label>Brightness <select id="csetBrightness" class="lvl"></select></label>
+      <label>Sharpness <select id="csetSharpness" class="lvl"></select></label>
+      <label>Contrast <select id="csetContrast" class="lvl"></select></label>
+      <label>Colour <select id="csetSaturation" class="lvl"></select></label>
+      <label>Mains power <select id="csetPower"><option value="60">60 Hz (Americas)</option><option value="50">50 Hz (Europe, most elsewhere)</option></select></label>
+      <label class="chk"><input type="checkbox" id="csetFlip"> Upside down (camera mounted on the ceiling)</label>
+      <label class="chk"><input type="checkbox" id="csetMirror"> Mirror left and right</label>
+      <label class="chk"><input type="checkbox" id="csetStamp"> Show date and time on the picture</label>
+      <label class="chk"><input type="checkbox" id="csetLed"> Status light on</label>
+    </div>
+    <h4>Camera password</h4>
+    <div class="dev" id="csetPassState"></div>
+    <label>New password <input type="password" id="csetPass" maxlength="63" autocomplete="new-password" placeholder="letters, digits, symbols"></label>
+    <div class="actions"><button id="csetPassBtn">Set password</button></div>
+    <div class="actions">
+      <button id="csetCancel">Cancel</button>
+      <button class="primary" id="csetSave">Save</button>
+    </div>
+  </div>
+</div>
+
 <div class="overlay" id="liveDlg">
   <div class="panel wide live">
     <h3 id="liveTitle"></h3>
@@ -3279,6 +3322,10 @@ async function refreshCams() {
   if (document.hidden || live) return;
   for (const c of camImgs.values()) {
     if (!c.img.isConnected || c.busy || Date.now() - c.last < 5000 || !c.e.attributes) continue;
+    if (c.last && c.img.getBoundingClientRect) { /* off screen (or in a closed section): not now */
+      const box = c.img.getBoundingClientRect();
+      if (!box.height || box.bottom < 0 || box.top > innerHeight) continue;
+    }
     c.busy = true;
     c.last = Date.now();
     try {
@@ -3333,6 +3380,7 @@ function renderCams() {
   $("camList").replaceChildren(...cams.map((c) => el("div", { class: "camrow" },
     el("div", {}, el("b", { text: c.name }), el("div", { class: "dev", text: `${c.host} · ${camStatus(c)}${c.motion ? " · motion on" : ""}` })),
     el("button", { text: c.motion ? "Motion off" : "Motion", title: "Get the camera's motion events", onclick: () => camMotion(c, !c.motion) }),
+    el("button", { text: "Settings", title: "Picture size and quality, night vision, password…", onclick: () => openCamSet(c) }),
     el("button", { text: "Edit", onclick: () => openCam(c) }),
     el("button", { class: "danger", text: "Delete", onclick: async () => {
       if (!confirm(`Remove the camera "${c.name}"?`)) return;
@@ -3393,6 +3441,71 @@ $("ceCancel").addEventListener("click", () => { $("camEdit").classList.remove("s
 $("btnCams").addEventListener("click", async () => { await loadCams(); $("camsDlg").classList.add("show"); });
 $("camsClose").addEventListener("click", () => $("camsDlg").classList.remove("show"));
 $("btnNewCam").addEventListener("click", () => openCam(null));
+
+/* a camera's settings: picture size and quality (the hub's), the camera's own image settings,
+ * and its password (/api/cams/<id>/settings, /password) */
+let camSetting = null, camSetLoaded = null;
+const CSET = { night: "csetNight", ir_level: "csetIr", light: "csetLight", brightness: "csetBrightness",
+  sharpness: "csetSharpness", contrast: "csetContrast", saturation: "csetSaturation", power_line: "csetPower" };
+const CSET_CHK = { flip: "csetFlip", mirror: "csetMirror", timestamp: "csetStamp", status_light: "csetLed" };
+for (const s of ["csetBrightness", "csetSharpness", "csetContrast", "csetSaturation"].map($))
+  s.replaceChildren(...[1, 2, 3, 4, 5, 6, 7].map((v) => el("option", { value: String(v), text: v === 4 ? "Normal" : (v < 4 ? "−" : "+") + Math.abs(v - 4) })));
+function csetShowCam(cam, err) {
+  camSetLoaded = cam && !err ? cam : null;
+  $("csetCam").style.display = camSetLoaded ? "" : "none";
+  $("csetCamState").textContent = err ? `· couldn't read: ${err}` : "";
+  if (!camSetLoaded) return;
+  for (const [k, id] of Object.entries(CSET)) if (cam[k] !== undefined) $(id).value = String(cam[k]);
+  for (const [k, id] of Object.entries(CSET_CHK)) if (cam[k] !== undefined) $(id).checked = !!cam[k];
+}
+async function openCamSet(c) {
+  camSetting = c;
+  $("csetTitle").textContent = `${c.name} settings`;
+  $("csetSize").value = String(c.size || 4);
+  $("csetQuality").value = String(c.quality || 1);
+  $("csetPass").value = "";
+  $("csetPassState").textContent = c.has_pass ? "The hub logs in to it with a password." : "No password: anyone on your network can see this camera.";
+  $("csetCam").style.display = "none";
+  $("csetCamState").textContent = "· reading from the camera…";
+  $("camSet").classList.add("show");
+  try {
+    const r = await api("GET", `/api/cams/${c.id}/settings`);
+    if (camSetting !== c) return;
+    $("csetSize").value = String(r.size);
+    $("csetQuality").value = String(r.quality);
+    csetShowCam(r.camera, r.camera_error);
+  } catch (e) { if (camSetting === c) csetShowCam(null, e.message); }
+}
+function closeCamSet() { $("camSet").classList.remove("show"); camSetting = null; }
+$("csetCancel").addEventListener("click", closeCamSet);
+$("csetSave").addEventListener("click", async () => {
+  const c = camSetting;
+  if (!c) return;
+  const b = { size: +$("csetSize").value, quality: +$("csetQuality").value };
+  if (camSetLoaded) {
+    for (const [k, id] of Object.entries(CSET)) { const v = +$(id).value; if (v !== camSetLoaded[k]) b[k] = v; }
+    for (const [k, id] of Object.entries(CSET_CHK)) { const v = $(id).checked ? 1 : 0; if (v !== camSetLoaded[k]) b[k] = v; }
+  }
+  try {
+    await api("POST", `/api/cams/${c.id}/settings`, b);
+    closeCamSet();
+    await loadCams();
+    toast("Saved");
+  } catch (e) { toast(`Not saved: ${e.message}`); }
+});
+$("csetPassBtn").addEventListener("click", async () => {
+  const c = camSetting, p = $("csetPass").value;
+  if (!c) return;
+  if (!p && !confirm(`Remove the password from "${c.name}"? Anyone on your network could then see it.`)) return;
+  try {
+    const r = await api("POST", `/api/cams/${c.id}/password`, { pass: p });
+    $("csetPass").value = "";
+    $("csetPassState").textContent = !p ? "No password: anyone on your network can see this camera."
+      : r.protected ? "Password set. The camera now asks for it, and the hub uses it."
+      : "Password set and the hub uses it, but this camera still shows pictures without it.";
+    await loadCams();
+  } catch (e) { toast(`Password not set: ${e.message}`); }
+});
 
 /* setting up a reset camera over Wi-Fi: the hub's WPS hotspot (/api/cams/setup) */
 let csTimer = null;

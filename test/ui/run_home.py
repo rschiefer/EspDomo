@@ -302,6 +302,38 @@ def main():
     settle()
     p = posts()
     check(p and p[0]["path"] == "/api/cams/cam_2/delete", f"delete camera -> {p}")
+    # camera settings: the hub's picture settings, the camera's own, its password
+    ctx.eval('__api["/api/cams/cam_1/settings"] = {size: 4, quality: 1, camera: {night: 0, ir_level: 0, light: 0, brightness: 4,'
+             ' sharpness: 4, contrast: 4, saturation: 4, flip: 0, mirror: 0, timestamp: 0, power_line: 60, status_light: 1}};'
+             '__find(document.getElementById("camList"), (e) => e.textContent === "Settings")[0].click()')
+    settle()
+    check(ctx.eval('document.getElementById("camSet").classList.contains("show") && document.getElementById("csetCam").style.display === ""'
+                   ' && document.getElementById("csetLed").checked && document.getElementById("csetBrightness").value === "4"'
+                   ' && document.getElementById("csetBrightness").children[0].textContent === "−3"'),
+          "camera settings dialog shows the camera's settings")
+    ctx.eval('document.getElementById("csetSize").value = "3"; document.getElementById("csetNight").value = "3";'
+             'document.getElementById("csetFlip").checked = true; document.getElementById("csetSave").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/cams/cam_1/settings" and p[0]["body"] == {"size": 3, "quality": 1, "night": 3, "flip": 1},
+          f"camera settings saved: only what changed -> {p}")
+    check(not ctx.eval('document.getElementById("camSet").classList.contains("show")'), "camera settings close on save")
+    ctx.eval('__api["/api/cams/cam_1/settings"] = {size: 4, quality: 1, camera: {}, camera_error: "no answer from the camera"};'
+             '__find(document.getElementById("camList"), (e) => e.textContent === "Settings")[0].click()')
+    settle()
+    check(ctx.eval('document.getElementById("csetCam").style.display === "none"'
+                   ' && document.getElementById("csetCamState").textContent.includes("no answer")'),
+          "camera settings: an unreachable camera hides its own settings")
+    ctx.eval('__postReplies["/api/cams/cam_1/password"] = {result: "ok", protected: true};'
+             'document.getElementById("csetPass").value = "s3cret!"; document.getElementById("csetPassBtn").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/cams/cam_1/password" and p[0]["body"] == {"pass": "s3cret!"}, f"camera password -> {p}")
+    check("now asks for it" in ctx.eval('document.getElementById("csetPassState").textContent'), "camera password: protected")
+    ctx.eval('document.getElementById("csetSave").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["body"] == {"size": 4, "quality": 1}, f"camera settings without the camera's own -> {p}")
     check(errors() == [], "no errors with cameras")
 
     # setting up a reset camera over Wi-Fi: which camera it replaces, start, the progress, stop

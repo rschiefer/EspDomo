@@ -585,8 +585,32 @@ POST /api/cams/setup/cancel           stop and close the hotspot
 POST /api/cams/setup/raw              {"path"}: GET a page of the camera while it is on the hotspot
 ```
 
-A reset camera has no password and loses its motion notification: set a
-password in its own web page (then in **Edit**), and set up motion again.
+A reset camera has no password and loses its motion notification: set one in
+**Settings** (below) and press **Motion** again.
+
+**Settings** on a camera's row:
+
+- **Picture size and quality**, kept by the hub. The default is 1280 × 720 at
+  the best quality (about 130 KB a frame). That is the camera's full, widest
+  view: 640 × 480 and 320 × 240 are crops of its middle. Live view uses these;
+  dashboard pictures use the same size at low quality (about 50 KB) so the page
+  stays quick.
+- **The camera's own settings**, read from it and written back to it: night
+  vision (automatic, always day, always night), infrared light level, lighting
+  type, brightness, sharpness, contrast, colour, mains frequency, upside down,
+  mirror, date and time on the picture, and the status light.
+- **Camera password**: sets the camera's administrator password and has the hub
+  log in with it from then on.
+
+```
+GET  /api/cams/<id>/settings   {"size","quality","camera":{...}} ("camera_error" if unreadable)
+POST /api/cams/<id>/settings   {"size"?,"quality"?,"night"?,"flip"?,...}: only what changes
+POST /api/cams/<id>/password   {"pass"}: "protected" says whether the camera now asks for it
+```
+
+Camera pictures are sent by two worker tasks, not the web server's own task, so
+a large picture (or waiting for one from a camera that is offline) doesn't hold
+up the rest of the page.
 
 ### Kasa plugs (Home → Scan → Add)
 

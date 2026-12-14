@@ -54,6 +54,9 @@ typedef struct {
     char model[32];
     char firmware[32];
     char mac[18];
+    /* picture settings (the hub's, not the camera's): 0 = default */
+    uint8_t size;    /* snapshot.cgi size: 4 = 1280x720, 3 = 640x480, 2 = 320x240 */
+    uint8_t quality; /* snapshot.cgi quality: 1 = best .. 5 = lowest */
     char error[48]; /* last failure, "" = none */
     int64_t last_image; /* time of the last good snapshot (seconds since epoch, 0 = none) */
 } cam_t;
@@ -102,6 +105,25 @@ bool cam_state(void *list, const char *unique_id, char *state, size_t len, struc
 hub_result_t cam_service(void *list, const char *unique_id, const char *service, const struct cJSON *data);
 /* The camera an id (device or entity) belongs to, NULL = none */
 cam_t *cam_of(cam_list_t *l, const char *unique_id);
+
+/* Picture settings, with defaults applied: the largest, widest picture at the best quality. */
+int cam_size(const cam_t *c);
+int cam_quality(const cam_t *c);
+/* The snapshot URL path. live: the chosen size and quality; otherwise (dashboard pictures,
+ * refreshed every few seconds) the same view at low quality, about a third of the bytes. */
+void cam_snapshot_path(const cam_t *c, bool live, char *out, size_t len);
+
+/* The camera's own settings (its get_group.cgi / set_group.cgi groups), by API name:
+ *   night (VIDEO dn_sch 0 auto, 2 day, 3 night), ir_level (SYSTEM irled_lum 0 auto, 1-5),
+ *   light (VIDEO color 0-5), brightness/sharpness/contrast/saturation (VIDEO exposure etc. 1-7,
+ *   4 = normal), flip, mirror, timestamp (VIDEO 0/1), power_line (VIDEO 50/60),
+ *   status_light (SYSTEM led_mode 0/1).
+ * cam_settings_groups: the groups to read. cam_settings_json: adds the values found in one
+ * group's get_group text to o. cam_settings_query: the set_group.cgi query for one group from
+ * a body of new values ("" when the body sets nothing in it); returns an error or NULL. */
+extern const char *const CAM_SETTING_GROUPS[2];
+void cam_settings_json(const char *group, const char *text, struct cJSON *o);
+const char *cam_settings_query(const char *group, const struct cJSON *body, char *out, size_t len);
 
 /* The "Authorization" header value for a camera ("Basic ..."), "" when it has no user. */
 void cam_auth_header(const cam_t *c, char *out, size_t len);

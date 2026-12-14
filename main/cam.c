@@ -24,9 +24,8 @@
 
 static const char *TAG = "cam";
 
-/* 1280x720 (size=4), the camera's largest and widest view (640x480 is a crop of its middle);
- * quality=1 is the best JPEG (about 130 KB a frame) */
-#define SNAPSHOT_PATH "/img/snapshot.cgi?size=4&quality=1"
+/* snapshot URLs: cam_snapshot_path (each camera's size and quality; 1280x720 is the camera's
+ * largest and widest view, 640x480 and 320x240 are crops of its middle) */
 #define INFO_PATH     "/util/query.cgi"
 #define MAX_JPEG      (512 * 1024)
 #define LIVE_MS       5000   /* a live view asked within this: fetch back to back */
@@ -314,7 +313,7 @@ static void cam_task(void *arg)
         target_t t;
         char id[16] = "";
         bool info = false, mcheck = false;
-        char murl[200] = "";
+        char murl[200] = "", spath[64] = "";
         lock();
         for (int k = 0; k < s_cams.count && !id[0]; k++) {
             cam_t *c = &s_cams.cams[(rr + k) % s_cams.count];
@@ -323,6 +322,7 @@ static void cam_task(void *arg)
             int64_t every = now - s->live < LIVE_MS ? 0 : now - s->viewed < VIEWED_MS ? VIEWED_EVERY_MS : IDLE_EVERY_MS;
             if (s->tried && now - s->tried < every) continue;
             s->tried = now;
+            cam_snapshot_path(c, now - s->live < LIVE_MS, spath, sizeof(spath));
             snprintf(id, sizeof(id), "%s", c->id);
             target_of(c, &t);
             info = s->want_info;
@@ -337,7 +337,7 @@ static void cam_task(void *arg)
 
         uint8_t *jpg, *text = NULL;
         size_t len, tlen;
-        const char *err = http_get(&t, SNAPSHOT_PATH, true, &jpg, &len);
+        const char *err = http_get(&t, spath, true, &jpg, &len);
         if (!*err && info && *http_get(&t, INFO_PATH, false, &text, &tlen)) text = NULL;
         bool mdone = false;
         if (!*err && mcheck) {
@@ -497,7 +497,9 @@ static int test_camera(const cJSON *body, char **out)
     target_of(&c, &t);
     uint8_t *jpg, *text = NULL;
     size_t len, tlen;
-    const char *err = http_get(&t, SNAPSHOT_PATH, true, &jpg, &len);
+    char spath[64];
+    cam_snapshot_path(&c, false, spath, sizeof(spath));
+    const char *err = http_get(&t, spath, true, &jpg, &len);
     cJSON *o = cJSON_CreateObject();
     cJSON_AddBoolToObject(o, "ok", !*err);
     if (*err) cJSON_AddStringToObject(o, "error", err);
@@ -553,6 +555,163 @@ static int set_motion(const char *id, bool enable, char **out)
     return reply(out, 200, o);
 }
 
+/* a stored camera's login, or false */
+static bool target_by_id(const char *id, target_t *t, cam_t *copy_out)
+{
+    lock();
+    cam_t *c = cam_find(&s_cams, id);
+    if (c) {
+        target_of(c, t);
+        if (copy_out) *copy_out = *c;
+    }
+    unlock();
+    return c != NULL;
+}
+
+/* the camera's own settings, read from it, into o; "" or an error */
+static const char *read_camera_settings(const target_t *t, cJSON *o)
+{
+    for (int g = 0; g < 2; g++) {
+        char path[64], *text = NULL;
+        size_t len;
+        snprintf(path, sizeof(path), "/adm/get_group.cgi?group=%s", CAM_SETTING_GROUPS[g]);
+        const char *err = http_get(t, path, false, (uint8_t **)&text, &len);
+        if (*err) return err;
+        cam_settings_json(CAM_SETTING_GROUPS[g], text, o);
+        free(text);
+    }
+    return "";
+}
+
+static void add_picture(cJSON *o, const char *id)
+{
+    lock();
+    cam_t *c = cam_find(&s_cams, id);
+    if (c) {
+        cJSON_AddNumberToObject(o, "size", cam_size(c));
+        cJSON_AddNumberToObject(o, "quality", cam_quality(c));
+    }
+    unlock();
+}
+
+/* GET /api/cams/<id>/settings: {"size","quality"} (the hub's) and {"camera":{...}} read from
+ * the camera ("camera_error" when it can't be read) */
+static int get_settings(const char *id, char **out)
+{
+    target_t t;
+    if (!target_by_id(id, &t, NULL)) return reply_msg(out, 404, "error", "no such camera");
+    cJSON *o = cJSON_CreateObject();
+    add_picture(o, id);
+    cJSON *cam = cJSON_AddObjectToObject(o, "camera");
+    const char *err = read_camera_settings(&t, cam);
+    if (*err) cJSON_AddStringToObject(o, "camera_error", err);
+    return reply(out, 200, o);
+}
+
+/* POST /api/cams/<id>/settings {"size"?,"quality"?, camera settings...}: the picture settings are
+ * kept by the hub, the rest is written to the camera (cam_model.h lists them) */
+static int put_settings(const char *id, const cJSON *body, char **out)
+{
+    target_t t;
+    cam_t c;
+    if (!cJSON_IsObject(body)) return reply_msg(out, 400, "error", "expected an object");
+    if (!target_by_id(id, &t, &c)) return reply_msg(out, 404, "error", "no such camera");
+    char q[2][256];
+    for (int g = 0; g < 2; g++) {
+        const char *bad = cam_settings_query(CAM_SETTING_GROUPS[g], body, q[g], sizeof(q[g]));
+        if (bad) return reply_msg(out, 400, "error", bad);
+    }
+    const cJSON *sz = cJSON_GetObjectItemCaseSensitive(body, "size"), *ql = cJSON_GetObjectItemCaseSensitive(body, "quality");
+    if (sz || ql) {
+        cJSON *b = cJSON_CreateObject();
+        cJSON_AddStringToObject(b, "id", id);
+        cJSON_AddStringToObject(b, "host", c.host);
+        if (sz) cJSON_AddItemToObject(b, "size", cJSON_Duplicate(sz, 1));
+        if (ql) cJSON_AddItemToObject(b, "quality", cJSON_Duplicate(ql, 1));
+        lock();
+        const char *bad = cam_put(&s_cams, b, NULL, 0);
+        if (!bad) {
+            slot_t *s = slot_of(id);
+            if (s) s->tried = 0; /* a new picture with the new settings */
+            save();
+        }
+        unlock();
+        cJSON_Delete(b);
+        if (bad) return reply_msg(out, 400, "error", bad);
+        kick();
+    }
+    for (int g = 0; g < 2; g++) {
+        if (!q[g][0]) continue;
+        char path[320], *text = NULL;
+        size_t len;
+        snprintf(path, sizeof(path), "/adm/set_group.cgi?group=%s&%s", CAM_SETTING_GROUPS[g], q[g]);
+        const char *err = http_get(&t, path, false, (uint8_t **)&text, &len);
+        free(text);
+        if (*err) return reply_msg(out, 502, "error", err);
+        ESP_LOGI(TAG, "%s: camera settings %s %s", id, CAM_SETTING_GROUPS[g], q[g]);
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "result", "ok");
+    add_picture(o, id);
+    cJSON *cam = cJSON_AddObjectToObject(o, "camera");
+    const char *err = read_camera_settings(&t, cam);
+    if (*err) cJSON_AddStringToObject(o, "camera_error", err);
+    return reply(out, 200, o);
+}
+
+/* POST /api/cams/<id>/password {"pass"}: sets the camera's administrator password and logs in
+ * with it from then on. "protected": the camera now refuses a request without it. */
+static int set_password(const char *id, const cJSON *body, char **out)
+{
+    const cJSON *p = cJSON_GetObjectItemCaseSensitive(body, "pass");
+    if (!cJSON_IsString(p)) return reply_msg(out, 400, "error", "give the new password as pass");
+    size_t pl = strlen(p->valuestring);
+    if (pl >= CAM_PASS_LEN) return reply_msg(out, 400, "error", "password too long");
+    for (const char *k = p->valuestring; *k; k++)
+        if ((unsigned char)*k < 0x21 || (unsigned char)*k > 0x7e) return reply_msg(out, 400, "error", "use letters, digits and symbols only (no spaces)");
+    target_t t;
+    cam_t c;
+    if (!target_by_id(id, &t, &c)) return reply_msg(out, 404, "error", "no such camera");
+    char enc[3 * CAM_PASS_LEN + 1], path[300], *text = NULL;
+    size_t len;
+    url_encode(p->valuestring, enc, sizeof(enc));
+    snprintf(path, sizeof(path), "/adm/set_group.cgi?group=USER&admin_name=administrator&admin_password=%s", enc);
+    const char *err = http_get(&t, path, false, (uint8_t **)&text, &len);
+    free(text);
+    if (*err) return reply_msg(out, 502, "error", err);
+    /* from now on with the new login */
+    cJSON *b = cJSON_CreateObject();
+    cJSON_AddStringToObject(b, "id", id);
+    cJSON_AddStringToObject(b, "host", c.host);
+    cJSON_AddStringToObject(b, "user", "administrator");
+    cJSON_AddStringToObject(b, "pass", p->valuestring);
+    lock();
+    const char *bad = cam_put(&s_cams, b, NULL, 0);
+    if (!bad) save();
+    cam_t *k = cam_find(&s_cams, id);
+    if (k) target_of(k, &t);
+    unlock();
+    cJSON_Delete(b);
+    if (bad) return reply_msg(out, 400, "error", bad);
+    ESP_LOGI(TAG, "%s: camera password %s", id, pl ? "set" : "removed");
+    /* check: the new login works, and no login is refused */
+    char spath[64];
+    cam_snapshot_path(&c, false, spath, sizeof(spath));
+    uint8_t *jpg = NULL;
+    err = http_get(&t, spath, true, &jpg, &len);
+    free(jpg);
+    target_t anon = t;
+    anon.auth[0] = 0;
+    jpg = NULL;
+    const char *aerr = http_get(&anon, spath, true, &jpg, &len);
+    free(jpg);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "result", *err ? "error" : "ok");
+    if (*err) cJSON_AddStringToObject(o, "error", err);
+    cJSON_AddBoolToObject(o, "protected", *aerr != 0);
+    return reply(out, *err ? 502 : 200, o);
+}
+
 int cam_api(const char *method, const char *path, const char *body_str, char **out)
 {
     bool get = !strcmp(method, "GET"), post = !strcmp(method, "POST");
@@ -565,6 +724,22 @@ int cam_api(const char *method, const char *path, const char *body_str, char **o
         cJSON_AddItemToObject(o, "cameras", cam_list_json(&s_cams, false));
         unlock();
         return reply(out, 200, o);
+    }
+    {
+        /* <id>/settings (GET and POST), <id>/password */
+        const char *slash = strchr(rest, '/');
+        char sid[16];
+        size_t n = slash ? (size_t)(slash - rest) : 0;
+        if (slash && n && n < sizeof(sid) && (!strcmp(slash, "/settings") || !strcmp(slash, "/password"))) {
+            memcpy(sid, rest, n);
+            sid[n] = 0;
+            if (get && !strcmp(slash, "/settings")) return get_settings(sid, out);
+            if (!post) return reply_msg(out, 405, "error", "use POST");
+            cJSON *b = body_str ? cJSON_Parse(body_str) : NULL;
+            int code = !strcmp(slash, "/settings") ? put_settings(sid, b, out) : set_password(sid, b, out);
+            cJSON_Delete(b);
+            return code;
+        }
     }
     if (!post) return reply_msg(out, 405, "error", "use POST");
     cJSON *body = body_str ? cJSON_Parse(body_str) : NULL;

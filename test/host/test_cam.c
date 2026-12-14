@@ -206,3 +206,79 @@ TEST(cam_motion_sensor)
     CHECK_EQ(cam_device(&l, 0, &d, e, 4), 1);
     CHECK(!cam_state(&l, "cam_1_motion", st, sizeof(st), NULL));
 }
+
+TEST(cam_picture_and_camera_settings)
+{
+    cam_list_t l;
+    cam_list_init(&l);
+    char id[16], p[64];
+    cJSON *b = cJSON_Parse("{\"name\":\"Porch\",\"host\":\"192.168.1.30\"}");
+    CHECK(!cam_put(&l, b, id, sizeof(id)));
+    cJSON_Delete(b);
+    cam_t *c = cam_find(&l, id);
+    /* defaults: 1280x720 at the best quality live, low quality for the dashboard */
+    CHECK_EQ(cam_size(c), 4);
+    CHECK_EQ(cam_quality(c), 1);
+    cam_snapshot_path(c, true, p, sizeof(p));
+    CHECK_STR(p, "/img/snapshot.cgi?size=4&quality=1");
+    cam_snapshot_path(c, false, p, sizeof(p));
+    CHECK_STR(p, "/img/snapshot.cgi?size=4&quality=4");
+
+    b = cJSON_Parse("{\"id\":\"cam_1\",\"host\":\"192.168.1.30\",\"size\":3,\"quality\":5}");
+    CHECK(!cam_put(&l, b, id, sizeof(id)));
+    cJSON_Delete(b);
+    cam_snapshot_path(c, false, p, sizeof(p));
+    CHECK_STR(p, "/img/snapshot.cgi?size=3&quality=5");
+    const char *bad[] = {"{\"id\":\"cam_1\",\"host\":\"192.168.1.30\",\"size\":5}",
+                         "{\"id\":\"cam_1\",\"host\":\"192.168.1.30\",\"quality\":0}",
+                         "{\"id\":\"cam_1\",\"host\":\"192.168.1.30\",\"size\":\"big\"}"};
+    for (int i = 0; i < 3; i++) {
+        b = cJSON_Parse(bad[i]);
+        CHECK(cam_put(&l, b, id, sizeof(id)) != NULL);
+        cJSON_Delete(b);
+    }
+    CHECK_EQ(cam_size(c), 3);
+    /* a new address keeps the picture settings; saved and loaded back */
+    b = cJSON_Parse("{\"id\":\"cam_1\",\"host\":\"192.168.1.31\"}");
+    CHECK(!cam_put(&l, b, id, sizeof(id)));
+    cJSON_Delete(b);
+    CHECK_EQ(cam_size(c), 3);
+    CHECK_EQ(cam_quality(c), 5);
+    cJSON *full = cam_list_json(&l, true);
+    cam_list_t r;
+    CHECK(cam_list_load(&r, full, NULL));
+    CHECK_EQ(cam_size(&r.cams[0]), 3);
+    CHECK_EQ(cam_quality(&r.cams[0]), 5);
+    cJSON_Delete(full);
+
+    /* the camera's own settings, read from its get_group text */
+    cJSON *o = cJSON_CreateObject();
+    cam_settings_json("VIDEO", "[VIDEO]\ntime_stamp=1\npower_line=60\ncolor=0\nexposure=4\nflip=1\nmirror=0\n"
+                               "dn_sch=3\nnight_mode=0\ncontrast=9\n", o);
+    cam_settings_json("SYSTEM", "[SYSTEM]\nled_mode=1\nirled_mode=1\nirled_lum=3\n", o);
+    char *j = cJSON_PrintUnformatted(o);
+    CHECK_STR(j, "{\"night\":3,\"light\":0,\"brightness\":4,\"flip\":1,\"mirror\":0,\"timestamp\":1,"
+                 "\"power_line\":60,\"ir_level\":3,\"status_light\":1}"); /* contrast=9 is out of range: left out */
+    cJSON_free(j);
+    cJSON_Delete(o);
+
+    /* and written back as set_group queries, one per group */
+    char q[256];
+    b = cJSON_Parse("{\"night\":0,\"flip\":true,\"brightness\":6,\"status_light\":false,\"size\":4}");
+    CHECK(!cam_settings_query("VIDEO", b, q, sizeof(q)));
+    CHECK_STR(q, "dn_sch=0&exposure=6&flip=1");
+    CHECK(!cam_settings_query("SYSTEM", b, q, sizeof(q)));
+    CHECK_STR(q, "led_mode=0");
+    cJSON_Delete(b);
+    b = cJSON_Parse("{\"timestamp\":1}");
+    CHECK(!cam_settings_query("SYSTEM", b, q, sizeof(q)));
+    CHECK_STR(q, "");
+    cJSON_Delete(b);
+    const char *wrong[] = {"{\"night\":1}", "{\"power_line\":55}", "{\"brightness\":8}", "{\"flip\":\"yes\"}",
+                           "{\"contrast\":4.5}"};
+    for (int i = 0; i < 5; i++) {
+        b = cJSON_Parse(wrong[i]);
+        CHECK(cam_settings_query("VIDEO", b, q, sizeof(q)) != NULL);
+        cJSON_Delete(b);
+    }
+}

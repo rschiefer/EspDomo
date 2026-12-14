@@ -64,6 +64,9 @@ const char *cam_put(cam_list_t *l, const cJSON *body, char *id_out, size_t id_le
     if (strlen(name) >= HUB_NAME_LEN) return "name too long";
     if (user && strlen(user) >= CAM_USER_LEN) return "user too long";
     if (pass && strlen(pass) >= CAM_PASS_LEN) return "password too long";
+    const cJSON *sz = cJSON_GetObjectItemCaseSensitive(body, "size"), *q = cJSON_GetObjectItemCaseSensitive(body, "quality");
+    if (sz && (!cJSON_IsNumber(sz) || sz->valueint < 2 || sz->valueint > 4)) return "size must be 2 (320x240), 3 (640x480) or 4 (1280x720)";
+    if (q && (!cJSON_IsNumber(q) || q->valueint < 1 || q->valueint > 5)) return "quality must be 1 (best) to 5";
     for (int i = 0; i < l->count; i++)
         if (&l->cams[i] != c && !strcmp(l->cams[i].host, host)) return "that camera is already added";
     if (!c) {
@@ -77,7 +80,10 @@ const char *cam_put(cam_list_t *l, const cJSON *body, char *id_out, size_t id_le
         memset(c, 0, sizeof(*c));
         memcpy(c->id, keep.id, sizeof(c->id));
         if (!pass) copy(c->pass, sizeof(c->pass), keep.pass);
+        c->size = keep.size, c->quality = keep.quality;
     }
+    if (sz) c->size = (uint8_t)sz->valueint;
+    if (q) c->quality = (uint8_t)q->valueint;
     copy(c->name, sizeof(c->name), name);
     copy(c->host, sizeof(c->host), host);
     if (user) copy(c->user, sizeof(c->user), user);
@@ -112,6 +118,8 @@ cJSON *cam_list_json(const cam_list_t *l, bool secrets)
         cJSON_AddStringToObject(o, "host", c->host);
         cJSON_AddStringToObject(o, "user", c->user);
         cJSON_AddBoolToObject(o, "motion", c->motion_on);
+        cJSON_AddNumberToObject(o, "size", cam_size(c));
+        cJSON_AddNumberToObject(o, "quality", cam_quality(c));
         if (secrets) {
             cJSON_AddStringToObject(o, "pass", c->pass);
             if (c->key[0]) cJSON_AddStringToObject(o, "key", c->key);
@@ -162,6 +170,9 @@ bool cam_list_load(cam_list_t *l, const cJSON *arr, const cam_list_t *keep)
         if (!c->key[0]) c->motion_on = false;
         const char *mac = str_of(x, "mac");
         if (mac && strlen(mac) < sizeof(c->mac)) copy(c->mac, sizeof(c->mac), mac);
+        const cJSON *sz = cJSON_GetObjectItemCaseSensitive(x, "size"), *q = cJSON_GetObjectItemCaseSensitive(x, "quality");
+        if (cJSON_IsNumber(sz) && sz->valueint >= 2 && sz->valueint <= 4) c->size = (uint8_t)sz->valueint;
+        if (cJSON_IsNumber(q) && q->valueint >= 1 && q->valueint <= 5) c->quality = (uint8_t)q->valueint;
         if (num >= n->next_n) n->next_n = num + 1;
     }
     *l = *n;
@@ -339,4 +350,79 @@ bool cam_set_motion(cam_t *c, bool on, const char *new_key)
 void cam_motion_path(const cam_t *c, char *out, size_t len)
 {
     snprintf(out, len, "/api/cams/%s/motion?key=%s", c->id, c->key);
+}
+
+/* ---- picture settings ---- */
+
+int cam_size(const cam_t *c) { return c->size >= 2 && c->size <= 4 ? c->size : 4; }
+int cam_quality(const cam_t *c) { return c->quality >= 1 && c->quality <= 5 ? c->quality : 1; }
+
+void cam_snapshot_path(const cam_t *c, bool live, char *out, size_t len)
+{
+    int q = cam_quality(c);
+    if (!live && q < 4) q = 4;
+    snprintf(out, len, "/img/snapshot.cgi?size=%d&quality=%d", cam_size(c), q);
+}
+
+/* ---- the camera's own settings ---- */
+
+typedef struct {
+    const char *name, *group, *key;
+    int min, max; /* allowed: min..max, except those in skip */
+    int skip;     /* -1 = none */
+} cam_setting_t;
+
+static const cam_setting_t SETTINGS[] = {
+    {"night", "VIDEO", "dn_sch", 0, 3, 1},
+    {"ir_level", "SYSTEM", "irled_lum", 0, 5, -1},
+    {"light", "VIDEO", "color", 0, 5, -1},
+    {"brightness", "VIDEO", "exposure", 1, 7, -1},
+    {"sharpness", "VIDEO", "sharpness", 1, 7, -1},
+    {"contrast", "VIDEO", "contrast", 1, 7, -1},
+    {"saturation", "VIDEO", "saturation", 1, 7, -1},
+    {"flip", "VIDEO", "flip", 0, 1, -1},
+    {"mirror", "VIDEO", "mirror", 0, 1, -1},
+    {"timestamp", "VIDEO", "time_stamp", 0, 1, -1},
+    {"power_line", "VIDEO", "power_line", 50, 60, -2}, /* 50 or 60 */
+    {"status_light", "SYSTEM", "led_mode", 0, 1, -1},
+};
+#define NSETTINGS (sizeof(SETTINGS) / sizeof(SETTINGS[0]))
+
+const char *const CAM_SETTING_GROUPS[2] = {"VIDEO", "SYSTEM"};
+
+static bool setting_ok(const cam_setting_t *s, int v)
+{
+    if (v < s->min || v > s->max || v == s->skip) return false;
+    return s->skip != -2 || v == s->min || v == s->max;
+}
+
+void cam_settings_json(const char *group, const char *text, cJSON *o)
+{
+    for (size_t i = 0; text && i < NSETTINGS; i++) {
+        if (strcmp(SETTINGS[i].group, group)) continue;
+        char v[12] = "";
+        query_value(text, SETTINGS[i].key, v, sizeof(v));
+        char *end;
+        long n = strtol(v, &end, 10);
+        if (v[0] && !*end && setting_ok(&SETTINGS[i], (int)n)) cJSON_AddNumberToObject(o, SETTINGS[i].name, (double)n);
+    }
+}
+
+const char *cam_settings_query(const char *group, const cJSON *body, char *out, size_t len)
+{
+    size_t n = 0;
+    out[0] = 0;
+    for (size_t i = 0; i < NSETTINGS; i++) {
+        const cJSON *x = cJSON_GetObjectItemCaseSensitive(body, SETTINGS[i].name);
+        if (!x) continue;
+        int v = cJSON_IsBool(x) ? cJSON_IsTrue(x) : x->valueint;
+        if ((!cJSON_IsNumber(x) && !cJSON_IsBool(x)) || (cJSON_IsNumber(x) && x->valuedouble != (double)v) ||
+            !setting_ok(&SETTINGS[i], v))
+            return "a camera setting is out of range";
+        if (strcmp(SETTINGS[i].group, group)) continue;
+        int w = snprintf(out + n, len - n, "%s%s=%d", n ? "&" : "", SETTINGS[i].key, v);
+        if (w < 0 || (size_t)w >= len - n) return "too many settings";
+        n += (size_t)w;
+    }
+    return NULL;
 }

@@ -15,6 +15,8 @@
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
+#include "freertos/idf_additions.h"
 #include "mbedtls/base64.h"
 #include "nvs.h"
 #include "backup.h"
@@ -196,6 +198,53 @@ static esp_err_t api_handler(httpd_req_t *req)
     return err;
 }
 
+/* a camera picture as a JPEG */
+static esp_err_t send_snapshot(httpd_req_t *req, const char *id, bool live)
+{
+    uint8_t *jpg;
+    size_t len;
+    uint32_t frame;
+    if (!cam_snapshot(id, live, 3000, &jpg, &len, &frame))
+        return json_reply(req, "404 Not Found", "{\"error\":\"no picture from this camera\"}");
+    char fr[12];
+    snprintf(fr, sizeof(fr), "%lu", (unsigned long)frame);
+    httpd_resp_set_type(req, "image/jpeg");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Frame", fr);
+    esp_err_t err = httpd_resp_send(req, (const char *)jpg, (ssize_t)len);
+    free(jpg);
+    return err;
+}
+
+typedef struct {
+    httpd_req_t *req; /* the async copy */
+    char id[16];
+    bool live;
+} snap_job_t;
+static QueueHandle_t s_snapq;
+
+/* sends queued snapshots; its stack is in PSRAM (it never writes flash) */
+static void snap_worker(void *arg)
+{
+    snap_job_t j;
+    for (;;) {
+        if (xQueueReceive(s_snapq, &j, portMAX_DELAY) != pdTRUE) continue;
+        send_snapshot(j.req, j.id, j.live);
+        httpd_req_async_handler_complete(j.req);
+    }
+}
+
+static void snap_workers_start(void)
+{
+    if (s_snapq) return;
+    s_snapq = xQueueCreate(6, sizeof(snap_job_t));
+    if (!s_snapq) return;
+    for (int i = 0; i < 2; i++)
+        if (xTaskCreatePinnedToCoreWithCaps(snap_worker, "snap", 4096, NULL, 4, NULL, tskNO_AFFINITY,
+                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
+            ESP_LOGW(TAG, "snapshot worker %d not started", i);
+}
+
 /* /api/cams...: the camera list (cam.c), and /api/cams/<id>/snapshot[?live=1] as a JPEG */
 static esp_err_t cams_handler(httpd_req_t *req)
 {
@@ -220,24 +269,20 @@ static esp_err_t cams_handler(httpd_req_t *req)
     if (q) *q = 0;
     size_t pl = strlen(path);
     if (req->method == HTTP_GET && pl > 19 && !strncmp(path, "/api/cams/", 10) && !strcmp(path + pl - 9, "/snapshot")) {
-        char id[16];
+        snap_job_t j = {.live = live};
         size_t n = pl - 9 - 10; /* "/api/cams/" */
-        if (n >= sizeof(id)) return json_reply(req, "404 Not Found", "{\"error\":\"no such camera\"}");
-        memcpy(id, path + 10, n);
-        id[n] = 0;
-        uint8_t *jpg;
-        size_t len;
-        uint32_t frame;
-        if (!cam_snapshot(id, live, 3000, &jpg, &len, &frame))
-            return json_reply(req, "404 Not Found", "{\"error\":\"no picture from this camera\"}");
-        char fr[12];
-        snprintf(fr, sizeof(fr), "%lu", (unsigned long)frame);
-        httpd_resp_set_type(req, "image/jpeg");
-        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-        httpd_resp_set_hdr(req, "X-Frame", fr);
-        esp_err_t err = httpd_resp_send(req, (const char *)jpg, (ssize_t)len);
-        free(jpg);
-        return err;
+        if (n >= sizeof(j.id)) return json_reply(req, "404 Not Found", "{\"error\":\"no such camera\"}");
+        memcpy(j.id, path + 10, n);
+        j.id[n] = 0;
+        /* sent by a snapshot worker: a picture (up to a few hundred KB, or a wait for the first
+         * one) doesn't hold up the server's other requests */
+        if (s_snapq && httpd_req_async_handler_begin(req, &j.req) == ESP_OK) {
+            if (xQueueSend(s_snapq, &j, 0) == pdTRUE) return ESP_OK;
+            send_snapshot(j.req, j.id, j.live); /* workers busy: here after all */
+            httpd_req_async_handler_complete(j.req);
+            return ESP_OK;
+        }
+        return send_snapshot(req, j.id, live);
     }
     char *body = NULL;
     if (req->content_len > 0) {
@@ -910,6 +955,7 @@ esp_err_t web_start(void)
     httpd_handle_t srv = NULL;
     esp_err_t err = httpd_start(&srv, &cfg);
     if (err != ESP_OK) return err;
+    snap_workers_start();
 
     const httpd_uri_t uris[] = {
         {.uri = "/", .method = HTTP_GET, .handler = root_get},
