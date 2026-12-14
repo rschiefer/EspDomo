@@ -60,7 +60,7 @@ static void export_fn(zw_ctrl_t *c, void *arg)
         cJSON_AddNumberToObject(p, "lon", lon);
     }
     cJSON *m = cJSON_AddObjectToObject(p, "mqtt");
-    static const char *const keys[] = {"uri", "user", "pass", "prefix", "disc"};
+    static const char *const keys[] = {"uri", "user", "pass", "prefix", "disc", "broker", "bpass"};
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
         if (storage_get_str("mqtt", keys[i], buf, sizeof(buf)) == ESP_OK) cJSON_AddStringToObject(m, keys[i], buf);
     }
@@ -252,6 +252,13 @@ static void apply_mqtt(const cJSON *p)
     for (int i = 0; i < 5; i++) {
         const cJSON *x = cJSON_GetObjectItemCaseSensitive(m, keys[i]);
         v[i] = cJSON_IsString(x) ? x->valuestring : NULL;
+    }
+    const cJSON *br = cJSON_GetObjectItemCaseSensitive(m, "broker"), *bp = cJSON_GetObjectItemCaseSensitive(m, "bpass");
+    if (cJSON_IsString(br) && !strcmp(br->valuestring, "1")) {
+        /* the broker on the hub, with the same login, so Home Assistant keeps connecting */
+        if (cJSON_IsString(bp) && strlen(bp->valuestring) >= 16 && strlen(bp->valuestring) < 25) storage_set_str("mqtt", "bpass", bp->valuestring);
+        if (mqtt_broker_configure(true, v[3] ? v[3] : "zwave", !v[4] || strcmp(v[4], "0")) != ESP_OK) ESP_LOGW(TAG, "MQTT broker not restored");
+        return;
     }
     if (!v[0] || !v[0][0]) return; /* MQTT was off */
     if (mqtt_configure(v[0], v[1], v[2] ? v[2] : "", v[3], !v[4] || strcmp(v[4], "0")) != ESP_OK) {

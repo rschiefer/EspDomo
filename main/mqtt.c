@@ -17,7 +17,10 @@
 #include "esp_app_desc.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "esp_random.h"
+#include "mosq_broker.h"
 #include "mqtt_client.h"
+#include "hub_registry.h"
 #include "storage.h"
 #include "zw_driver.h"
 #include "zw_defs.h"
@@ -34,6 +37,55 @@ typedef struct {
 } mqtt_cfg_t;
 
 static mqtt_cfg_t s_cfg;
+
+/* ---- the broker on the hub itself (optional): Home Assistant connects to it, and so does the
+ * hub's own client (over loopback). One login for both, made up on first use. ---- */
+#define BROKER_PORT 1883
+#define BROKER_USER "espdomo"
+#define BROKER_URI "mqtt://127.0.0.1:1883"
+static bool s_broker_on;            /* setting */
+static volatile int s_broker_state; /* 0 = never started, 1 = running, 2 = stopped (restart to start again) */
+static char s_broker_pass[25];
+
+static void broker_task(void *arg)
+{
+    (void)arg;
+    struct mosq_broker_config bc = {.host = "0.0.0.0", .port = BROKER_PORT, .tls_cfg = NULL};
+    ESP_LOGI(TAG, "broker listening on port %d", BROKER_PORT);
+    int rc = mosq_broker_run(&bc);
+    ESP_LOGW(TAG, "broker ended (%d)", rc);
+    s_broker_state = 2;
+    vTaskDeleteWithCaps(NULL); /* stack in PSRAM: the broker never writes flash */
+}
+
+static void broker_load(void)
+{
+    char v[4] = "0";
+    storage_get_str(NS, "broker", v, sizeof(v));
+    s_broker_on = v[0] == '1';
+    if (storage_get_str(NS, "bpass", s_broker_pass, sizeof(s_broker_pass)) != ESP_OK || strlen(s_broker_pass) < 16) {
+        static const char A[] = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        for (int i = 0; i < 20; i++) s_broker_pass[i] = A[esp_random() % (sizeof(A) - 1)];
+        s_broker_pass[20] = 0;
+        storage_set_str(NS, "bpass", s_broker_pass);
+    }
+}
+
+static void broker_apply(void)
+{
+    if (s_broker_on) mosq_broker_set_login(BROKER_USER, s_broker_pass);
+    if (s_broker_on && s_broker_state == 0) {
+        s_broker_state = 1;
+        /* stack in PSRAM: the broker never writes flash */
+        if (xTaskCreatePinnedToCoreWithCaps(broker_task, "broker", 6144, NULL, 4, NULL, tskNO_AFFINITY,
+                                            MALLOC_CAP_SPIRAM) != pdPASS) {
+            s_broker_state = 0;
+            ESP_LOGE(TAG, "broker: no memory to start");
+        }
+    } else if (!s_broker_on && s_broker_state == 1) {
+        mosq_broker_stop();
+    }
+}
 static esp_mqtt_client_handle_t s_client;
 static SemaphoreHandle_t s_lock; /* guards s_client/s_cfg against reconfigure */
 static RingbufHandle_t s_ring;
@@ -125,6 +177,50 @@ static void publisher_task(void *arg)
 
 /* ---- controller side (driver task) ---- */
 
+/* The name and room the user gave the device in the hub (Devices › settings), over the Z-Wave
+ * node's own: Home Assistant should show the same names as the hub. */
+static void use_hub_names(const zw_ctrl_t *c, uint16_t node, cJSON *cfg)
+{
+    cJSON *dev = cJSON_GetObjectItem(cfg, "device");
+    const cJSON *devs = cJSON_GetObjectItem(hub_registry_root(zw_driver_registry()), "devices");
+    if (!dev || !devs) return;
+    char id[32];
+    snprintf(id, sizeof(id), "zwave_%08lx_%u", (unsigned long)c->info.home_id, node);
+    const cJSON *e = cJSON_GetObjectItem(devs, id);
+    const cJSON *name = cJSON_GetObjectItem(e, "name"), *area = cJSON_GetObjectItem(e, "area");
+    if (cJSON_IsString(name) && name->valuestring[0]) cJSON_ReplaceItemInObject(dev, "name", cJSON_CreateString(name->valuestring));
+    if (cJSON_IsString(area) && area->valuestring[0]) {
+        cJSON_DeleteItemFromObject(dev, "suggested_area");
+        cJSON_AddStringToObject(dev, "suggested_area", area->valuestring);
+    }
+}
+
+/* the node's details plus the hub's name and room for it: a change means announce again */
+static uint32_t device_sig(const zw_ctrl_t *c, const zw_node_t *n)
+{
+    uint32_t h = zw_mqtt_device_signature(n);
+    const cJSON *devs = cJSON_GetObjectItem(hub_registry_root(zw_driver_registry()), "devices");
+    char id[32];
+    snprintf(id, sizeof(id), "zwave_%08lx_%u", (unsigned long)c->info.home_id, n->info.id);
+    const cJSON *e = devs ? cJSON_GetObjectItem(devs, id) : NULL;
+    const char *parts[2] = {cJSON_GetStringValue(cJSON_GetObjectItem(e, "name")), cJSON_GetStringValue(cJSON_GetObjectItem(e, "area"))};
+    for (int i = 0; i < 2; i++)
+        for (const char *p = parts[i] ? parts[i] : ""; *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
+    return h;
+}
+
+/* the climate entity's target / low / high for the thermostat's current mode */
+static void publish_climate(const zw_node_t *n, uint8_t ep)
+{
+    char t[24], lo[24], hi[24], topic[96];
+    zw_mqtt_climate_payloads(n, ep, t, lo, hi, sizeof(t));
+    const char *which[] = {"target", "low", "high"}, *pl[] = {t, lo, hi};
+    for (int i = 0; i < 3; i++) {
+        zw_mqtt_climate_topic(s_cfg.prefix, n->info.id, ep, which[i], topic, sizeof(topic));
+        push(topic, pl[i], strlen(pl[i]), true);
+    }
+}
+
 static void announce(zw_ctrl_t *c, const zw_node_t *n, const zw_value_t *v)
 {
     if (!s_cfg.discovery || n->info.id >= MAX_NODE_ID) return;
@@ -133,13 +229,14 @@ static void announce(zw_ctrl_t *c, const zw_node_t *n, const zw_value_t *v)
     char topic[160];
     cJSON *cfg = zw_mqtt_discovery(c, s_cfg.prefix, "homeassistant", n, v, topic, sizeof(topic));
     if (!cfg) return;
+    use_hub_names(c, n->info.id, cfg);
     char *s = cJSON_PrintUnformatted(cfg);
     cJSON_Delete(cfg);
     /* marked only once queued: a full ring retries on the next publish of this value */
     bool ok = s && push(topic, s, strlen(s), true);
     if (ok) {
         s_announced[n->info.id] |= 1ull << idx;
-        s_devsig[n->info.id] = zw_mqtt_device_signature(n);
+        s_devsig[n->info.id] = device_sig(c, n);
     }
     free(s);
     /* The thermostat's climate entity names its setpoint/temperature/state topics: announce it
@@ -164,6 +261,7 @@ static void announce_extras(zw_ctrl_t *c, const zw_node_t *n)
         char topic[160];
         cJSON *cfg = zw_mqtt_node_extra(c, s_cfg.prefix, "homeassistant", n, i, topic, sizeof(topic));
         if (!cfg) continue;
+        use_hub_names(c, n->info.id, cfg);
         char *s = cJSON_PrintUnformatted(cfg);
         cJSON_Delete(cfg);
         ok = s && push(topic, s, strlen(s), true) && ok;
@@ -198,7 +296,7 @@ static void publish_diag(const zw_node_t *n, bool force)
 static void reannounce_if_changed(zw_ctrl_t *c, const zw_node_t *n)
 {
     uint16_t id = n->info.id;
-    if (id >= MAX_NODE_ID || !s_announced[id] || s_devsig[id] == zw_mqtt_device_signature(n)) return;
+    if (id >= MAX_NODE_ID || !s_announced[id] || s_devsig[id] == device_sig(c, n)) return;
     s_announced[id] = 0;
     s_extras[id] = 0;
     for (int i = 0; i < n->value_count; i++) announce(c, n, &n->values[i]);
@@ -226,6 +324,7 @@ static void publish_value(zw_ctrl_t *c, const zw_node_t *n, const zw_value_t *v,
     zw_mqtt_state_topic(s_cfg.prefix, n->info.id, v, topic, sizeof(topic));
     zw_mqtt_state_payload(v, payload, sizeof(payload));
     push(topic, payload, strlen(payload), retained);
+    if ((v->cc == CC_THERMOSTAT_MODE && v->prop == 0) || v->cc == CC_THERMOSTAT_SETPOINT) publish_climate(n, v->endpoint);
 }
 
 /* The controller's own HA device: diagnostics + buttons (driver task). */
@@ -548,6 +647,8 @@ esp_err_t mqtt_start(void)
     /* publishing runs mbedtls_ssl_write on this stack for mqtts:// */
     /* stack in PSRAM: this task never writes flash */
     xTaskCreatePinnedToCoreWithCaps(publisher_task, "mqtt_pub", 6144, NULL, 4, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+    broker_load();
+    broker_apply();
     load_cfg(&s_cfg);
     return client_start();
 }
@@ -588,6 +689,17 @@ const char *mqtt_config_problem(const char *uri, const char *user, const char *p
     return NULL;
 }
 
+esp_err_t mqtt_broker_configure(bool on, const char *prefix, bool discovery)
+{
+    if (!s_cfg_lock) return ESP_ERR_INVALID_STATE;
+    storage_set_str(NS, "broker", on ? "1" : "0");
+    broker_load(); /* the setting, and the password (a restored backup may have brought one) */
+    broker_apply();
+    /* the hub's own client talks to it; off: MQTT off too */
+    return on ? mqtt_configure(BROKER_URI, BROKER_USER, s_broker_pass, prefix, discovery)
+              : mqtt_configure("", "", "", prefix, discovery);
+}
+
 esp_err_t mqtt_configure(const char *uri, const char *user, const char *pass, const char *prefix, bool discovery)
 {
     if (mqtt_config_problem(uri, user, pass, prefix)) return ESP_ERR_INVALID_ARG;
@@ -624,4 +736,13 @@ void mqtt_status_json(cJSON *o)
     cJSON_AddNumberToObject(o, "sets", s_sets);
     cJSON_AddNumberToObject(o, "sets_dropped", s_sets_dropped);
     cJSON_AddNumberToObject(o, "dropped", s_dropped);
+    cJSON *b = cJSON_AddObjectToObject(o, "broker");
+    cJSON_AddBoolToObject(b, "on", s_broker_on);
+    cJSON_AddBoolToObject(b, "running", s_broker_state == 1);
+    if (s_broker_on && s_broker_state == 2) cJSON_AddBoolToObject(b, "restart_needed", true);
+    cJSON_AddNumberToObject(b, "port", BROKER_PORT);
+    if (s_broker_on) {
+        cJSON_AddStringToObject(b, "user", BROKER_USER);
+        cJSON_AddStringToObject(b, "password", s_broker_pass);
+    }
 }

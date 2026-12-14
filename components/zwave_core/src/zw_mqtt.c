@@ -153,6 +153,48 @@ static void topics_of(const char *prefix, uint16_t node, const zw_value_t *v, ch
     if (set) snprintf(set, setlen, "%s/set", state);
 }
 
+/* The setpoints a climate entity shows depend on the mode: one target in heat or cool, a
+ * low/high range in auto. Home Assistant expects exactly that (a value on the single topic hides
+ * the range and the other way round), so the hub publishes three topics of its own per thermostat,
+ * each "None" when it doesn't apply. */
+void zw_mqtt_climate_topic(const char *prefix, uint16_t node, uint8_t ep, const char *which, char *buf, size_t len)
+{
+    snprintf(buf, len, "%s/node%u/climate%u/%s", prefix, node, ep, which);
+}
+
+/* the setpoint type the single target means in this mode, 0 = none (off, range, fan only…) */
+static uint8_t target_type(const zw_node_t *n, uint8_t ep, int mode)
+{
+    switch (mode) {
+    case 1: case 4: case 7: return 1;                                                  /* heat, aux, furnace */
+    case 2: return 2;                                                                  /* cool */
+    case 11: return zw_node_value(n, ep, CC_THERMOSTAT_SETPOINT, 11, 0) ? 11 : 1;      /* energy save heat */
+    case 12: return zw_node_value(n, ep, CC_THERMOSTAT_SETPOINT, 12, 0) ? 12 : 2;      /* energy save cool */
+    default: return 0;
+    }
+}
+
+static bool range_mode(int mode) { return mode == 3 || mode == 10; } /* auto, auto changeover */
+
+void zw_mqtt_climate_payloads(const zw_node_t *n, uint8_t ep, char *target, char *low, char *high, size_t len)
+{
+    snprintf(target, len, "None");
+    snprintf(low, len, "None");
+    snprintf(high, len, "None");
+    const zw_value_t *m = zw_node_value(n, ep, CC_THERMOSTAT_MODE, 0, 0);
+    if (!m) return;
+    int mode = (int)m->value;
+    uint8_t t = target_type(n, ep, mode);
+    const zw_value_t *sp = t ? zw_node_value(n, ep, CC_THERMOSTAT_SETPOINT, t, 0) : NULL;
+    if (sp) zw_value_format(sp, target, len);
+    if (range_mode(mode)) {
+        const zw_value_t *h = zw_node_value(n, ep, CC_THERMOSTAT_SETPOINT, 1, 0);
+        const zw_value_t *c = zw_node_value(n, ep, CC_THERMOSTAT_SETPOINT, 2, 0);
+        if (h) zw_value_format(h, low, len);
+        if (c) zw_value_format(c, high, len);
+    }
+}
+
 /* One climate entity for a thermostat, on its mode value: mode, setpoint(s), current
  * temperature and what it is doing, each from its own value topic. */
 static void climate_config(cJSON *o, const char *prefix, const zw_node_t *n, const zw_value_t *mode)
@@ -187,15 +229,18 @@ static void climate_config(cJSON *o, const char *prefix, const zw_node_t *n, con
     const zw_value_t *sp = heat ? heat : cool;
     bool f = sp ? sp->scale == 1 : false;
     if (sp) {
-        topics_of(prefix, id, sp, st, sizeof(st), set, sizeof(set));
+        zw_mqtt_climate_topic(prefix, id, ep, "target", st, sizeof(st));
+        snprintf(set, sizeof(set), "%s/set", st);
         cJSON_AddStringToObject(o, "temperature_state_topic", st);
         cJSON_AddStringToObject(o, "temperature_command_topic", set);
     }
-    if (heat && cool) {
-        topics_of(prefix, id, heat, st, sizeof(st), set, sizeof(set));
+    if (heat && cool && (mask & ((1u << 3) | (1u << 10)))) {
+        zw_mqtt_climate_topic(prefix, id, ep, "low", st, sizeof(st));
+        snprintf(set, sizeof(set), "%s/set", st);
         cJSON_AddStringToObject(o, "temperature_low_state_topic", st);
         cJSON_AddStringToObject(o, "temperature_low_command_topic", set);
-        topics_of(prefix, id, cool, st, sizeof(st), set, sizeof(set));
+        zw_mqtt_climate_topic(prefix, id, ep, "high", st, sizeof(st));
+        snprintf(set, sizeof(set), "%s/set", st);
         cJSON_AddStringToObject(o, "temperature_high_state_topic", st);
         cJSON_AddStringToObject(o, "temperature_high_command_topic", set);
     }
@@ -210,6 +255,11 @@ static void climate_config(cJSON *o, const char *prefix, const zw_node_t *n, con
     if (cur) {
         topics_of(prefix, id, cur, st, sizeof(st), NULL, 0);
         cJSON_AddStringToObject(o, "current_temperature_topic", st);
+        /* the sensor may use the other scale than the setpoints (21 °C next to 67 °F setpoints) */
+        if (f && cur->scale == 0)
+            cJSON_AddStringToObject(o, "current_temperature_template", "{{ (value | float * 1.8 + 32) | round(1) }}");
+        else if (!f && cur->scale == 1)
+            cJSON_AddStringToObject(o, "current_temperature_template", "{{ ((value | float - 32) / 1.8) | round(1) }}");
     }
     const zw_value_t *fan = zw_node_value(n, ep, CC_THERMOSTAT_FAN_MODE, 0, 0);
     if (fan) {
@@ -558,6 +608,27 @@ zw_status_t zw_mqtt_handle_set(zw_ctrl_t *c, const char *prefix, const char *top
     unsigned node, ep, cc, prop, prop2;
     char tail[8], word[16];
     int used = 0;
+    /* the climate entity's target / low / high: the setpoint they mean now */
+    if (sscanf(topic + pl + 5, "%u/climate%u/%15[a-z]/set%n", &node, &ep, word, &used) == 3 && used &&
+        topic[pl + 5 + used] == 0) {
+        const zw_node_t *n = node && node <= 4000 && ep <= 127 ? zw_ctrl_node(c, (uint16_t)node) : NULL;
+        const zw_value_t *m = n ? zw_node_value(n, (uint8_t)ep, CC_THERMOSTAT_MODE, 0, 0) : NULL;
+        uint8_t type = !strcmp(word, "low") ? 1 : !strcmp(word, "high") ? 2
+                     : !strcmp(word, "target") && m ? target_type(n, (uint8_t)ep, (int)m->value) : 0;
+        char p[24];
+        if (!n || !type || payload_len >= sizeof(p)) return ZW_ERR_INVALID;
+        memcpy(p, payload, payload_len);
+        p[payload_len] = 0;
+        char *end;
+        double d = strtod(p, &end);
+        while (*end && isspace((unsigned char)*end)) end++;
+        if (end == p || *end || d < -100 || d > 200) return ZW_ERR_INVALID;
+        const zw_value_t *cur = zw_node_value(n, (uint8_t)ep, CC_THERMOSTAT_SETPOINT, type, 0);
+        if (!cur) return ZW_ERR_INVALID;
+        d *= 10; /* degrees -> tenths */
+        return zw_ctrl_set_value(c, (uint16_t)node, (uint8_t)ep, CC_THERMOSTAT_SETPOINT, type,
+                                 (int32_t)(d < 0 ? d - 0.5 : d + 0.5), cur->size);
+    }
     if (sscanf(topic + pl + 5, "%u/%15[a-z_]/set%n", &node, word, &used) == 2 && used &&
         topic[pl + 5 + used] == 0) {
         if (node == 0 || node > 4000) return ZW_ERR_INVALID;

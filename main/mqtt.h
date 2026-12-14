@@ -15,6 +15,9 @@ esp_err_t mqtt_start(void);
 /* Save settings and (re)start the client. uri NULL or "" disables MQTT. */
 esp_err_t mqtt_configure(const char *uri, const char *user, const char *pass, const char *prefix,
                          bool discovery);
+/* The broker on the hub (port 1883, user "espdomo", a password made up once): on, the hub's
+ * own client connects to it and Home Assistant can too; off, MQTT is off. */
+esp_err_t mqtt_broker_configure(bool on, const char *prefix, bool discovery);
 /* What is wrong with these settings (for the user), NULL if nothing. mqtt_configure refuses
  * them with ESP_ERR_INVALID_ARG. */
 const char *mqtt_config_problem(const char *uri, const char *user, const char *pass, const char *prefix);

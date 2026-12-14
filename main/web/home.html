@@ -754,9 +754,13 @@ header :focus-visible, .sidenav :focus-visible { outline-color: #8FA9C4; }
     <div class="stab" id="stMqtt">
       <h4>MQTT broker <span class="dev" id="mqttState"></span></h4>
       <p class="dev">Sends Z-Wave devices to Home Assistant (or anything else that speaks MQTT). Empty broker = off.</p>
+      <label class="chk"><input type="checkbox" id="mqttBroker"> Run the broker on this hub (nothing else to install: Home Assistant connects to the hub)</label>
+      <div class="dev" id="mqttBrokerInfo"></div>
+      <div id="mqttOwn">
       <label>Broker <input type="text" id="mqttUri" placeholder="mqtt://192.168.1.10:1883" autocomplete="off"></label>
       <label>User <input type="text" id="mqttUser" autocomplete="off"></label>
       <label>Password <input type="password" id="mqttPass" placeholder="unchanged" autocomplete="new-password"></label>
+      </div>
       <label>Topic prefix <input type="text" id="mqttPrefix" placeholder="zwave" autocomplete="off"></label>
       <label class="chk"><input type="checkbox" id="mqttDisc" checked> Home Assistant discovery</label>
       <div class="actions"><button class="primary" id="btnMqtt">Save MQTT</button></div>
@@ -3913,7 +3917,15 @@ function renderSettings() {
     setLoaded.mqtt = true;
     $("mqttUri").value = m.uri || ""; $("mqttUser").value = m.user || "";
     $("mqttPrefix").value = m.prefix || "zwave"; $("mqttDisc").checked = m.discovery !== false;
+    $("mqttBroker").checked = !!(m.broker && m.broker.on);
+    mqttBrokerShow();
   }
+  /* what to type into Home Assistant's MQTT setup */
+  const b = m.broker || {}, ip = w.ip || "this hub's address";
+  $("mqttBrokerInfo").replaceChildren(...(!b.on ? [] : b.restart_needed ? ["The broker was stopped: restart the hub to start it again."] : [
+    "In Home Assistant: Settings → Devices & services → Add integration → MQTT, then broker ",
+    el("b", { text: ip }), ` (or the hub's Tailscale address), port ${b.port}, username `, el("b", { text: b.user }),
+    ", password ", el("code", { text: b.password }), "."]));
   /* Tailscale */
   $("tsState").textContent = !ts.enabled ? "(off)" : `(${ts.state || "off"}${ts.ip ? " · " + ts.ip : ""}${ts.error ? ": " + ts.error : ""})`;
   const info = $("tsInfo");
@@ -4027,7 +4039,15 @@ $("btnWifi").addEventListener("click", () => {
   if (confirm(`Join “${ssid}” and restart? Afterwards open http://espdomo.local (or the hub's new address).`))
     setPost("/api/system/wifi", { ssid, password }, "Saved, restarting…");
 });
+function mqttBrokerShow() { $("mqttOwn").hidden = $("mqttBroker").checked; }
+$("mqttBroker").addEventListener("change", mqttBrokerShow);
 $("btnMqtt").addEventListener("click", async () => {
+  const was = !!((((setStatus || {}).system || {}).mqtt || {}).broker || {}).on, on = $("mqttBroker").checked;
+  if (on || was) { /* the hub's own broker: turning it on, saving with it on, or turning it off */
+    if (await setPost("/api/system/mqtt", { broker: on, prefix: $("mqttPrefix").value.trim() || "zwave", discovery: $("mqttDisc").checked },
+      on ? "Broker on, connecting…" : "Broker off, MQTT off")) setTimeout(loadSettings, 1500);
+    return;
+  }
   const body = { uri: $("mqttUri").value.trim(), user: $("mqttUser").value.trim(),
                  prefix: $("mqttPrefix").value.trim() || "zwave", discovery: $("mqttDisc").checked };
   if ($("mqttPass").value) body.password = $("mqttPass").value;

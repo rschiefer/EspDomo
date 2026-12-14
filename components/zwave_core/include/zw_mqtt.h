@@ -52,6 +52,11 @@ bool zw_mqtt_discovery_topic(const zw_ctrl_t *c, const char *disc_prefix, const 
 /* Values the thermostat's climate entity (on its Thermostat Mode value) reads: setpoints,
  * operating state, air temperature. When one first appears, announce the mode value again. */
 bool zw_mqtt_climate_input(const zw_value_t *v);
+/* The climate entity's own setpoint topics: <prefix>/node<id>/climate<ep>/{target,low,high}, and
+ * their payloads for the current mode ("None" where they don't apply). Republish them when the
+ * mode or a setpoint changes. Their /set topics go through zw_mqtt_handle_set. */
+void zw_mqtt_climate_topic(const char *prefix, uint16_t node, uint8_t ep, const char *which, char *buf, size_t len);
+void zw_mqtt_climate_payloads(const zw_node_t *n, uint8_t ep, char *target, char *low, char *high, size_t len);
 
 /* Per-node entities that aren't a value: node status and signal strength (diagnostics, from
  * <prefix>/node<id>/diag), Identify and Refresh buttons (<prefix>/node<id>/<cmd>/set) and a

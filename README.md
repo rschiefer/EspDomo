@@ -924,6 +924,18 @@ ignores the window and the rule fires. **Run** ignores the window.
 
 Settings → Home Assistant (MQTT), or on the console: `mqtt mqtt://192.168.1.10:1883 user password`.
 Devices then appear in Home Assistant automatically, through MQTT discovery.
+
+**No broker yet?** Tick **Run the broker on this hub**: the hub runs Mosquitto itself on port
+1883 (user `espdomo`, a password it makes up once and shows there) and connects to it. In Home
+Assistant add the MQTT integration with the hub's address (or its Tailscale address), port 1883
+and that login. Clients without the login are refused. It's in the one-file backup, password
+included, so a restored hub keeps working with Home Assistant. Costs about 80 KB of flash; its
+data stays in PSRAM.
+
+Names and rooms given in the hub (device settings) are what Home Assistant shows, and a rename
+is sent again. A thermostat's target follows its mode, as Home Assistant expects: one target
+(the heating or cooling setpoint) in heat or cool, a low / high range in auto
+(`<prefix>/node<id>/climate<ep>/target|low|high`, with `/set`).
 `mqtts://` works with brokers whose certificate is signed by a public CA (it
 is checked against the built-in CA bundle); a self-signed broker certificate
 is refused. If the client can't connect, the MQTT tab shows why.
@@ -1256,6 +1268,11 @@ It builds on, without including their source in this repository:
   the IDF component manager at build time.
 - Apache NimBLE (Apache-2.0), the Bluetooth stack inside ESP-IDF, for the scan.
 
+It includes, in `components/mosquitto`, the Espressif port of
+[Eclipse Mosquitto](https://mosquitto.org) (EPL-2.0 / EDL-1.0; port files Apache-2.0), the MQTT
+broker the hub can run for Home Assistant, with a login check and PSRAM use added (listed in
+`components/mosquitto/ESPDOMO.md`).
+
 It includes, in `components/microlink`, [MicroLink](https://github.com/CamM2325/microlink)
 (MIT) with its bundled [wireguard-lwip](https://github.com/smartalock/wireguard-lwip)
 (BSD-3-Clause), with small memory changes listed in `components/microlink/ESPDOMO.md`.
@@ -1267,7 +1284,7 @@ converted to outlines; no font files are included.
 registry (manufacturer prefixes of hardware addresses), keeping only makers of
 home devices.
 
-Apart from `components/microlink`, all code here was written for this project. [Z-Wave JS](https://github.com/zwave-js/zwave-js)
+Apart from `components/microlink` and `components/mosquitto`, all code here was written for this project. [Z-Wave JS](https://github.com/zwave-js/zwave-js)
 (MIT) and the public Z-Wave specifications were used as behavioural references
 only; no Silicon Labs SDK code (MSLA) is included.
 

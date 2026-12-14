@@ -5,6 +5,7 @@
 #include "harness.h"
 #include "testing.h"
 #include "zw_defs.h"
+#include "zw_api.h"
 #include "zw_mqtt.h"
 
 static harness_t H;
@@ -97,8 +98,9 @@ TEST(mqtt_discovery_and_state)
             CHECK(strstr(str(o, "mode_state_template"), q) != NULL);
             CHECK(strstr(str(o, "mode_command_template"), q) != NULL);
         }
-        CHECK_STR(str(o, "temperature_command_topic"), "zwave/node7/0_67_1_0/set");
-        CHECK_STR(str(o, "temperature_state_topic"), "zwave/node7/0_67_1_0");
+        /* setpoints through the hub's own topics, which follow the mode (one target or a range) */
+        CHECK_STR(str(o, "temperature_command_topic"), "zwave/node7/climate0/target/set");
+        CHECK_STR(str(o, "temperature_state_topic"), "zwave/node7/climate0/target");
         CHECK_STR(str(o, "temperature_unit"), "F");
         CHECK(cJSON_GetObjectItem(o, "state_topic") == NULL);
         CHECK(strstr(str(o, "current_temperature_topic"), "zwave/node7/0_49_1_0") != NULL);
@@ -106,6 +108,42 @@ TEST(mqtt_discovery_and_state)
         CHECK(strstr(str(o, "action_template"), "'heating'") != NULL);
     }
     cJSON_Delete(o);
+    {
+        zw_node_t *n7 = zw_ctrl_node(&h->ctrl, 7);
+        zw_value_t *mode = (zw_value_t *)zw_node_value(n7, 0, CC_THERMOSTAT_MODE, 0, 0);
+        const zw_value_t *hsp = zw_node_value(n7, 0, CC_THERMOSTAT_SETPOINT, 1, 0);
+        const zw_value_t *csp = zw_node_value(n7, 0, CC_THERMOSTAT_SETPOINT, 2, 0);
+        char t[24], lo[24], hi[24], hs[24], cs[24];
+        if (mode && hsp) {
+            zw_value_format(hsp, hs, sizeof(hs));
+            if (csp) zw_value_format(csp, cs, sizeof(cs));
+            int32_t was = mode->value;
+            mode->value = 1; /* heat: one target, the heating setpoint */
+            zw_mqtt_climate_payloads(n7, 0, t, lo, hi, sizeof(t));
+            CHECK_STR(t, hs);
+            CHECK_STR(lo, "None");
+            CHECK_STR(hi, "None");
+            if (csp) {
+                mode->value = 2; /* cool */
+                zw_mqtt_climate_payloads(n7, 0, t, lo, hi, sizeof(t));
+                CHECK_STR(t, cs);
+                mode->value = 3; /* auto: the range */
+                zw_mqtt_climate_payloads(n7, 0, t, lo, hi, sizeof(t));
+                CHECK_STR(t, "None");
+                CHECK_STR(lo, hs);
+                CHECK_STR(hi, cs);
+            }
+            mode->value = 0; /* off: nothing */
+            zw_mqtt_climate_payloads(n7, 0, t, lo, hi, sizeof(t));
+            CHECK_STR(t, "None");
+            mode->value = was;
+        } else {
+            CHECK(!"thermostat values");
+        }
+        char tt[64];
+        zw_mqtt_climate_topic("zwave", 7, 0, "low", tt, sizeof(tt));
+        CHECK_STR(tt, "zwave/node7/climate0/low");
+    }
     {
         const zw_value_t *sp = zw_node_value(zw_ctrl_node(&h->ctrl, 7), 0, CC_THERMOSTAT_SETPOINT, 1, 0);
         CHECK(sp && zw_mqtt_climate_input(sp));
@@ -264,6 +302,15 @@ TEST(mqtt_set_commands)
     CHECK_EQ(set(h, "zwave/node7/0_64_0_0/set", "1"), ZW_OK);
     h_run(h, 1000);
     CHECK_EQ(th->tmode, 1);
+    /* its target means the heating setpoint in heat mode; low / high are heating / cooling */
+    CHECK_EQ(set(h, "zwave/node7/climate0/target/set", "69"), ZW_OK);
+    h_run(h, 1000);
+    CHECK_EQ(th->setpoint_x10[1], 690);
+    CHECK_EQ(set(h, "zwave/node7/climate0/low/set", "66.5"), ZW_OK);
+    h_run(h, 1000);
+    CHECK_EQ(th->setpoint_x10[1], 665);
+    CHECK_EQ(set(h, "zwave/node7/climate0/middle/set", "66"), ZW_ERR_INVALID);
+    CHECK_EQ(set(h, "zwave/node7/climate0/target/set", "warm"), ZW_ERR_INVALID);
     CHECK_EQ(set(h, "zwave/node4/0_38_0_0/set", "OFF"), ZW_OK);
     h_run(h, 1000);
     CHECK_EQ(dim->level, 0);

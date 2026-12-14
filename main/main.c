@@ -128,7 +128,20 @@ static int sys_request(void *ctx, const char *method, const char *path, cJSON *b
     if (!strcmp(path, "/api/system/mqtt") && post) {
         cJSON *uri = cJSON_GetObjectItem(body, "uri"), *user = cJSON_GetObjectItem(body, "user");
         cJSON *pass = cJSON_GetObjectItem(body, "password"), *prefix = cJSON_GetObjectItem(body, "prefix");
-        cJSON *disc = cJSON_GetObjectItem(body, "discovery");
+        cJSON *disc = cJSON_GetObjectItem(body, "discovery"), *broker = cJSON_GetObjectItem(body, "broker");
+        if (cJSON_IsBool(broker)) {
+            const char *px0 = cJSON_IsString(prefix) ? prefix->valuestring : "zwave";
+            const char *why0 = mqtt_config_problem(NULL, NULL, NULL, px0);
+            if (why0) {
+                char m[128];
+                snprintf(m, sizeof(m), "{\"error\":\"%s\"}", why0);
+                return json_reply(out, 400, m);
+            }
+            esp_err_t e0 = mqtt_broker_configure(cJSON_IsTrue(broker), px0, disc ? cJSON_IsTrue(disc) : true);
+            if (e0 == ESP_ERR_INVALID_STATE)
+                return json_reply(out, 409, "{\"error\":\"MQTT not available (no network at boot): reboot once WiFi works\"}");
+            return e0 == ESP_OK ? json_reply(out, 200, "{\"result\":\"ok\"}") : json_reply(out, 500, "{\"error\":\"out of memory\"}");
+        }
         const char *u = cJSON_IsString(uri) ? uri->valuestring : "", *us = cJSON_IsString(user) ? user->valuestring : "";
         const char *pw = cJSON_IsString(pass) ? pass->valuestring : NULL;
         const char *px = cJSON_IsString(prefix) ? prefix->valuestring : "zwave";

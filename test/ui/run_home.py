@@ -1122,6 +1122,21 @@ def main():
           "prefix": "zwave", "discovery": True, "password": "pw"}, f"mqtt settings -> {p}")
     ctx.eval('setStatus.system.mqtt = { configured: true, connected: false, error: "can\'t connect: SSL_HANDSHAKE" }; renderSettings()')
     check("SSL_HANDSHAKE" in ctx.eval('document.getElementById("mqttState").textContent'), "mqtt error shown")
+    # the broker on the hub: one tick, then what to type into Home Assistant
+    ctx.eval('document.getElementById("mqttBroker").checked = true; mqttBrokerShow();'
+             'document.getElementById("btnMqtt").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/system/mqtt" and p[0]["body"] == {"broker": True, "prefix": "zwave", "discovery": True}, f"broker on -> {p}")
+    check(ctx.eval('document.getElementById("mqttOwn").hidden'), "the broker fields hide when the hub runs the broker")
+    ctx.eval('setStatus.system.mqtt = { configured: true, connected: true, published: 3, broker: { on: true, running: true, port: 1883,'
+             ' user: "espdomo", password: "Secret12345678901234" } }; renderSettings()')
+    bi = ctx.eval('document.getElementById("mqttBrokerInfo").textContent')
+    check("port 1883" in bi and "espdomo" in bi and "Secret12345678901234" in bi, f"how to connect Home Assistant {bi!r}")
+    ctx.eval('document.getElementById("mqttBroker").checked = false; document.getElementById("btnMqtt").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["body"] == {"broker": False, "prefix": "zwave", "discovery": True}, f"broker off -> {p}")
     # Protocols: one card each, each opens its own page
     ctx.eval('document.getElementById("tabProtocols").click()')
     settle()
