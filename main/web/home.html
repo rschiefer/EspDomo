@@ -954,6 +954,7 @@ function climateControls(e) {
   }
   const info = [];
   if (a.current_temperature !== undefined) info.push(`now ${a.current_temperature}°`);
+  if (a.current_humidity !== undefined) info.push(`${Math.round(a.current_humidity)}% humidity`);
   if (a.hvac_action) info.push(a.hvac_action === "fan" ? "fan running" : a.hvac_action);
   if (info.length) parts.push(el("div", { class: "dev", text: info.join(" · ") }));
   return parts;

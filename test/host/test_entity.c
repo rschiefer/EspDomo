@@ -135,6 +135,9 @@ TEST(entity_lists_and_devices)
     if (e) CHECK(e->supported_features & HUB_CLIMATE_TARGET_TEMP_RANGE);
     e = find(list, n, uid(h, 5, 0, CC_THERMOSTAT_SETPOINT, 1, 0));
     CHECK(e && !strcmp(e->domain, "number"));
+    /* ... kept with the device's settings: the thermostat tile sets them */
+    if (e) CHECK(e->entity_category && !strcmp(e->entity_category, "config"));
+    if (e) CHECK_STR(e->name, "Heating setpoint");
 
     /* power strip: endpoint entities carry the endpoint in the name */
     zw_node_t *p6 = zw_ctrl_node(&h->ctrl, 6);

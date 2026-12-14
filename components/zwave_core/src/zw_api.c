@@ -182,9 +182,16 @@ const char *zw_value_label(const zw_value_t *v, char *buf, size_t len)
         break;
     case CC_THERMOSTAT_FAN_STATE: snprintf(buf, len, "Fan state"); break;
     case CC_THERMOSTAT_OP_STATE: snprintf(buf, len, "Thermostat state"); break;
-    case CC_THERMOSTAT_SETPOINT:
-        snprintf(buf, len, "%s setpoint", v->prop == 1 ? "Heating" : v->prop == 2 ? "Cooling" : "Other");
+    case CC_THERMOSTAT_SETPOINT: {
+        /* Thermostat Setpoint types (SDS13781): 3-6 are unused */
+        static const char *const SP[] = {NULL, "Heating", "Cooling", NULL, NULL, NULL, NULL, "Furnace", "Dry air",
+                                         "Moist air", "Auto changeover", "Energy save heating", "Energy save cooling",
+                                         "Away heating", "Away cooling", "Full power"};
+        const char *w = v->prop < sizeof(SP) / sizeof(SP[0]) ? SP[v->prop] : NULL;
+        if (w) snprintf(buf, len, "%s setpoint", w);
+        else snprintf(buf, len, "Setpoint %u", v->prop);
         break;
+    }
     default: snprintf(buf, len, "%s", zw_cc_name(v->cc)); break;
     }
     return buf;

@@ -331,6 +331,10 @@ static void value_entity(const zw_ctrl_t *c, const zw_node_t *n, const zw_value_
     } else if (!strcmp(domain, "number")) {
         e->device_class = "temperature";
         e->unit = *unit ? unit : NULL;
+        /* a thermostat's setpoints: the thermostat (climate) sets heating and cooling; the rest are
+         * settings of the device, not tiles of their own */
+        if (v->cc == CC_THERMOSTAT_SETPOINT && zw_node_value(n, v->endpoint, CC_THERMOSTAT_MODE, 0, 0))
+            e->entity_category = "config";
     } else if (!strcmp(domain, "event")) {
         e->device_class = "button";
     }
@@ -461,6 +465,9 @@ static void climate_state(const zw_node_t *n, const zw_value_t *mode, char *stat
     const zw_value_t *cur = zw_node_value(n, ep, CC_SENSOR_MULTILEVEL, 1, 0);
     if (!cur && ep) cur = zw_node_value(n, 0, CC_SENSOR_MULTILEVEL, 1, 0);
     if (cur) cJSON_AddNumberToObject(attrs, "current_temperature", value_num(cur));
+    const zw_value_t *hum = zw_node_value(n, ep, CC_SENSOR_MULTILEVEL, 5, 0);
+    if (!hum && ep) hum = zw_node_value(n, 0, CC_SENSOR_MULTILEVEL, 5, 0);
+    if (hum) cJSON_AddNumberToObject(attrs, "current_humidity", value_num(hum));
     const zw_value_t *op = zw_node_value(n, ep, CC_THERMOSTAT_OP_STATE, 0, 0);
     if (op) {
         int a = op->value;
