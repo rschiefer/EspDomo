@@ -25,7 +25,7 @@
   gtag('js', new Date());
   gtag('config', 'G-W41E0J4ZW5');
 </script>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"ESPDomo","applicationCategory":"HomeApplication","operatingSystem":"ESP-IDF (ESP32-S3)","description":"ESPDomo is a self-contained smart home hub on an ESP32-S3. Z-Wave, Wi-Fi, Bluetooth Mesh, and cameras today. Local only, no cloud, no subscription.","license":"https://opensource.org/licenses/MIT","codeRepository":"https://github.com/rschiefer/EspDomo"}</script>
+<script type="application/ld+json">[{"@context":"https://schema.org","@type":"SoftwareApplication","name":"ESPDomo","applicationCategory":"HomeApplication","operatingSystem":"ESP-IDF (ESP32-S3)","description":"ESPDomo is a self-contained smart home hub on an ESP32-S3. Z-Wave, Wi-Fi, Bluetooth Mesh, and cameras today. Local only, no cloud, no subscription.","license":"https://opensource.org/licenses/MIT","codeRepository":"https://github.com/rschiefer/EspDomo"},{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Does ESPDomo need Home Assistant?","acceptedAnswer":{"@type":"Answer","text":"No. It is a complete hub on its own, with its own dashboard and automations. If you already run Home Assistant, it can also publish its Z-Wave devices there over MQTT discovery."}},{"@type":"Question","name":"What hardware do I need?","acceptedAnswer":{"@type":"Answer","text":"An ESP32-S3 board (the DevKitC-1 N16R8 is the reference), a Zooz ZST39 Z-Wave stick, and a powered USB hub to connect them. The full setup is in the README."}},{"@type":"Question","name":"Does it work without the internet?","acceptedAnswer":{"@type":"Answer","text":"Yes. Control, automations, and the alarm run locally on the hub. Internet is only used for the clock and for remote access if you turn it on."}},{"@type":"Question","name":"Is Z-Wave S2 security supported?","acceptedAnswer":{"@type":"Answer","text":"Not yet. Devices are included without encryption today, so locks wait for S2, which is on the open status list."}},{"@type":"Question","name":"Which cameras work?","acceptedAnswer":{"@type":"Answer","text":"Sercomm and VistaCam models that speak the API the hub uses, including the VistaCam 700. The tested list is in the README."}},{"@type":"Question","name":"What happens if the board dies?","acceptedAnswer":{"@type":"Answer","text":"The hub backs up its controller and settings to one small file. Restore it onto a spare ESP32-S3 and the house is back, devices included."}}]}]</script>
 <style>
 :root{
   --bg:#fafbfc; --bg2:#edf1f6; --panel:#ffffff; --ink:#14284b; --muted:#51637a; --line:#d8e0ea;
@@ -237,6 +237,15 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
 .chip b{color:var(--accent);font-weight:700}
 .chip.road b{color:var(--amber)}
 
+.verified-facts{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:16px}
+@media(max-width:860px){.verified-facts{grid-template-columns:1fr 1fr}}
+@media(max-width:520px){.verified-facts{grid-template-columns:1fr}}
+.verified-facts div{font-size:13.5px;line-height:1.45;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.verified-facts strong{color:var(--ink);font-weight:600}
+.faq-list{display:grid;gap:0;max-width:820px}
+.faq-item{padding:16px 0;border-top:1px solid var(--line)}
+.faq-item h3{margin:0 0 6px;font-size:16.5px;letter-spacing:-.01em}
+.faq-item p{margin:0;color:var(--muted);font-size:15.5px;line-height:1.55}
 /* simple steps */
 .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
 @media(max-width:860px){.steps{grid-template-columns:1fr}}
@@ -372,7 +381,7 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
         <!-- KEY BENEFITS -->
     <section id="benefits" style="padding-bottom:6px">
       <div class="section-head">
-        <h2>Key benefits</h2>
+        <h2>Why a hub on an ESP32-S3</h2>
         <p>Three reasons to run a hub on a microcontroller instead of a server.</p>
       </div>
       <div class="benefits">
@@ -392,11 +401,18 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
             <span class="chip road"><b>Roadmap</b> Matter</span>
             <span class="chip road"><b>Roadmap</b> Thread</span>
           </div>
+          <p style="margin-top:12px;font-size:14px">Cameras means Sercomm and VistaCam models today; Tuya devices need their local key. Full tested model list is in the <a href="https://github.com/rschiefer/EspDomo#readme" target="_blank" rel="noopener">README</a>.</p>
         </div>
         <div class="benefit">
           <h3>Easy to use</h3>
           <p>Open espdomo.local in any browser, no app to install and no account to create. Add device walks you through pairing step by step. Devices shown grouped by room, and automations read as plain sentences: When the front door opens, Then set the alarm to on. If you can read the rule, you already know what it does.</p>
         </div>
+      </div>
+      <div class="verified-facts" aria-label="Verified facts">
+        <div><strong>Controller backup:</strong> 40 KB, about 6 seconds, verified on the real stick</div>
+        <div><strong>History:</strong> about 30,000 state changes kept on the hub, surviving restarts</div>
+        <div><strong>Signal map:</strong> every device rated Strong, OK, or Weak against the noise floor the stick measures</div>
+        <div><strong>Automations</strong> run on the ESP32 itself, with the browser closed</div>
       </div>
     </section>
 
@@ -681,6 +697,8 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
       <p style="margin-top:16px;font-size:16px"><strong>Like what you just tried?</strong> Star the repo on GitHub to follow the next release. <a href="https://github.com/rschiefer/EspDomo" target="_blank" rel="noopener">github.com/rschiefer/EspDomo</a></p>
     </section>
 
+    <p style="font-size:16px;margin:0 0 8px">If ESPDomo is useful to you, <a href="https://github.com/rschiefer/EspDomo" target="_blank" rel="noopener">star it on GitHub</a> so other makers find it.</p>
+
     <section id="automations">
       <div class="section-head"><h2>Automations that live on the hub</h2></div>
       <div class="simple-body">
@@ -696,7 +714,7 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
     </section>
 
     <section style="padding-top:6px">
-      <div class="section-head"><h2>What works today</h2><p>Verified on the real ZST39 stick, unless noted:</p></div>
+      <div class="section-head"><h2>What ESPDomo runs today: Z-Wave, Wi-Fi, Bluetooth Mesh, cameras</h2><p>Verified on the real ZST39 stick, unless noted:</p></div>
       <ul class="check-list">
         <li>Full Z-Wave host stack written for ESPDomo, with self-recovery if the stick locks up</li>
         <li>Alarm panel with Away, Home, and Night modes, a PIN, and entry and exit delays</li>
@@ -714,7 +732,8 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
     <section id="home-assistant" style="padding-top:6px">
       <div class="section-head"><h2>Works alongside Home Assistant</h2></div>
       <div class="simple-body">
-        <p>Use ESPDomo on its own, or alongside Home Assistant. Turn on MQTT and its devices appear in Home Assistant automatically through discovery: switches, dimmers, sensors, meters, and scene buttons, each with availability and diagnostics. Remove a device from ESPDomo and it disappears from Home Assistant too.</p>
+        <p>Use ESPDomo on its own, or alongside Home Assistant. Turn on MQTT and its Z-Wave devices can appear in Home Assistant through discovery: switches, dimmers, sensors, meters, and scene buttons, each with availability and diagnostics.</p>
+        <p>That path is host-tested and passed a loopback self-test on the board. A run against a real broker over Wi-Fi is still the next test.</p>
       </div>
     </section>
 
@@ -728,6 +747,18 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
     <section style="padding-top:6px">
       <div class="simple-body">
         <p>Ready to build it? Setup lives in the <a href="https://github.com/rschiefer/EspDomo" target="_blank" rel="noopener">README on GitHub</a>.</p>
+      </div>
+    </section>
+
+    <section id="faq" style="padding-top:6px">
+      <div class="section-head"><h2>Frequently asked questions</h2></div>
+      <div class="faq-list">
+        <div class="faq-item"><h3>Does ESPDomo need Home Assistant?</h3><p>No. It is a complete hub on its own, with its own dashboard and automations. If you already run Home Assistant, it can also publish its Z-Wave devices there over MQTT discovery.</p></div>
+        <div class="faq-item"><h3>What hardware do I need?</h3><p>An ESP32-S3 board (the DevKitC-1 N16R8 is the reference), a Zooz ZST39 Z-Wave stick, and a powered USB hub to connect them. The full setup is in the README.</p></div>
+        <div class="faq-item"><h3>Does it work without the internet?</h3><p>Yes. Control, automations, and the alarm run locally on the hub. Internet is only used for the clock and for remote access if you turn it on.</p></div>
+        <div class="faq-item"><h3>Is Z-Wave S2 security supported?</h3><p>Not yet. Devices are included without encryption today, so locks wait for S2, which is on the open status list.</p></div>
+        <div class="faq-item"><h3>Which cameras work?</h3><p>Sercomm and VistaCam models that speak the API the hub uses, including the VistaCam 700. The tested list is in the README.</p></div>
+        <div class="faq-item"><h3>What happens if the board dies?</h3><p>The hub backs up its controller and settings to one small file. Restore it onto a spare ESP32-S3 and the house is back, devices included.</p></div>
       </div>
     </section>
 
@@ -766,7 +797,9 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
       <div class="section-head"><h2>Follow along, or build it yourself</h2></div>
       <div class="simple-body">
         <p>ESPDomo is open source under the MIT License and not for sale yet. Star or watch the repo on GitHub and you will see every release as it lands.</p>
+        <p>Star it, try it, or file an issue: every one moves the project.</p>
       </div>
+      <p style="margin-top:14px"><a href="https://github.com/rschiefer/EspDomo" target="_blank" rel="noopener" aria-label="Star ESPDomo on GitHub"><img src="https://img.shields.io/github/stars/rschiefer/EspDomo?style=social" alt="GitHub stars" width="98" height="20" loading="lazy"></a></p>
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
         <a class="btn btn-primary" href="https://github.com/rschiefer/EspDomo" target="_blank" rel="noopener">github.com/rschiefer/EspDomo</a>
         <a class="btn btn-ghost" href="#simulator">Back to the simulator</a>
@@ -1318,6 +1351,48 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
     var body=encodeURIComponent('Please add '+email+' to the ESPDomo updates list.');
     window.location.href='mailto:updates@espdomo.com?subject='+subject+'&body='+body;
   });
+})();
+</script>
+<script>
+(function(){
+  function track(name,params){ if(window.gtag) gtag('event',name,params||{}); }
+  document.querySelectorAll('a[href*="github.com/rschiefer/EspDomo"]').forEach(function(a){
+    a.addEventListener('click',function(){
+      var href=a.getAttribute('href')||''; var dec=href; try{dec=decodeURIComponent(href);}catch(e){}
+      var label='repo';
+      if(dec.indexOf('Feature request')!==-1) label='feature_issue';
+      else if(dec.indexOf('Hardware request')!==-1) label='hardware_issue';
+      else if(a.querySelector('img[alt="GitHub stars"]')) label='star';
+      else if((a.textContent||'').toLowerCase().indexOf('star it on github')!==-1) label='star';
+      track('github_click',{link_label:label});
+    });
+  });
+  document.querySelectorAll('a[href*="gumroad.com/coffee"]').forEach(function(a){
+    a.addEventListener('click',function(){ track('tip_click',{link_label:'tip_jar'}); });
+  });
+  var nf=document.getElementById('notifyForm');
+  if(nf) nf.addEventListener('submit',function(){ track('notify_signup',{}); });
+  var sim=document.querySelector('.sim'); var simOnce=false;
+  if(sim) sim.addEventListener('click',function(){ if(!simOnce){ simOnce=true; track('sim_first_interaction',{}); } },true);
+  var pill=document.getElementById('pill-alarm'); var lastPill=pill?pill.textContent:'';
+  if(pill) new MutationObserver(function(){
+    var t=pill.textContent;
+    if(t.indexOf('Armed')===0 && lastPill.indexOf('Armed')!==0) track('sim_alarm_armed',{arm_mode:t});
+    lastPill=t;
+  }).observe(pill,{childList:true,characterData:true,subtree:true});
+  var siren=document.getElementById('sirenText'); var lastSiren=siren?siren.textContent:'';
+  if(siren) new MutationObserver(function(){
+    var t=siren.textContent;
+    if(t==='SIREN SOUNDING' && lastSiren!=='SIREN SOUNDING') track('sim_siren_triggered',{});
+    lastSiren=t;
+  }).observe(siren,{childList:true,characterData:true,subtree:true});
+  var sent={};
+  function onScroll(){
+    var h=document.documentElement; var max=h.scrollHeight-h.clientHeight; if(max<=0) return;
+    var pct=Math.round((window.scrollY||h.scrollTop)/max*100);
+    [50,90].forEach(function(m){ if(pct>=m && !sent[m]){ sent[m]=true; track('scroll_depth',{percent:m}); } });
+  }
+  window.addEventListener('scroll',onScroll,{passive:true}); onScroll();
 })();
 </script>
 </body>
