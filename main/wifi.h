@@ -28,13 +28,15 @@ esp_err_t wifi_home_credentials(char *ssid, size_t ssid_len, char *pass, size_t 
 /* A short-lived hotspot for setting up a device: "EspDomo-XXXX-cam", WPA2 with a random
  * password, on the home network's channel next to the normal connection, with a 2-minute WPS
  * push-button window. name gets its name. */
-esp_err_t wifi_device_ap_start(char *name, size_t name_len, bool wps);
+/* open_ssid: instead, an open hotspot with this name (no WPS) */
+esp_err_t wifi_device_ap_start(char *name, size_t name_len, bool wps, const char *open_ssid);
 void wifi_device_ap_stop(void);
 enum { WIFI_DEV_WPS_WAITING, WIFI_DEV_WPS_DONE, WIFI_DEV_WPS_FAILED, WIFI_DEV_WPS_OVERLAP, WIFI_DEV_WPS_TIMEOUT };
 /* Ends the WPS window (the hotspot stays). While WPS is open the hub's own traffic on the home
  * network stops (the radio waits for the device), so it is closed as soon as it is done. */
 void wifi_device_wps_off(void);
-esp_err_t wifi_device_wps_on(void);
+/* pin: the device's 8-digit WPS PIN, or NULL/"" for push-button */
+esp_err_t wifi_device_wps_on(const char *pin);
 /* WIFI_DEV_WPS_*; the device's MAC, and its address (host order) once it has one, else 0 */
 int wifi_device_ap_state(uint8_t mac[6], uint32_t *ip);
 

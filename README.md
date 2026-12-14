@@ -559,13 +559,16 @@ the address and fixes it if its own IP changed.
 
 **Set up over Wi-Fi (no router, no cable).** A camera that was on another
 network (such as a Vera's own Wi-Fi) can be moved to the home network from
-the hub alone: reset the camera (hold reset ~10 s), press **Set up over Wi-Fi**
-in the camera list, then the camera's blue WPS button (~3 s). The hub opens a
-hotspot (`EspDomo-XXXX-cam`, WPA2, random password, on the home network's
-channel next to its normal connection) with a 2-minute WPS push-button
-window. The camera joins it, the hub logs in (`administrator`, no password
+the hub alone: reset the camera (hold reset ~10 s) and press **Set up over
+Wi-Fi** in the camera list. A reset Sercomm camera looks for an open network
+named `ANY` (its factory setting; seen in its probe requests), so the hub opens
+exactly that, on the home network's channel next to its normal connection.
+(The other way, "use the camera's WPS button", opens `EspDomo-XXXX-cam` with a
+WPS push-button window; the VistaCam 700's WPS 1.0 didn't pair with the
+ESP32's registrar.) The camera joins, the hub logs in (`administrator`, no password
 after a reset), writes the home network's name and password into the camera's
-`WIRELESS` settings, closes the hotspot, finds the camera on the home network
+`WIRELESS` settings (`wlan_type=1`, `wlan_essid`, `wlan_security=2`
+WPA/WPA2-PSK, `wpa_ascii`, `wlan_channel=0`), restarts it, closes the hotspot, finds the camera on the home network
 by its MAC and adds it, or puts it in place of the entry picked ("replacing
 …"). Cameras' MACs are saved, so a camera is known again at a new address.
 While the WPS window is open the ESP32's radio stops the hub's own traffic on
@@ -574,7 +577,9 @@ the home network, so the window closes the moment the camera has the details
 
 ```
 GET  /api/cams/setup                  {"state":"idle|waiting|joined|hold|configuring|moving|done|failed","step","error"?,"mac"?,"ip"?,"id"?}
-POST /api/cams/setup                  {"replace"?:"cam_N","pass"?,"hold"?}: open the hotspot ("hold" stops once the camera is on it)
+POST /api/cams/setup                  {"replace"?:"cam_N","open_ssid"?:"ANY","pin"?,"pass"?,"hold"?}: open the hotspot
+                                      (open_ssid: an open one with that name, no WPS; pin: WPS PIN mode; "hold" stops once the camera is on it)
+POST /api/cams/setup/listen           {"secs"}: the hotspot without WPS, recording who asks for WPS (GET shows "heard")
 POST /api/cams/setup/continue         go on from hold, or try writing the camera's Wi-Fi again after a failure
 POST /api/cams/setup/cancel           stop and close the hotspot
 POST /api/cams/setup/raw              {"path"}: GET a page of the camera while it is on the hotspot

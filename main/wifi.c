@@ -92,7 +92,7 @@ static void schedule_retry(void)
 static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == NET_EVENT && id == NET_EVT_FALLBACK) {
-        if (!s_connected && !s_ap_on) {
+        if (!s_connected && !s_ap_on && !s_dev_on) { /* (not over a device hotspot) */
             ESP_LOGW(TAG, "could not join \"%s\"; enabling setup access point too", s_ssid);
             start_ap();
         }
@@ -151,7 +151,8 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
         }
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STACONNECTED) {
         s_ap_clients++;
-        ESP_LOGI(TAG, "client joined %s access point", s_dev_on ? "the device" : "setup");
+        wifi_event_ap_staconnected_t *e = data;
+        ESP_LOGI(TAG, "client " MACSTR " joined the %s access point", MAC2STR(e->mac), s_dev_on ? "device" : "setup");
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STADISCONNECTED) {
         if (s_ap_clients > 0) s_ap_clients--;
     }
@@ -270,7 +271,7 @@ esp_err_t wifi_home_credentials(char *ssid, size_t ssid_len, char *pass, size_t 
     return ESP_OK;
 }
 
-esp_err_t wifi_device_ap_start(char *name, size_t name_len, bool wps)
+esp_err_t wifi_device_ap_start(char *name, size_t name_len, bool wps, const char *open_ssid)
 {
     if (s_dev_on) return ESP_ERR_INVALID_STATE;
     if (s_ap_on || !s_connected) return ESP_ERR_WIFI_NOT_CONNECT; /* the hub isn't on the home network */
@@ -278,14 +279,21 @@ esp_err_t wifi_device_ap_start(char *name, size_t name_len, bool wps)
     if (esp_wifi_sta_get_ap_info(&home) != ESP_OK) return ESP_ERR_WIFI_NOT_CONNECT;
     wifi_config_t ap = {0};
     char n[48];
-    snprintf(n, sizeof(n), "%.20s-cam", s_ap_ssid);
+    if (open_ssid && *open_ssid) snprintf(n, sizeof(n), "%.32s", open_ssid);
+    else snprintf(n, sizeof(n), "%.20s-cam", s_ap_ssid);
     memcpy(ap.ap.ssid, n, strlen(n));
     ap.ap.ssid_len = (uint8_t)strlen((char *)ap.ap.ssid);
-    /* nobody types this: WPS hands it over */
-    static const char ALNUM[] = "abcdefghijkmnpqrstuvwxyz23456789";
-    for (int i = 0; i < 16; i++) ap.ap.password[i] = (uint8_t)ALNUM[esp_random() % (sizeof(ALNUM) - 1)];
     ap.ap.max_connection = 2;
-    ap.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    if (open_ssid && *open_ssid) {
+        /* the network a device looks for when reset (e.g. Sercomm cameras: open, named "ANY") */
+        ap.ap.authmode = WIFI_AUTH_OPEN;
+        wps = false;
+    } else {
+        /* nobody types this: WPS hands it over */
+        static const char ALNUM[] = "abcdefghijkmnpqrstuvwxyz23456789";
+        for (int i = 0; i < 16; i++) ap.ap.password[i] = (uint8_t)ALNUM[esp_random() % (sizeof(ALNUM) - 1)];
+        ap.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    }
     ap.ap.channel = home.primary; /* one radio: the hotspot must sit on the home network's channel */
     s_dev_joined = false;
     s_dev_ip = 0;
@@ -294,23 +302,35 @@ esp_err_t wifi_device_ap_start(char *name, size_t name_len, bool wps)
     s_dev_on = true;
     esp_err_t err = esp_wifi_set_mode(WIFI_MODE_APSTA);
     if (err == ESP_OK) err = esp_wifi_set_config(WIFI_IF_AP, &ap);
-    if (err == ESP_OK && wps) err = wifi_device_wps_on();
+    if (err == ESP_OK && wps) err = wifi_device_wps_on(NULL);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "device hotspot: %s", esp_err_to_name(err));
         wifi_device_ap_stop();
         return err;
     }
     if (name) snprintf(name, name_len, "%s", (char *)ap.ap.ssid);
-    ESP_LOGI(TAG, "device hotspot \"%s\" on channel %d: WPS push-button open", (char *)ap.ap.ssid, home.primary);
+    ESP_LOGI(TAG, "device hotspot \"%s\" (%s) on channel %d", (char *)ap.ap.ssid, ap.ap.authmode == WIFI_AUTH_OPEN ? "open" : "WPA2",
+             home.primary);
     return ESP_OK;
 }
 
-esp_err_t wifi_device_wps_on(void)
+esp_err_t wifi_device_wps_on(const char *pin)
 {
     s_dev_wps = WIFI_DEV_WPS_WAITING;
-    esp_err_t err = esp_wifi_ap_wps_enable(&s_wps_cfg);
-    if (err == ESP_OK) err = esp_wifi_ap_wps_start(NULL);
-    return err;
+    esp_wifi_ap_wps_disable(); /* a clean start, whatever an earlier window left behind */
+    /* PIN: the device's own PIN (on its label). Older devices (WPS 1.0) ask with it on their own,
+     * and don't answer a push-button registrar. */
+    static esp_wps_config_t pin_cfg = WPS_CONFIG_INIT_DEFAULT(WPS_TYPE_PIN);
+    static unsigned char p[9];
+    if (pin && *pin) {
+        snprintf((char *)p, sizeof(p), "%s", pin);
+        memcpy(pin_cfg.pin, p, 8);
+    }
+    esp_err_t err = esp_wifi_ap_wps_enable(pin && *pin ? &pin_cfg : &s_wps_cfg);
+    esp_err_t err2 = err == ESP_OK ? esp_wifi_ap_wps_start(pin && *pin ? p : NULL) : err;
+    ESP_LOGI(TAG, "WPS %s window: enable %s, start %s", pin && *pin ? "PIN" : "push-button", esp_err_to_name(err),
+             esp_err_to_name(err2));
+    return err2;
 }
 
 void wifi_device_wps_off(void)

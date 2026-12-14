@@ -47,6 +47,8 @@ static struct {
     char hotspot[40];
     char replace[16]; /* camera entry to put it in place of, "" = by MAC or new */
     char pass[64];    /* the camera's password, if it wasn't reset */
+    char pin[9];      /* the camera's WPS PIN (its label): PIN mode instead of push-button */
+    char join_ssid[33]; /* instead of WPS: an open hotspot with the name a reset camera looks for */
     bool hold, go, cancel;
     int join_secs; /* testing: a shorter wait for the camera */
     bool no_wps;   /* testing: the hotspot without WPS */
@@ -57,6 +59,96 @@ static struct {
     char id[16];
     char *dump;       /* the camera's WIRELESS settings as read (PSRAM) */
 } s;
+
+/* ---- listening: who asks for WPS on our channel (finding out why a camera won't pair) ---- */
+
+typedef struct {
+    uint8_t mac[6];
+    int probes, wps_probes, to_us; /* probe requests; with a WPS element; auth/assoc to the hotspot */
+    int pw_id;                     /* WPS device password id: 0 PIN, 4 push-button, -1 not seen */
+    int req_type, version;         /* WPS request type, version (-1 not seen) */
+    int methods;                   /* config methods */
+    int rssi;
+    char ssid[33];                 /* last network asked for by name */
+} heard_t;
+#define HEARD_MAX 12
+static heard_t s_heard[HEARD_MAX];
+static volatile int s_nheard;
+static uint8_t s_ap_mac[6];
+static portMUX_TYPE s_heard_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static heard_t *heard_of(const uint8_t *mac)
+{
+    for (int i = 0; i < s_nheard; i++)
+        if (!memcmp(s_heard[i].mac, mac, 6)) return &s_heard[i];
+    if (s_nheard >= HEARD_MAX) return NULL;
+    heard_t *h = &s_heard[s_nheard];
+    memset(h, 0, sizeof(*h));
+    memcpy(h->mac, mac, 6);
+    h->pw_id = h->req_type = h->version = h->methods = -1;
+    s_nheard++;
+    return h;
+}
+
+static void parse_wps(heard_t *h, const uint8_t *p, int n)
+{
+    while (n >= 4) {
+        int t = p[0] << 8 | p[1], l = p[2] << 8 | p[3];
+        if (l > n - 4) break;
+        int v = l == 1 ? p[4] : l == 2 ? (p[4] << 8 | p[5]) : -1;
+        if (t == 0x1012) h->pw_id = v;
+        else if (t == 0x103A) h->req_type = v;
+        else if (t == 0x104A) h->version = v;
+        else if (t == 0x1008) h->methods = v;
+        p += 4 + l;
+        n -= 4 + l;
+    }
+}
+
+static void IRAM_ATTR on_frame(void *buf, wifi_promiscuous_pkt_type_t type)
+{
+    if (type != WIFI_PKT_MGMT) return;
+    const wifi_promiscuous_pkt_t *pk = buf;
+    const uint8_t *f = pk->payload;
+    int len = (int)pk->rx_ctrl.sig_len - 4; /* without the FCS */
+    if (len < 24) return;
+    uint8_t st = f[0] & 0xF0;
+    bool probe = st == 0x40, to_us = (st == 0xB0 || st == 0x00) && !memcmp(f + 4, s_ap_mac, 6);
+    if (!probe && !to_us) return;
+    taskENTER_CRITICAL_ISR(&s_heard_mux);
+    heard_t *h = heard_of(f + 10);
+    if (h) {
+        h->rssi = pk->rx_ctrl.rssi;
+        if (to_us) h->to_us++;
+        if (probe) {
+            h->probes++;
+            for (int i = 24; i + 2 <= len;) {
+                int id = f[i], l = f[i + 1];
+                if (i + 2 + l > len) break;
+                if (id == 0 && l > 0 && l <= 32) {
+                    memcpy(h->ssid, f + i + 2, l);
+                    h->ssid[l] = 0;
+                }
+                if (id == 221 && l >= 4 && f[i + 2] == 0x00 && f[i + 3] == 0x50 && f[i + 4] == 0xF2 && f[i + 5] == 0x04) {
+                    h->wps_probes++;
+                    parse_wps(h, f + i + 6, l - 4);
+                }
+                i += 2 + l;
+            }
+        }
+    }
+    taskEXIT_CRITICAL_ISR(&s_heard_mux);
+}
+
+static void listen_task(void *arg)
+{
+    int secs = (int)(intptr_t)arg;
+    vTaskDelay(pdMS_TO_TICKS(secs * 1000));
+    esp_wifi_set_promiscuous(false);
+    wifi_device_ap_stop();
+    ESP_LOGI("camsetup", "stopped listening");
+    vTaskDelete(NULL);
+}
 
 static void lock(void) { xSemaphoreTake(s_lock, portMAX_DELAY); }
 static void unlock(void) { xSemaphoreGive(s_lock); }
@@ -108,12 +200,6 @@ static bool group_has(const char *text, const char *key, char *val, size_t len)
     return false;
 }
 
-static const char *first_key(const char *text, const char *const *keys)
-{
-    for (; *keys; keys++)
-        if (group_has(text, *keys, NULL, 0)) return *keys;
-    return NULL;
-}
 
 static void url_enc(const char *in, char *out, size_t len)
 {
@@ -154,27 +240,36 @@ static const char *configure(void)
     lock();
     if (s.dump) snprintf(s.dump, DUMP_LEN, "%s", text);
     unlock();
-    static const char *const SSID_KEYS[] = {"wlan_essid", "essid", "ssid", NULL};
-    static const char *const PASS_KEYS[] = {"wpa_ascii", "wpa_psk", "wlan_psk", "psk", "wpa_key", "passphrase", NULL};
-    const char *sk = first_key(text, SSID_KEYS), *pk = first_key(text, PASS_KEYS);
+    /* Sercomm: wlan_type 1 infrastructure; wlan_security 0 none, 2 WPA/WPA2-PSK (either);
+     * wlan_channel 0 any; wpa_ascii the passphrase (8-63 characters) */
+    bool sercomm = group_has(text, "wlan_essid", NULL, 0) && group_has(text, "wlan_security", NULL, 0) &&
+                   group_has(text, "wpa_ascii", NULL, 0);
     free(text);
-    if (!sk || (pass[0] && !pk)) return "the camera's Wi-Fi settings aren't ones EspDomo knows";
+    if (!sercomm) return "the camera's Wi-Fi settings aren't ones EspDomo knows";
+    size_t pl = strlen(pass);
+    if (pl && (pl < 8 || pl > 63)) return "the camera needs a Wi-Fi password of 8 to 63 characters";
+    const char *sk = "wlan_essid";
     char es[100], ep[200], path[400];
     url_enc(ssid, es, sizeof(es));
     url_enc(pass, ep, sizeof(ep));
-    /* the camera joined the hotspot by WPS, so its security is already WPA2-PSK like the home's */
-    if (pk) snprintf(path, sizeof(path), "/adm/set_group.cgi?group=WIRELESS&%s=%s&%s=%s", sk, es, pk, ep);
-    else snprintf(path, sizeof(path), "/adm/set_group.cgi?group=WIRELESS&%s=%s", sk, es);
+    snprintf(path, sizeof(path), "/adm/set_group.cgi?group=WIRELESS&wlan_type=1&wlan_channel=0&wlan_essid=%s&wlan_security=%d&wpa_ascii=%s",
+             es, pl ? 2 : 0, ep);
+    /* The camera may switch networks at once and not answer this or anything after it: whether
+     * it worked is found out by looking for it on the home network. A clear refusal while it
+     * still answers is a failure. */
     err = cam_get(path, &text);
-    if (*err) return err;
-    free(text);
-    /* read it back */
-    err = cam_get("/adm/get_group.cgi?group=WIRELESS", &text);
-    if (*err) return err;
-    char now[40] = "";
-    group_has(text, sk, now, sizeof(now));
-    free(text);
-    return strcmp(now, ssid) ? "the camera didn't keep the home network's name" : "";
+    if (!*err) free(text);
+    if (!strcmp(err, "wrong user name or password")) return err;
+    char *back = NULL;
+    if (!*cam_get("/adm/get_group.cgi?group=WIRELESS", &back)) {
+        char now[40] = "";
+        group_has(back, sk, now, sizeof(now));
+        free(back);
+        if (strcmp(now, ssid)) return *err ? err : "the camera didn't keep the home network's name";
+        /* still here with the new settings: they take effect when it starts again */
+        if (!*cam_get("/adm/reboot.cgi", &text)) free(text);
+    }
+    return "";
 }
 
 /* looks for mac on the home network; its address into ip */
@@ -211,9 +306,11 @@ static void setup_task(void *arg)
     int last_wps = -1;
     lock();
     bool use_wps = !s.no_wps;
+    char pin[9];
+    snprintf(pin, sizeof(pin), "%s", s.pin);
     unlock();
     vTaskDelay(pdMS_TO_TICKS(1500)); /* the reply to "start" gets out first: WPS stops the hub's traffic */
-    if (use_wps && wifi_device_wps_on() != ESP_OK) {
+    if (use_wps && wifi_device_wps_on(pin) != ESP_OK) {
         fail("The hub couldn't start WPS");
         goto out;
     }
@@ -223,7 +320,7 @@ static void setup_task(void *arg)
         if (ip) break;
         if (wps != last_wps) {
             last_wps = wps;
-            if (wps == WIFI_DEV_WPS_DONE || wps == WIFI_DEV_WPS_TIMEOUT) wifi_device_wps_off(); /* the hub back online */
+            if (wps != WIFI_DEV_WPS_WAITING) wifi_device_wps_off(); /* the hub back online */
             if (wps == WIFI_DEV_WPS_TIMEOUT) {
                 fail("No camera answered within 2 minutes. Reset it, wait until it has started, then try again.");
                 goto out;
@@ -282,6 +379,12 @@ static void setup_task(void *arg)
     unlock();
     for (;;) {
         if (hold) {
+            lock();
+            if (s.state != ST_HOLD) {
+                s.state = ST_HOLD;
+                if (!s.error[0]) snprintf(s.step, sizeof(s.step), "The camera is on the hotspot: waiting to go on");
+            }
+            unlock();
             int64_t give_up = esp_timer_get_time() / 1000 + 10 * 60 * 1000;
             for (;;) {
                 lock();
@@ -387,14 +490,31 @@ static int start(const cJSON *body, char **out)
     if (s.dump) s.dump[0] = 0;
     if (cJSON_IsString(x = cJSON_GetObjectItemCaseSensitive(body, "replace"))) snprintf(s.replace, sizeof(s.replace), "%s", x->valuestring);
     if (cJSON_IsString(x = cJSON_GetObjectItemCaseSensitive(body, "pass"))) snprintf(s.pass, sizeof(s.pass), "%s", x->valuestring);
+    if (cJSON_IsString(x = cJSON_GetObjectItemCaseSensitive(body, "pin"))) {
+        const char *p = x->valuestring;
+        size_t n = strlen(p);
+        bool digits = n == 8;
+        for (size_t i = 0; digits && i < n; i++) digits = p[i] >= '0' && p[i] <= '9';
+        if (n && !digits) {
+            unlock();
+            return reply_msg(out, 400, "error", "the WPS PIN is the 8 digits on the camera's label");
+        }
+        snprintf(s.pin, sizeof(s.pin), "%s", p);
+    }
     s.hold = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "hold"));
     s.no_wps = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "no_wps"));
+    if (cJSON_IsString(x = cJSON_GetObjectItemCaseSensitive(body, "open_ssid")) && strlen(x->valuestring) <= 32) {
+        snprintf(s.join_ssid, sizeof(s.join_ssid), "%s", x->valuestring);
+        s.no_wps = true;
+    }
     if (cJSON_IsNumber(x = cJSON_GetObjectItemCaseSensitive(body, "join_secs")) && x->valueint >= 10) s.join_secs = x->valueint;
     s.state = ST_WAITING;
-    snprintf(s.step, sizeof(s.step), "Hotspot open: press the camera's WPS button");
+    snprintf(s.step, sizeof(s.step), "%s", s.join_ssid[0] ? "Open hotspot the reset camera looks for: it joins by itself within a couple of minutes"
+                                          : s.pin[0] ? "Hotspot open with the camera's PIN: it joins by itself within a couple of minutes"
+                                                    : "Hotspot open: press the camera's WPS button");
     unlock();
     char name[40] = "";
-    esp_err_t err = wifi_device_ap_start(name, sizeof(name), false); /* WPS from the task, after this reply */
+    esp_err_t err = wifi_device_ap_start(name, sizeof(name), false, s.join_ssid); /* WPS from the task, after this reply */
     if (err != ESP_OK) {
         fail(err == ESP_ERR_WIFI_NOT_CONNECT ? "The hub isn't on your Wi-Fi network" : "The hub couldn't open its hotspot");
         return reply_msg(out, 503, "error", s.error);
@@ -426,6 +546,32 @@ static cJSON *status_json(void)
     if (s.id[0]) cJSON_AddStringToObject(o, "id", s.id);
     if (s.dump && s.dump[0] && (s.state == ST_FAILED || s.hold)) cJSON_AddStringToObject(o, "wireless", s.dump);
     unlock();
+    if (s_nheard) {
+        cJSON *a = cJSON_AddArrayToObject(o, "heard");
+        heard_t copy[HEARD_MAX];
+        taskENTER_CRITICAL(&s_heard_mux);
+        int n = s_nheard;
+        memcpy(copy, s_heard, sizeof(heard_t) * n);
+        taskEXIT_CRITICAL(&s_heard_mux);
+        for (int i = 0; i < n; i++) {
+            heard_t *h = &copy[i];
+            if (!h->wps_probes && !h->to_us) continue; /* every phone probes: only the interesting ones */
+            cJSON *e = cJSON_CreateObject();
+            char m[18];
+            snprintf(m, sizeof(m), MACSTR, MAC2STR(h->mac));
+            cJSON_AddStringToObject(e, "mac", m);
+            cJSON_AddNumberToObject(e, "probes", h->probes);
+            cJSON_AddNumberToObject(e, "wps_probes", h->wps_probes);
+            cJSON_AddNumberToObject(e, "to_hotspot", h->to_us);
+            cJSON_AddNumberToObject(e, "password_id", h->pw_id);
+            cJSON_AddNumberToObject(e, "request_type", h->req_type);
+            cJSON_AddNumberToObject(e, "version", h->version);
+            cJSON_AddNumberToObject(e, "methods", h->methods);
+            cJSON_AddNumberToObject(e, "rssi", h->rssi);
+            cJSON_AddStringToObject(e, "ssid", h->ssid);
+            cJSON_AddItemToArray(a, e);
+        }
+    }
     return o;
 }
 
@@ -471,6 +617,29 @@ int camsetup_api(const char *method, const char *rest, const char *body_str, cha
         unlock();
         if (!b) wifi_device_ap_stop();
         code = reply_msg(out, 200, "result", "ok");
+    } else if (!strcmp(rest, "/listen")) {
+        /* the hotspot without WPS, recording who asks for WPS or tries to join (the hub stays online) */
+        const cJSON *x = body ? cJSON_GetObjectItemCaseSensitive(body, "secs") : NULL;
+        int secs = cJSON_IsNumber(x) && x->valueint >= 10 && x->valueint <= 600 ? x->valueint : 150;
+        lock();
+        bool b = busy();
+        unlock();
+        char name[40];
+        if (b) code = reply_msg(out, 409, "error", "a camera is being set up");
+        else if (wifi_device_ap_start(name, sizeof(name), false, NULL) != ESP_OK) code = reply_msg(out, 503, "error", "couldn't open the hotspot");
+        else {
+            taskENTER_CRITICAL(&s_heard_mux);
+            s_nheard = 0;
+            taskEXIT_CRITICAL(&s_heard_mux);
+            esp_wifi_get_mac(WIFI_IF_AP, s_ap_mac);
+            wifi_promiscuous_filter_t flt = {.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT};
+            esp_wifi_set_promiscuous_filter(&flt);
+            esp_wifi_set_promiscuous_rx_cb(on_frame);
+            esp_wifi_set_promiscuous(true);
+            xTaskCreate(listen_task, "cslisten", 2560, (void *)(intptr_t)secs, 2, NULL);
+            ESP_LOGI(TAG, "listening for WPS on the hotspot's channel for %d s", secs);
+            code = reply_msg(out, 200, "result", "ok");
+        }
     } else if (!strcmp(rest, "/raw")) {
         /* (the camera is on the hotspot: joined, held, or being set) */
         code = raw(body, out);

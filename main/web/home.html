@@ -640,12 +640,12 @@ header label.top { color: #D5DEE8; }
       <p>For VistaCam / Sercomm cameras. Nothing but the camera and this hub: no router button, no cable.</p>
       <ol>
         <li>Reset the camera: press and hold its reset button (a paperclip in the small hole) for about 10 seconds, until the lights blink. Wait a minute for it to start again.</li>
-        <li>Press <b>Start</b> below, then within 2 minutes press the camera's blue <b>WPS</b> button for about 3 seconds (not longer: 10 seconds resets it).</li>
-        <li>The hub gives the camera your Wi-Fi network and adds it. This takes a few minutes.</li>
+        <li>Press <b>Start</b>. A reset camera joins the hub's setup network ("ANY") by itself: no buttons.</li>
+        <li>The hub gives the camera your Wi-Fi network, restarts it and adds it. This takes a few minutes.</li>
       </ol>
-      <p>While it waits for the WPS button the hub is off the network for up to 2 minutes; this page catches up.</p>
     </div>
     <label>This camera is <select id="csReplace"></select></label>
+    <label class="check"><input type="checkbox" id="csWps"> Use the camera's WPS button instead (press Start, then its blue button briefly; the hub is off the network for up to 2 minutes while it waits)</label>
     <div class="dev" id="csStatus"></div>
     <div class="actions">
       <button id="csStop">Stop</button>
@@ -3304,11 +3304,12 @@ async function openCamSetup() {
 }
 $("btnCamSetup").addEventListener("click", openCamSetup);
 $("csStart").addEventListener("click", async () => {
-  const b = {};
+  const b = $("csWps").checked ? {} : { open_ssid: "ANY" };
   if ($("csReplace").value) b.replace = $("csReplace").value;
   try {
     await api("POST", "/api/cams/setup", b);
-    csShow({ state: "waiting", step: "Hotspot open: press the camera's WPS button now (about 3 seconds)" });
+    csShow({ state: "waiting", step: $("csWps").checked ? "Hotspot open: press the camera's WPS button now (briefly)"
+      : "Setup network open: the reset camera joins by itself" });
     csTimer = setTimeout(csPoll, 3000);
   } catch (e) { $("csStatus").textContent = `Couldn't start: ${e.message}`; }
 });
