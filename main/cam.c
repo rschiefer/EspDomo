@@ -39,6 +39,7 @@ typedef struct {
     size_t len;
     uint32_t frame;
     int64_t tried, viewed, live; /* ms */
+    int64_t stuck_since, restarted; /* ms: its picture service answering 503; when we last restarted it */
     bool want_info;
     bool want_motion_check; /* see that the camera still sends motion to our address */
 } slot_t;
@@ -122,6 +123,12 @@ typedef struct {
     char auth[160];
 } target_t;
 
+/* the camera answers but its picture service doesn't (it hangs now and then): restarted after
+ * STUCK_MS of that, at most once every RESTART_EVERY_MS */
+static const char ERR_STUCK[] = "the camera's picture service is stuck";
+#define STUCK_MS         (3 * 60 * 1000)
+#define RESTART_EVERY_MS (30 * 60 * 1000)
+
 /* GET http://host/path into a malloc'd (PSRAM) buffer, NUL-terminated. Returns "" or an error. */
 static const char *http_get(const target_t *t, const char *path, bool want_jpeg, uint8_t **out, size_t *len)
 {
@@ -144,6 +151,10 @@ static const char *http_get(const target_t *t, const char *path, bool want_jpeg,
     int status = esp_http_client_get_status_code(h);
     if (status == 401) {
         err = "wrong user name or password";
+        goto done;
+    }
+    if (status == 503) {
+        err = ERR_STUCK;
         goto done;
     }
     if (status != 200) {
@@ -364,10 +375,18 @@ static void cam_task(void *arg)
         }
 
         int what = -1;
+        bool restart = false;
         lock();
         cam_t *c = cam_find(&s_cams, id);
         slot_t *s = c ? slot_of(id) : NULL;
         if (c && s && !strcmp(c->host, t.host)) {
+            if (err != ERR_STUCK) s->stuck_since = 0;
+            else if (!s->stuck_since) s->stuck_since = now;
+            else if (now - s->stuck_since >= STUCK_MS && (!s->restarted || now - s->restarted >= RESTART_EVERY_MS)) {
+                restart = true;
+                s->restarted = now;
+                s->stuck_since = 0;
+            }
             if (cam_set_result(c, !*err, err, (int64_t)time(NULL))) what = ZW_PROVIDER_STATES;
             if (!*err) {
                 free(s->jpg);
@@ -390,6 +409,14 @@ static void cam_task(void *arg)
         unlock();
         free(jpg);
         free(text);
+        if (restart) {
+            uint8_t *r;
+            size_t rl;
+            const char *e2 = http_get(&t, "/adm/reboot.cgi", false, &r, &rl);
+            free(r);
+            ESP_LOGW(TAG, "%s: picture service stuck for %d min: restarting the camera%s%s", id, STUCK_MS / 60000,
+                     *e2 ? ": " : "", e2);
+        }
         if (what >= 0) {
             if (*err) ESP_LOGW(TAG, "%s: %s", id, err);
             else ESP_LOGI(TAG, "%s online", id);

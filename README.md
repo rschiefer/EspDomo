@@ -64,7 +64,7 @@ Working today (v0.3.0), verified on the real ZST39 unless noted:
   are greyed out meanwhile, and the header shows *Backing up controller…*
   If the ESP32 restarts in the middle, the controller start-up turns the
   stick's radio back on (and closes its memory).
-- One-file backup: dashboard ☰ More → Settings → General → Download backup gives one JSON file
+- One-file backup: Settings → Backup and updates → Download backup gives one JSON file
   with the newest saved stick backup, every device record (so devices need no
   new interview after a restore), names, rooms, automations, the time zone and
   the MQTT settings (including the MQTT password: keep the file private).
@@ -187,7 +187,7 @@ reboot) opens the setup access point only after 15 minutes without your
 network; until then it just keeps retrying (the serial console can change
 WiFi at any time). Either:
 
-- join that network, open http://192.168.4.1, then ☰ More → Settings → Wi-Fi, **or**
+- join that network, open http://192.168.4.1, then Settings → Wi-Fi, **or**
 - on the serial console (`idf.py -p /dev/ttyACM0 monitor`), type
   `wifi MySSID MyPassword`.
 
@@ -243,7 +243,8 @@ A device that's broken or gone shows as *dead*. Open its details and use
 ### 3. Web UI
 
 The main page (`/`) is the EspDomo dashboard below. The Z-Wave page is at
-`/zwave` (**Z-Wave** button on the dashboard); during WiFi setup `/` shows it
+`/zwave` (Settings › Z-Wave and radios › Z-Wave › **Z-Wave settings**, or search
+"Z-Wave"); during WiFi setup `/` shows it
 too, since it has the WiFi form.
 
 - Device cards with switches, dimmer sliders, thermostat mode and setpoint,
@@ -252,29 +253,32 @@ too, since it has the WiFi form.
   parameters, raw commands, refresh, ping, re-interview
 - Z-Wave settings (⚙): controller info, RF region, stick restart, heal, stick
   backups, names and automations export / import. The hub's own settings are
-  on the dashboard (below).
+  on the Settings page (below).
 - Activity log at the bottom
 
-### Settings (dashboard ☰ More → Settings)
+### Settings (dashboard sidebar → Settings)
 
 One page for the hub itself, in tabs:
 
-- **General**: time zone, location (for sunrise / sunset), web password, the
-  one-file backup (download / restore), firmware update, restart, and a link
-  to System health. A new firmware is kept once it has run for 60 s, or when
-  you restart or change Wi-Fi yourself; a crash before then boots the
-  previous firmware again.
+- **General**: time zone, location (for sunrise / sunset), web password, and
+  phone notifications.
 - **Wi-Fi**: the current connection, and joining another network (the hub
   restarts; a wrong password lands on its setup network).
 - **Remote access**: Tailscale (below).
 - **Home Assistant (MQTT)**: the broker (section 5).
-- **Protocols**: a page per protocol with what it is doing: **Z-Wave** (stick,
+- **Z-Wave and radios**: a page per protocol with what it is doing: **Z-Wave** (stick,
   region, devices, and a link to the Z-Wave settings), **Bluetooth** (Mesh
   lights), **Wi-Fi devices** (Kasa, Tasmota / Shelly, cameras), and
   **Thread** and **Matter**, not available yet (Thread needs an 802.15.4 radio:
   an ESP32-C6, planned).
+- **Backup and updates**: the one-file backup (download / restore) and
+  firmware update. A new firmware is kept once it has run for 60 s, or when
+  you restart or change Wi-Fi yourself; a crash before then boots the
+  previous firmware again.
+- **System health**: a summary, the log, tasks, and **Restart the hub**.
 
-`http://<hub>/#settings` opens it directly.
+Every page and tab has its own address, e.g. `http://<hub>/#/settings/backup`,
+`#/devices/batteries`, `#/automations/alarm`.
 
 ### Dashboard (`/`)
 
@@ -285,24 +289,42 @@ High volume, used when it turns on), lights and fans with a slider, covers with 
 position, thermostats with mode, fan and setpoint, sensors with their value, door
 and motion sensors as Open / Closed, Detected / Clear. It follows changes live.
 
-- **Favourites**: the ☆ on a tile (or "Show in Favourites" in its settings)
-  puts it in a ★ Favourites section at the top.
-- **Search**: the box above the tiles keeps the ones whose name, device,
-  room or state has every word typed.
-- **Rooms** show in the order set under ☰ More → Rooms (↑ ↓), "No room"
-  last.
-- On a phone the tiles go two across and dialogs open from the bottom.
-- The header keeps Automations, Logbook and the 🔔; everything else is
-  under **☰ More**.
+- **At a glance**: chips at the top show the alarm, who is home, how many
+  lights are on, doors open and locks unlocked (tap one to show only those),
+  the inside temperature, and what needs attention (low batteries, devices
+  not responding: tap it for the list, tap an item for that device).
+- **Scenes** are one-tap chips under them; **cameras** are a row of pictures
+  with their last motion (tap a picture for live view).
+- **Favorites**: the ☆ on a tile (or "Show in Favorites" in its settings)
+  puts it in a ★ Favorites section at the top.
+- **Rooms** show in the order set under Devices › Rooms (↑ ↓), the devices
+  without a room last; on a wide screen small rooms sit side by side.
+- **Search** (top bar) keeps the tiles whose name, device, room or state has
+  every word typed, and offers pages, settings and devices to jump to.
+- On a phone the tiles go two across, the pages (Settings too) are in a bar at the bottom,
+  and dialogs open from the bottom. A dialog closes with its ×, Escape, or a tap outside it;
+  its Save and Cancel stay in view while you scroll.
 
-Click an entity's name to change it: name, room, what a binary sensor shows as
-(door, window, motion…), hide it from the dashboard, add it to Favourites. The device's name and room
-are there too, with its model and diagnostics. **Rooms** adds, renames and
-deletes rooms. A device's Z-Wave location is used as its room until you pick
+The pages: **Home**, **Cameras** (pictures, live view, settings), **Automations**
+(automations, scenes, helpers, the alarm), **Activity** (logbook,
+notifications), **Devices** (all devices, rooms, groups, find nearby) and **Settings**.
+
+**Devices** lists every device. Tap one for its settings (name, room, Remove); pick its room
+right in the list. Chips show only the ones that need attention, battery devices (lowest
+first) or the ones hidden from Home, which have a **Show on Home** button. **＋ Add device**
+is at the top, with a note when the hub has found new devices nearby. On **Cameras**, the
+picture opens live view; **Name and login** holds the camera's address, login and Delete;
+**Picture** holds size, quality, night vision and the camera password. Tap an automation
+to edit it (Delete is in there); its switch and ▶ Run work on the card.
+
+The ⋯ on a tile (or its name) opens its settings: name, room, what a binary sensor shows as
+(door, window, motion…), hide it from the dashboard, add it to Favorites. The device's name and room
+are there too, with its model and diagnostics. **Devices › Rooms** adds, renames and
+deletes rooms, and picks each device's room. A device's Z-Wave location is used as its room until you pick
 one. These settings belong to the hub, not to Z-Wave, and are kept in the
 one-file backup.
 
-### Entity automations (Home → Automations)
+### Entity automations (Automations page)
 
 Automations on the hub's entities work for any radio: "when **Front door ·
 Door** becomes **Open**, between 22:00 and 06:00 → **Alarm · Siren**: turn on,
@@ -311,7 +333,7 @@ a number goes above / below, a button press (Central Scene / Scene
 Activation), a time on chosen weekdays, sunrise / sunset (with an offset of up
 to ±3 h, e.g. "30 min before sunset"). Conditions: a device's state, a number,
 a time window / weekdays, the sun up / down. Sun triggers need the hub's
-location (☰ More → Settings → General → Location, decimal degrees); the automations list
+location (Settings → General → Location, decimal degrees); the automations list
 shows today's sunrise and sunset once it is set. Actions: control an entity (on / off / toggle,
 brightness, position, mode, temperature, value, press) or wait. They are kept
 on the device and in the one-file backup. The older Z-Wave rules below still
@@ -324,7 +346,7 @@ POST /api/hub/automations             a definition (see components/hub/include/h
 POST /api/hub/automations/{id}/run|enable|disable|delete
 ```
 
-### System (Home → ☰ More → System)
+### System (Settings → System health)
 
 How the hub itself is doing, without a serial cable:
 
@@ -360,11 +382,11 @@ A **Needs attention** banner tops the dashboard when a battery is at 20 % or
 less (or the device says it is low), or when a device stops responding (all
 its entities unavailable: a dead Z-Wave node, a battery sensor that missed
 two wake-ups, an offline camera, plug or light), with when it was last heard;
-the device's card says the same. **Batteries** lists every battery device,
+the device's card says the same. On Devices, the **Batteries** chip lists every battery device,
 lowest first. For a warning elsewhere, add an automation on a device's
 *Battery low* entity with a Notify action.
 
-### Notifications (the 🔔 in the header)
+### Notifications (the 🔔 in the header, or Activity › Notifications)
 
 An automation's **notify** action (Home Assistant's `notify.notify`) leaves a
 notification on the hub: the bell counts unread ones and a new one pops up on
@@ -387,7 +409,7 @@ POST /api/notify/test | read | clear | {id}/dismiss
 POST /api/hub/services/notify/notify {"title"?, "message"}   (no entity_id)
 ```
 
-### History (Home → Logbook, and each device's settings)
+### History (Activity › Logbook, and each device's settings)
 
 Every state change and button press is recorded (like Home Assistant's
 history and logbook): about 30 000 records in PSRAM, appended once a minute
@@ -403,7 +425,7 @@ GET  /api/hub/history/{entity_id}?since=T&limit=500
                                       {"entity_id","before": state at T,"changes":[[t, state(, "event")], ...]}
 ```
 
-### Groups (Home → Groups)
+### Groups (Devices › Groups)
 
 Several devices shown and used as one, like Home Assistant's groups:
 **Sensors** ("All doors" is open when any door is, or only when all are),
@@ -422,7 +444,7 @@ POST /api/hub/groups                  {"name","type":"binary_sensor|switch|light
 POST /api/hub/groups/{id}/delete
 ```
 
-### Alarm (Home → Alarm)
+### Alarm (Automations › Alarm)
 
 An alarm panel like Home Assistant's manual one. Turn it on under **Alarm**,
 set a PIN (4 to 10 digits), and tick which sensors set it off in each mode:
@@ -451,11 +473,11 @@ POST /api/hub/alarm                   {"enabled","name","pin","code_arm_required
 Services: alarm_control_panel.alarm_arm_away|alarm_arm_home|alarm_arm_night|alarm_disarm|alarm_trigger {"code"?}
 ```
 
-### Scenes (Home → Scenes)
+### Scenes (Automations → Scenes)
 
 A scene sets several devices at once, like Home Assistant's: "Movie night"
 dims the lamps to 20 %, closes the blinds and sets the House mode to Night.
-Set things up the way you want them, open **Scenes → + New**, tick the
+Set things up the way you want them, open **Automations → Scenes → + New scene**, tick the
 devices and the editor fills in how they are now (change any of it before
 saving: on / off, brightness, position, temperature, a choice). Each scene
 gets a tile with **Activate**, and automations can turn it on
@@ -473,7 +495,7 @@ POST /api/hub/scenes/{id}/activate    {"result":"ok","failed":n} (or scene.turn_
 POST /api/hub/scenes/{id}/delete
 ```
 
-### Helpers (Home → Helpers)
+### Helpers (Automations › Helpers)
 
 Home Assistant's helpers: entities that hold a bit of state for
 automations and the dashboard, each with its own tile.
@@ -500,7 +522,7 @@ Services: input_boolean.turn_on|turn_off|toggle, input_select.select_option {"op
           select_previous|select_first|select_last, timer.start {"duration"?}|pause|cancel|finish
 ```
 
-### Add device (the ＋ Add device button on the dashboard)
+### Add device (＋ Add device, top right of every page)
 
 One place to add anything, with no addresses to type:
 
@@ -527,7 +549,7 @@ notification (🔔, and push if set up), and the ＋ Add device button shows how
 many are waiting. It remembers the last 64 hardware addresses it told you about
 (NVS `disc`), so each device is mentioned once.
 
-### Cameras (Home → Cameras)
+### Cameras (Cameras page)
 
 IP cameras that speak the Sercomm / VistaCam HTTP API (VistaCam 700 = Sercomm
 RC8110) are a second provider next to Z-Wave. Add one with its address and
@@ -536,7 +558,10 @@ refreshed every few seconds; click it for a live view (about 1.5 pictures a
 second). The hub fetches the pictures itself (task `cam`, kept in PSRAM), so
 the browser never needs the camera's password and a slow camera never holds
 up the web server. A camera nobody is looking at is checked once a minute; it
-goes `unavailable` when it stops answering. Cameras get names and rooms like
+goes `unavailable` when it stops answering. These cameras sometimes hang
+their picture service while the rest of the camera still answers (snapshots
+come back "503 Service Not Available"); after 3 minutes of that the hub
+restarts the camera itself, at most once every 30 minutes. Cameras get names and rooms like
 any other device, and are in the one-file backup (with their logins, like the
 MQTT settings). The ESP can't record or decode H.264, so only JPEG snapshots
 are used.
@@ -587,10 +612,10 @@ POST /api/cams/setup/cancel           stop and close the hotspot
 POST /api/cams/setup/raw              {"path"}: GET a page of the camera while it is on the hotspot
 ```
 
-A reset camera has no password and loses its motion notification: set one in
-**Settings** (below) and press **Motion** again.
+A reset camera has no password and loses its motion notification: set one under
+**Picture** (below) and press **Motion** again.
 
-**Settings** on a camera's row:
+**Picture** on a camera's card:
 
 - **Picture size and quality**, kept by the hub. The default is 1280 × 720 at
   the best quality (about 130 KB a frame). That is the camera's full, widest
@@ -614,7 +639,7 @@ Camera pictures are sent by two worker tasks, not the web server's own task, so
 a large picture (or waiting for one from a camera that is offline) doesn't hold
 up the rest of the page.
 
-### Kasa plugs (Home → Scan → Add)
+### Kasa plugs (＋ Add device, or Devices › Nearby → Add)
 
 TP-Link Kasa Wi-Fi plugs and switches (HS100, HS103, HS105, HS110, KP115,
 HS200 …) are a third provider, controlled on the home network with no cloud
@@ -672,8 +697,8 @@ reset and set up again):
    device's `id` and `key`.
 4. In EspDomo: ＋ Add device → the device → paste the key → Add. The hub checks
    the key with the device before saving it ("That key doesn't work for this
-   device" otherwise). ☰ More → Scan lists added devices, with **Key** to
-   change one and **Remove**.
+   device" otherwise). To change a key later, open the device (Devices, or its
+   tile's ⋯) → **Change key**; **Remove device** is next to it.
 
 The key is a secret like a camera password: the API never returns it (only the
 backup holds it).
@@ -717,7 +742,7 @@ POST /api/plugs                {"host","name"?,"pass"?} adds (asks the device wh
 POST /api/plugs/{id}/delete
 ```
 
-### Presence (Home → Scan → Track)
+### Presence (＋ Add device → phones, or Devices › Nearby → Track)
 
 Shows whether a phone (or anything else on the home network) is home or
 away, with nothing to install on it. Run a scan and press **Track** on the
@@ -744,7 +769,7 @@ POST /api/presence             {"name","mac","ip"?,"away_after"?} adds; with "id
 POST /api/presence/{id}/delete
 ```
 
-### Bluetooth Mesh lights (Home → Scan → Find new lights)
+### Bluetooth Mesh lights (＋ Add device, or Devices › Nearby → Find new lights)
 
 Bulbs sold as "Bluetooth Mesh" that normally join an Amazon Echo (Sengled
 and others) speak the Bluetooth SIG Mesh lighting models, so the hub can be
@@ -775,7 +800,7 @@ POST /api/mesh/{id}            {"name"} renames
 POST /api/mesh/{id}/delete     resets the bulb and forgets it
 ```
 
-### Scan (Home → Scan)
+### Scan (Devices › Nearby)
 
 Finds what is around the hub and guesses what each thing is and how it talks:
 
@@ -808,7 +833,7 @@ GET  /api/scan   {"running","phase","started","finished","hosts":[{ip,mac,vendor
                   "bluetooth":[{address,random,rssi,name,maker,kind,protocol,uuids}],"errors":{network,wifi,bluetooth}}
 ```
 
-### 4. Automations
+### 4. Z-Wave page rules (/zwave)
 
 Under **Automations**, click **+ Add**. Pick a device and one of its values,
 a condition, and what to set. Examples:
@@ -832,7 +857,7 @@ values: a rule on *Power W* ignores the voltage reports. Rules run on the ESP32,
 and they're saved per Z-Wave network.
 
 Choose **Trigger: a time of day** for schedules (e.g. *At 07:00 on weekdays
-→ set Kitchen light to 1*). Set your time zone under **☰ More → Settings →
+→ set Kitchen light to 1*). Set your time zone under **Settings →
 General → Time zone** (a preset, or a POSIX TZ string such as `CET-1CEST,M3.5.0,M10.5.0/3`;
 names like `Europe/Berlin` are turned into that for the common zones, others
 are refused because the ESP32 would silently stay on UTC). The clock comes from internet time (pool.ntp.org). If the network
@@ -851,7 +876,7 @@ ignores the window and the rule fires. **Run** ignores the window.
 
 ### 5. MQTT / Home Assistant
 
-☰ More → Settings → Home Assistant (MQTT), or on the console: `mqtt mqtt://192.168.1.10:1883 user password`.
+Settings → Home Assistant (MQTT), or on the console: `mqtt mqtt://192.168.1.10:1883 user password`.
 Devices then appear in Home Assistant automatically, through MQTT discovery.
 `mqtts://` works with brokers whose certificate is signed by a public CA (it
 is checked against the built-in CA bundle); a self-signed broker certificate
@@ -905,7 +930,7 @@ When a device is removed (excluded, removed as failed), its entities are
 removed from Home Assistant too. This only happens if MQTT is connected at
 the time.
 
-### Tailscale remote access (☰ More → Settings → Remote access)
+### Tailscale remote access (Settings → Remote access)
 
 The hub can join your [Tailscale](https://tailscale.com) tailnet, so its web
 page and API are reachable at its tailnet address (`http://100.x.y.z/`) from

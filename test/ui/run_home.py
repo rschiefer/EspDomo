@@ -54,7 +54,7 @@ def main():
     check(errors() == [], "no errors while loading")
 
     rooms = ctx.eval('__find(document.getElementById("rooms"), (e) => e.tagName === "H2").map((e) => e.textContent).join("|")')
-    check(rooms == "Hall|Living room|No room", f"rooms in order, no-room last ({rooms})")
+    check(rooms == "Cameras|Hall|Living room|Other", f"cameras first, rooms in order, the rest last ({rooms})")
     text = ctx.eval('document.getElementById("rooms").textContent')
     check("Desk lamp" not in text, "hidden entity not shown")
     check("Add device" not in text and "Inclusion" not in text, "controller's own entities stay on the Z-Wave page")
@@ -62,7 +62,7 @@ def main():
 
     def tile(name):
         return (f'__find(document.getElementById("rooms"), (e) => e.className.split(" ").includes("tile") && '
-                f'__find(e, (x) => x.className === "name" && x.textContent === {json.dumps(name)}).length)[0]')
+                f'e.attrs["data-name"] === {json.dumps(name)})[0]')
 
     # switch tile -> switch.turn_on / turn_off
     ctx.eval(f'(() => {{ const i = __find({tile("Switch")}, (e) => e.attrs.type === "checkbox")[0]; i.checked = true; i.fire("change"); }})()')
@@ -86,11 +86,21 @@ def main():
     check(p and p[0]["body"] == {"entity_id": "mesh_1_light", "color_temp_kelvin": 3000}, f"white warmth -> {p}")
     check(ctx.eval(f'__find({tile("Dimmer")}, (e) => e.attrs.type === "color").length') == 0, "no colour on a plain dimmer")
 
-    # maker and model under the name, only for devices that name a maker
-    def make(name):
-        return ctx.eval(f'(__find({tile(name)}, (e) => e.className === "dev make")[0] || {{}}).textContent || ""')
-    check(make("Colour bulb") == "Sengled · Colour bulb (Bluetooth Mesh)", f"bulb maker and model ({make('Colour bulb')!r})")
-    check(make("Switch").startswith("0x") or " · " in make("Switch"), f"Z-Wave maker and model ({make('Switch')!r})")
+    # maker and model: not on the tiles, on the device list (only for devices that name a maker)
+    check(ctx.eval('__find(document.getElementById("rooms"), (e) => e.className === "dev make").length') == 0, "no maker and model on the tiles")
+    def make(dev):
+        return ctx.eval(f'renderDevs(), (__find(document.getElementById("devList"), (e) => e.attrs && e.attrs["data-device"] === {json.dumps(dev)})[0] || {{}}).textContent || ""')
+    check("Sengled · Colour bulb (Bluetooth Mesh)" in make("mesh_1"), f"bulb maker and model ({make('mesh_1')!r})")
+    check("0x" in make(f"zwave_{home}_2") or " · " in make(f"zwave_{home}_2"), f"Z-Wave maker and model ({make(f'zwave_{home}_2')!r})")
+    # the tile's name: its device's when it's the device's one tile, else its own with the device's under it
+    nm = lambda n: ctx.eval(f'__find({tile(n)}, (e) => e.className === "name")[0].textContent')
+    check(nm("Switch") == "Lamp" and nm("Thermostat") == "Thermostat" and nm("Switch 1") == "Switch 1",
+          f"tile names ({nm('Switch')}, {nm('Thermostat')}, {nm('Switch 1')})")
+    check(ctx.eval(f'__find({tile("Switch")}, (e) => e.className === "more")[0].attrs["aria-label"]') == "Settings for Lamp", "a visible settings button on each tile")
+    sw_in = ctx.eval(f'(() => {{ const i = __find({tile("Switch")}, (e) => e.attrs.type === "checkbox")[0]; return i.attrs.role + "|" + i.attrs["aria-label"]; }})()')
+    check(sw_in == "switch|Lamp", f"a tile's switch says what it switches ({sw_in})")
+    rng = ctx.eval(f'(__find({tile("Dimmer")}, (e) => e.attrs.type === "range")[0] || {{attrs: {{}}}}).attrs["aria-label"] || ""')
+    check(rng.startswith("Brightness of "), f"a brightness slider has a name ({rng!r})")
 
     # not responding: a line on the card with when it was last heard; nothing on a working device
     def down(name):
@@ -158,11 +168,13 @@ def main():
           p[0]["body"].get("entity_id") == "zwave_1a2b3c4d_7_0_67_1_0", f"setpoint from the details -> {p}")
     ctx.eval('document.getElementById("entityDlg").classList.remove("show"); editing = null')
 
-    # show hidden: the hidden entity appears with a badge
-    ctx.eval('(() => { const c = document.getElementById("showHidden"); c.checked = true; c.fire("change"); })()')
-    text = ctx.eval('document.getElementById("rooms").textContent')
-    check("Desk lamp" in text and "hidden" in text, "show hidden lists it with a badge")
-    ctx.eval('(() => { const c = document.getElementById("showHidden"); c.checked = false; c.fire("change"); })()')
+    # hidden: not on Home, listed under Devices › Hidden
+    text = ctx.eval('render(), document.getElementById("rooms").textContent')
+    check("Desk lamp" not in text, "a hidden device isn't on Home")
+    ctx.eval('go("devices/hidden")')
+    hv = ctx.eval('document.getElementById("devList").textContent')
+    check("Hidden from Home" in hv and "Show on Home" in hv, f"Devices › Hidden lists it with Show on Home ({hv[:120]})")
+    ctx.eval('go("")')
 
     # settings: rename the switch, move it, save -> entity + device POSTs
     ctx.eval(f'{tile("Switch")} && __find({tile("Switch")}, (e) => e.className === "name")[0].click()')
@@ -249,10 +261,9 @@ def main():
              '__headers["/api/cams/cam_1/snapshot?live=1"] = { "x-frame": "7" };')
     porch = tile("Porch cam")
     check(ctx.eval(f'!!{porch} && {porch}.className.includes("cam")'), "camera tile shown, wide")
-    hall = ctx.eval('(() => { const r = document.getElementById("rooms").children; let room = "";'
-                    ' for (const c of r) { if (c.tagName === "H2") room = c.textContent;'
-                    ' else if (__find(c, (x) => x.className === "name" && x.textContent === "Porch cam").length) return room; } })()')
-    check(hall == "Hall", f"camera in its room ({hall})")
+    sec = ctx.eval('(() => { for (const c of document.getElementById("rooms").children)'
+                   ' if (__find(c, (x) => x.attrs && x.attrs["data-name"] === "Porch cam").length) return __find(c, (x) => x.tagName === "H2")[0].textContent; })()')
+    check(sec == "Cameras", f"cameras together at the top ({sec})")
     check("Offline: no answer from the camera" in ctx.eval(f'{tile("Garage cam")}.textContent'), "offline camera says why")
     ctx.eval("refreshCams()")
     settle()
@@ -283,7 +294,7 @@ def main():
     p = posts()
     check(p and p[0]["path"] == "/api/cams" and p[0]["body"] == {"name": "Den", "host": "10.0.0.9", "user": "administrator", "pass": "pw"},
           f"add camera -> {p}")
-    ctx.eval('__find(document.getElementById("camList"), (e) => e.textContent === "Edit")[0].click()')
+    ctx.eval('__find(document.getElementById("camList"), (e) => e.textContent === "Name and login")[0].click()')
     check(ctx.eval('document.getElementById("cePass").getAttribute("placeholder")') == "unchanged", "edit: password kept unless typed")
     ctx.eval('document.getElementById("ceTest").click()')
     settle()
@@ -298,14 +309,19 @@ def main():
     settle()
     p = posts()
     check(p and p[0]["path"] == "/api/cams/cam_1/motion" and p[0]["body"] == {"enable": True}, f"motion on -> {p}")
-    ctx.eval('__find(document.getElementById("camList"), (e) => e.textContent === "Delete")[1].click()')
+    check(ctx.eval('__find(document.getElementById("camList"), (e) => e.tagName === "BUTTON" && e.textContent === "Delete").length') == 0,
+          "no Delete on the camera cards")
+    check(ctx.eval('__find(document.getElementById("camList"), (e) => e.className === "livebadge").length') >= 1, "a Live badge on the picture")
+    ctx.eval('__find(document.getElementById("camList"), (e) => e.textContent === "Name and login")[1].click()')
+    check(ctx.eval('document.getElementById("ceDelete").style.display') == "", "Delete is inside Edit")
+    ctx.eval('document.getElementById("ceDelete").click()')
     settle()
     p = posts()
     check(p and p[0]["path"] == "/api/cams/cam_2/delete", f"delete camera -> {p}")
     # camera settings: the hub's picture settings, the camera's own, its password
     ctx.eval('__api["/api/cams/cam_1/settings"] = {size: 4, quality: 1, camera: {night: 0, ir_level: 0, light: 0, brightness: 4,'
              ' sharpness: 4, contrast: 4, saturation: 4, flip: 0, mirror: 0, timestamp: 0, power_line: 60, status_light: 1}};'
-             '__find(document.getElementById("camList"), (e) => e.textContent === "Settings")[0].click()')
+             '__find(document.getElementById("camList"), (e) => e.textContent === "Picture")[0].click()')
     settle()
     check(ctx.eval('document.getElementById("camSet").classList.contains("show") && document.getElementById("csetCam").style.display === ""'
                    ' && document.getElementById("csetLed").checked && document.getElementById("csetBrightness").value === "4"'
@@ -319,7 +335,7 @@ def main():
           f"camera settings saved: only what changed -> {p}")
     check(not ctx.eval('document.getElementById("camSet").classList.contains("show")'), "camera settings close on save")
     ctx.eval('__api["/api/cams/cam_1/settings"] = {size: 4, quality: 1, camera: {}, camera_error: "no answer from the camera"};'
-             '__find(document.getElementById("camList"), (e) => e.textContent === "Settings")[0].click()')
+             '__find(document.getElementById("camList"), (e) => e.textContent === "Picture")[0].click()')
     settle()
     check(ctx.eval('document.getElementById("csetCam").style.display === "none"'
                    ' && document.getElementById("csetCamState").textContent.includes("no answer")'),
@@ -455,9 +471,11 @@ def main():
     att = ctx.eval('render(), document.getElementById("attention").textContent')
     check("Garage cam: not responding, not heard since the hub started" in att and "battery" not in att,
           f"offline camera needs attention, batteries fine ({att})")
-    ctx.eval('document.getElementById("btnBatt").click()')
-    bl = ctx.eval('document.getElementById("battList").textContent')
-    check("87%" in bl, f"battery list ({bl})")
+    ctx.eval('go("devices/batteries")')
+    bl = ctx.eval('document.getElementById("devList").textContent')
+    sel = ctx.eval('__find(document.getElementById("devChips"), (e) => e.tagName === "BUTTON" && e.className.includes("sel")).map((e) => e.textContent).join("|")')
+    check("Battery 87%" in bl and sel.startswith("Batteries"), f"battery list ({bl[:120]}, {sel})")
+    ctx.eval('go("")')
     ctx.eval('for (const d of devices) for (const e of d.entities) if (e.domain === "sensor" && e.device_class === "battery") e.state = "12"; render()')
     att = ctx.eval('document.getElementById("attention").textContent')
     check("battery 12%" in att, f"low battery needs attention ({att})")
@@ -551,7 +569,7 @@ def main():
     for _ in range(3):
         settle()
     check(any(x["path"] == "/api/mesh/mesh_1/delete" for x in posts()), "Remove light")
-    check(ctx.eval('document.getElementById("scStatus").textContent').startswith("Done"), "done status")
+    check(ctx.eval('document.getElementById("scStatus").textContent').startswith("Last scan"), "done status says when")
     ctx.eval('document.getElementById("scClose").click()')
     check(errors() == [], "no errors in scan")
 
@@ -669,10 +687,11 @@ def main():
     check(errors() == [], "no errors in helpers")
 
     # scenes: the tile's Activate, the list, a new one from current states
-    ctx.eval('(() => { const b = __find(%s, (e) => e.tagName === "BUTTON" && e.textContent === "Activate")[0]; b.click(); })()' % tile("Movie night"))
+    check(ctx.eval(f'!{tile("Movie night")}'), "scenes are chips, not tiles")
+    ctx.eval('__find(document.getElementById("sceneChips"), (e) => e.tagName === "BUTTON" && e.textContent === "🎬 Movie night")[0].click()')
     settle()
     p = posts()
-    check(p and p[0]["path"] == "/api/hub/services/scene/turn_on" and p[0]["body"] == {"entity_id": "scene_s1_state"}, f"scene tile -> {p}")
+    check(p and p[0]["path"] == "/api/hub/services/scene/turn_on" and p[0]["body"] == {"entity_id": "scene_s1_state"}, f"scene chip on Home -> {p}")
     ctx.eval('document.getElementById("btnScenes").click()')
     settle()
     t = ctx.eval('document.getElementById("sceneList").textContent')
@@ -746,36 +765,62 @@ def main():
     check(ctx.eval('stateWord("alarm_panel_state", "armed_night")') == "Armed night", "alarm states in words")
     check(errors() == [], "no errors in the alarm")
 
-    # favourites: the star posts it; a favourite shows in its own section first
+    # favorites: the star posts it; a favourite shows in its own section first
     ctx.eval('(() => { const b = __find(%s, (e) => e.className === "star")[0]; b.click(); })()' % tile("Guest mode"))
     settle()
     p = posts()
     check(p and p[0]["path"] == "/api/hub/entities/helper_h1_state" and p[0]["body"] == {"favorite": True}, f"star -> {p}")
     heads = ctx.eval('__find(document.getElementById("rooms"), (e) => e.tagName === "H2").map((e) => e.textContent).join("|")')
-    check(heads.startswith("★ Favourites|"), f"favourites first ({heads})")
-    # search: only matching tiles, rooms without any disappear; the favourites section hides while searching
+    check(heads.startswith("★ Favorites|"), f"favorites first ({heads})")
+    # search: only matching tiles, rooms without any disappear; the favorites section hides while searching
     ctx.eval('document.getElementById("search").value = "house"; document.getElementById("search").fire("input")')
     heads = ctx.eval('__find(document.getElementById("rooms"), (e) => e.tagName === "H2").map((e) => e.textContent).join("|")')
     names = ctx.eval('__find(document.getElementById("rooms"), (e) => e.className === "name").map((e) => e.textContent).join("|")')
-    check(heads == "No room" and "House mode" in names and "House alarm" in names and "Switch" not in names, f"search ({heads}: {names})")
+    check(heads == "" and "House mode" in names and "House alarm" in names and "Switch" not in names, f"search ({heads}: {names})")
     ctx.eval('document.getElementById("search").value = "zzz"; document.getElementById("search").fire("input")')
     check("Nothing matches" in ctx.eval('document.getElementById("rooms").textContent'), "search with no match")
     ctx.eval('document.getElementById("search").value = ""; document.getElementById("search").fire("input")')
     # room order: the Rooms list's arrows post the new order; tiles follow the areas' order
     ctx.eval('areas = ["Living room", "Hall"]; render()')
     heads = ctx.eval('__find(document.getElementById("rooms"), (e) => e.tagName === "H2").map((e) => e.textContent).join("|")')
-    check(heads == "★ Favourites|Living room|Hall|No room", f"rooms in the set order ({heads})")
+    check(heads == "★ Favorites|Cameras|Living room|Hall|Other", f"rooms in the set order ({heads})")
     ctx.eval('renderRooms(); __find(document.getElementById("roomList"), (e) => e.tagName === "BUTTON" && e.textContent === "↓")[0].click()')
     settle()
     p = posts()
     check(p and p[0]["path"] == "/api/hub/areas/order" and p[0]["body"] == {"areas": ["Hall", "Living room"]}, f"room moved -> {p}")
-    # the menu opens and closes
-    ctx.eval('document.getElementById("btnMenu").click()')
-    check("show" in ctx.eval('document.getElementById("menu").className'), "menu opens")
-    ctx.eval('document.getElementById("btnScenes").click()')
+    # pages: the sidebar opens a page, its parts are tabs, sections show in the page (not as a dialog)
+    ctx.eval('document.getElementById("navAutomations").click()')
     settle()
-    check("show" not in ctx.eval('document.getElementById("menu").className'), "menu closes on a choice")
-    ctx.eval('document.getElementById("scenesClose").click()')
+    check(ctx.eval('document.getElementById("autosDlg").classList.contains("page")'), "Automations page shows its list")
+    check(ctx.eval('document.getElementById("homeView").style.display') == "none", "Home hidden on another page")
+    check(ctx.eval('document.getElementById("navAutomations").classList.contains("on")') and
+          not ctx.eval('document.getElementById("navHome").classList.contains("on")'), "sidebar marks the page")
+    tabs = ctx.eval('document.getElementById("pageTabs").children.map((b) => b.textContent).join("|")')
+    check(tabs == "Automations|Scenes|Helpers|Alarm", f"page tabs ({tabs})")
+    ctx.eval('document.getElementById("pageTabs").children[1].click()')
+    settle()
+    check(ctx.eval('document.getElementById("scenesDlg").classList.contains("page")') and
+          not ctx.eval('document.getElementById("autosDlg").classList.contains("page")') and
+          not ctx.eval('document.getElementById("autosDlg").classList.contains("show")'), "tab switches the section")
+    ctx.eval('document.getElementById("btnBell").click()')
+    settle()
+    check(ctx.eval('document.getElementById("notesDlg").classList.contains("page")') and
+          ctx.eval('document.getElementById("navActivity").classList.contains("on")'), "the bell opens Activity · Notifications")
+    posts()  # opening them marks them read
+    # search finds settings and pages by name, Enter goes there
+    ctx.eval('const s = document.getElementById("search"); s.value = "wifi"; s.fire("input")')
+    t = ctx.eval('document.getElementById("searchGo").textContent')
+    check("Wi-Fi network" in t and ctx.eval('document.getElementById("searchGo").classList.contains("show")'), f"search offers settings ({t!r})")
+    ctx.eval('document.getElementById("search").fire("keydown", {key: "Enter"})')
+    settle()
+    check(ctx.eval('document.getElementById("settingsDlg").classList.contains("page")') and
+          ctx.eval('document.getElementById("stWifi").classList.contains("on")'), "Enter goes to Settings · Wi-Fi")
+    check(ctx.eval('document.getElementById("search").value') == "", "search cleared after going")
+    ctx.eval('go("")')
+    settle()
+    check(ctx.eval('document.getElementById("homeView").style.display') == "" and
+          not ctx.eval('document.getElementById("settingsDlg").classList.contains("page")') and
+          not ctx.eval('document.getElementById("settingsDlg").classList.contains("show")'), "back to Home closes the page")
     # logbook filter
     ctx.eval('__api["/api/hub/logbook?limit=100"] = {entries: [[1797100000, "helper_h2_state", "Night", "s"], [1797090000, "helper_h1_state", "on", "s"]]};'
              'document.getElementById("btnLog").click()')
@@ -947,10 +992,10 @@ def main():
              '__api["/api/kasa"] = {plugs: [{id: "kasa_1"}]}; __api["/api/plugs"] = {plugs: []}; __api["/api/cams"] = {cameras: [{id: "cam_1"}]};'
              '__api["/api/status"].system.tailscale = {enabled: true, name: "espdomo", has_key: false, state: "needs login",'
              ' login_url: "https://login.tailscale.com/a/abc123", peers: []};')
-    ctx.eval('document.getElementById("btnMenu").click(); document.getElementById("btnSettings").click()')
+    ctx.eval('document.getElementById("navSettings").click()')
     settle()
-    check(ctx.eval('document.getElementById("settingsDlg").classList.contains("show")'), "Settings opens from the menu")
-    check(not ctx.eval('document.getElementById("menu").classList.contains("show")'), "menu closes")
+    check(ctx.eval('document.getElementById("settingsDlg").classList.contains("show")'), "Settings opens from the sidebar")
+    check(ctx.eval('document.getElementById("pageTabs").children.length') == 7, "Settings has its tabs (the alarm is under Automations)")
     check(ctx.eval('document.getElementById("stGeneral").classList.contains("on")'), "General first")
     check("now 2026-12-12 07:30" in ctx.eval('document.getElementById("timeState").textContent'), "clock shown")
     check(ctx.eval('document.getElementById("wifiSsid").value') == "Home", "current Wi-Fi filled in")
@@ -1059,16 +1104,267 @@ def main():
     check("Z-Wave settings" in page and "Region" in page, f"Z-Wave page {page!r}")
     zl = json.loads(ctx.eval('JSON.stringify(__find(document.getElementById("protoPage"), (e) => e.tagName === "A").map((e) => e.getAttribute("href")))'))
     check(zl == ["/zwave"], f"Z-Wave page links to the Z-Wave settings {zl}")
-    ctx.eval('__find(document.getElementById("protoPage"), (e) => e.tagName === "BUTTON" && e.textContent === "‹ Protocols")[0].click()')
+    ctx.eval('__find(document.getElementById("protoPage"), (e) => e.tagName === "BUTTON" && e.textContent === "‹ All radios")[0].click()')
     check(ctx.eval('document.getElementById("protoPage").textContent') == "", "back to the list")
     ctx.eval(f'({card})("Thread").click()')
     check("802.15.4" in ctx.eval('document.getElementById("protoPage").textContent'), "Thread page explains the radio")
-    ctx.eval('__find(document.getElementById("protoPage"), (e) => e.tagName === "BUTTON" && e.textContent === "‹ Protocols")[0].click()')
+    ctx.eval('__find(document.getElementById("protoPage"), (e) => e.tagName === "BUTTON" && e.textContent === "‹ All radios")[0].click()')
     ctx.eval(f'({card})("Wi-Fi devices").click()')
     check("Kasa plugs1" in ctx.eval('document.getElementById("protoPage").textContent'), "Wi-Fi devices page counts")
     ctx.eval('document.getElementById("settingsClose").click()')
     check(not ctx.eval('document.getElementById("settingsDlg").classList.contains("show")'), "Settings closes")
     check(errors() == [], "no errors in settings")
+
+    # ---- simpler navigation: Home at a glance, the device list, rooms, old links ----
+    ctx.eval('go(""); attentionOpen = false; homeFilter = null; render()')
+    chips = ctx.eval('document.getElementById("homeChips").textContent')
+    check("needs attention" in chips or "need attention" in chips, f"attention is a chip ({chips!r})")
+    check("fold" in ctx.eval('document.getElementById("attention").className'), "the attention list starts folded")
+    ctx.eval('__find(document.getElementById("homeChips"), (e) => e.tagName === "BUTTON" && e.textContent.includes("attention"))[0].click()')
+    check(ctx.eval('document.getElementById("attention").className') == "attention", "the chip opens the attention list")
+    check(ctx.eval('__find(document.getElementById("attention"), (e) => e.className === "att").length') >= 1, "attention items can be clicked")
+    ctx.eval('__find(document.getElementById("attention"), (e) => e.className === "att")[0].click()')
+    check(ctx.eval('document.getElementById("entityDlg").classList.contains("show")'), "an attention item opens its device")
+    ctx.eval('document.getElementById("edCancel").click()')
+    # the "on" chip shows only what is on
+    ctx.eval(f'findEntity("{sw}").state = "on"; render()')
+    ctx.eval('__find(document.getElementById("homeChips"), (e) => e.tagName === "BUTTON" && / on$/.test(e.textContent))[0].click()')
+    names = ctx.eval('__find(document.getElementById("rooms"), (e) => e.className === "name").map((e) => e.textContent).join("|")')
+    check("Lamp" in names and "Thermostat" not in names, f"the on chip filters Home ({names})")
+    ctx.eval('homeFilter = null; render()')
+    check("Heat/Cool" in ctx.eval(f'__find({tile("Thermostat")}, (e) => e.tagName === "OPTION").map((o) => o.textContent).join("|")') or
+          "Heat" in ctx.eval(f'__find({tile("Thermostat")}, (e) => e.tagName === "OPTION").map((o) => o.textContent).join("|")'), "thermostat modes in words")
+    # the device list: every device, Settings and Remove
+    ctx.eval('go("devices")')
+    settle()
+    check(ctx.eval('document.getElementById("devsDlg").classList.contains("page")'), "Devices opens on the device list")
+    lst = ctx.eval('document.getElementById("devList").textContent')
+    check("Colour bulb" in lst and "Porch cam" in lst and "Movie night" not in lst and "Z-Wave controller" not in lst, f"device list ({lst[:160]!r})")
+    row = lambda dev: f'__find(document.getElementById("devList"), (e) => e.attrs && e.attrs["data-device"] === {json.dumps(dev)})[0]'
+    check(ctx.eval(f'__find({row("mesh_1")}, (e) => e.tagName === "BUTTON").length') == 0, "no Settings or Remove buttons on a device row")
+    ctx.eval(f'{row("mesh_1")}.click()')
+    check(ctx.eval('document.getElementById("entityDlg").classList.contains("show") && document.getElementById("entityDlg").classList.contains("manage")'),
+          "tapping a device row opens its settings, settings first")
+    check(ctx.eval('document.getElementById("edSettings").open') is True, "settings unfolded from the device list")
+    check(ctx.eval('document.getElementById("edNameWrap").style.display') == "none" and ctx.eval('document.getElementById("edDevNameLbl").textContent') == "Name",
+          "a one-part device: one name and one room")
+    check(ctx.eval('document.getElementById("edRemove").style.display') == "" and ctx.eval('document.getElementById("edZwave").style.display') == "none",
+          "Remove is in the device's settings")
+    ctx.eval('globalThis.confirm = () => true; document.getElementById("edRemove").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/mesh/mesh_1/delete", f"remove from the device's settings -> {p}")
+    check(not ctx.eval('document.getElementById("entityDlg").classList.contains("show")'), "settings close after removing")
+    ctx.eval(f'{row(f"zwave_{home}_2")}.click()')
+    check(ctx.eval('document.getElementById("edRemove").style.display') == "none" and ctx.eval('document.getElementById("edZwave").style.display') == "" and
+          True, "a Z-Wave device is removed on the Z-Wave page (a link to it in its settings)")
+    ctx.eval('document.getElementById("edCancel").click()')
+    # the room right in the list
+    ctx.eval(f'(() => {{ const s = __find({row("cam_2")}, (e) => e.tagName === "SELECT")[0]; s.value = "Hall"; s.fire("change"); }})()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/devices/cam_2" and p[0]["body"] == {"area": "Hall"}, f"room picked in the device list -> {p}")
+    # hidden devices: a badge, Show on Home, and a chip
+    ctx.eval(f'devices.find((d) => d.id === "cam_2").entities.forEach((x) => {{ x.hidden = true; }}); renderDevs()')
+    check("Hidden from Home" in ctx.eval(f'{row("cam_2")}.textContent'), "hidden device has a badge")
+    chips = ctx.eval('document.getElementById("devChips").textContent')
+    check("Hidden (2)" in chips, f"a Hidden chip, with the one hidden before ({chips})")
+    ctx.eval('go("devices/hidden")')
+    lst = ctx.eval('document.getElementById("devList").textContent')
+    check("Garage cam" in lst and "Porch cam" not in lst, f"the hidden link shows only hidden devices ({lst[:80]!r})")
+    ctx.eval(f'__find({row("cam_2")}, (e) => e.tagName === "BUTTON" && e.textContent === "Show on Home")[0].click()')
+    settle()
+    p = posts()
+    check(p and all(x["path"].startswith("/api/hub/entities/") and x["body"] == {"hidden": False} for x in p), f"Show on Home -> {p}")
+    ctx.eval('go("devices/batteries")')
+    check("sel" in ctx.eval('__find(document.getElementById("devChips"), (e) => e.textContent.startsWith("Batteries"))[0].className'),
+          "the old Batteries link opens the device list's Batteries chip")
+    ctx.eval('go("devices")')
+    check("sel" in ctx.eval('document.getElementById("devChips").children[0].className'), "Devices opens on All")
+    ctx.eval('document.getElementById("devAdd").click()')
+    check(ctx.eval('document.getElementById("addDlg").classList.contains("show")'), "Add device on the Devices page")
+    ctx.eval('document.getElementById("adClose").click()')
+    ctx.eval('document.getElementById("devFilter").value = "porch"; document.getElementById("devFilter").fire("input")')
+    lst = ctx.eval('document.getElementById("devList").textContent')
+    check("Porch cam" in lst and "Colour bulb" not in lst, "device list filter")
+    ctx.eval('document.getElementById("devFilter").value = ""')
+    # rooms: pick a device's room right there
+    ctx.eval('go("devices/rooms")')
+    settle()
+    ctx.eval('(() => { const s = __find(document.getElementById("roomList"), (e) => e.tagName === "SELECT" && e.attrs["aria-label"] === "Room for Garage cam")[0];'
+             ' s.value = "Hall"; s.fire("change"); })()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/devices/cam_2" and p[0]["body"] == {"area": "Hall"}, f"device moved to a room -> {p}")
+    # a device without a room opens with its settings showing
+    ctx.eval(f'openEntity(findEntity("{sw}"), devices.find((d) => d.id === "zwave_{home}_2"))')
+    ctx.eval(f'(() => {{ const e = Object.assign({{}}, findEntity("{sw}"), {{area: null}}); openEntity(e, devices.find((d) => d.id === "zwave_{home}_2")); }})()')
+    check(ctx.eval('document.getElementById("edSettings").open') is True, "no room yet: settings open")
+    ctx.eval('document.getElementById("edCancel").click()')
+    # old links and search for devices
+    ctx.eval('showPage("settings/alarm")')
+    settle()
+    check(ctx.eval('document.getElementById("navAutomations").classList.contains("on")') and
+          ctx.eval('document.getElementById("alarmDlg").classList.contains("page")'), "the alarm moved to Automations; the old link still works")
+    ctx.eval('go(""); const s2 = document.getElementById("search"); s2.value = "porch"; s2.fire("input")')
+    t = ctx.eval('document.getElementById("searchGo").textContent')
+    check("Porch cam · camera settings" in t and "Porch cam · live" in t, f"search finds a camera's live view and settings ({t!r})")
+    ctx.eval('document.getElementById("search").value = ""; document.getElementById("search").fire("input"); closeSearch()')
+    # an automation that uses a removed device says so
+    d = ctx.eval('describe({triggers: [{type: "state", entity_id: "zwave_gone_1", to: "on"}], actions: [{service: "switch.turn_on", entity_id: "kasa_gone_switch"}]})')
+    check("a Z-Wave device the hub can't find" in d and "a removed device: turn on" in d and "_gone" not in d, f"missing devices in words ({d})")
+    check(ctx.eval('missingIn({triggers: [{type: "state", entity_id: "zwave_gone_1"}], actions: []})'), "missing device flagged")
+    # empty lists say what they are for and offer the one thing to do
+    ctx.eval('scenes = []; renderScenes()')
+    t = ctx.eval('document.getElementById("sceneList").textContent')
+    check("No scenes yet" in t and "+ New scene" in t, f"empty scenes ({t!r})")
+    # automations: the card opens the editor, Delete lives inside it
+    ctx.eval('autos = [{id: "a1", name: "Door alarm", enabled: true, triggers: [], conditions: [], actions: []}]; renderAutos()')
+    check(ctx.eval('__find(document.getElementById("autoList"), (e) => e.tagName === "BUTTON" && (e.textContent === "Delete" || e.textContent === "Edit")).length') == 0,
+          "no Edit or Delete on automation cards")
+    ctx.eval('__find(document.getElementById("autoList"), (e) => e.className === "auto tap")[0].click()')
+    check(ctx.eval('document.getElementById("autoEdit").classList.contains("show") && document.getElementById("aeDelete").style.display === ""'),
+          "an automation card opens its editor, with Delete")
+    ctx.eval('globalThis.confirm = () => true; document.getElementById("aeDelete").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/automations/a1/delete", f"delete from the editor -> {p}")
+    # a new automation
+    ctx.eval('openAuto(null)')
+    check(ctx.eval('document.getElementById("aeDelete").style.display') == "none", "nothing to delete on a new automation")
+    ctx.eval('document.getElementById("aeCancel").click()')
+    # phone tabs: short names
+    ctx.eval('go("settings/protocols")')
+    settle()
+    t = ctx.eval('__find(document.getElementById("pageTabs"), (e) => e.className === "ps").map((e) => e.textContent).join("|")')
+    check(t == "Remote|Radios|Backup|System", f"short tab names for phones ({t})")
+    # editors are real dialogs, named by their heading
+    # (the stub DOM has no parsed HTML, so the heading that names it is checked in a browser)
+    check(ctx.eval('[document.getElementById("entityDlg").attrs.role, document.getElementById("entityDlg").attrs["aria-modal"]].join("|")')
+          == "dialog|true", "the device editor is a modal dialog")
+    # every page has its title; the current section is marked for screen readers; a new page takes the focus
+    ctx.eval('go("cameras")')
+    settle()
+    check(ctx.eval('document.getElementById("pageHead").style.display') == "" and ctx.eval('document.getElementById("pageTitle").textContent') == "Cameras",
+          "a one-part page still shows its title")
+    check(ctx.eval('document.activeElement === document.getElementById("pageTitle")'), "going to a page moves the focus to its title")
+    ctx.eval('go("devices/groups")')
+    settle()
+    cur = ctx.eval('document.getElementById("pageTabs").children.filter((b) => b.attrs["aria-current"] === "page").map((b) => b.textContent).join("|")')
+    check(cur == "Groups", f"the current section is marked ({cur})")
+    check(ctx.eval('document.getElementById("btnAdd").style.display') == "none", "Devices has one Add device button, not two")
+    ctx.eval('go("")')
+    check(ctx.eval('document.getElementById("btnAdd").style.display') == "", "Add device is back in the header off the Devices page")
+    # search is a combobox: the highlighted pick is announced, arrows and Enter use the same list
+    ctx.eval('const s3 = document.getElementById("search"); s3.value = "backup"; s3.fire("input")')
+    check(ctx.eval('document.getElementById("search").attrs["aria-expanded"]') == "true" and
+          ctx.eval('document.getElementById("search").attrs["aria-activedescendant"]') == "sg0", "search tells what is highlighted")
+    check("Backup and updates" in ctx.eval('document.getElementById("searchGo").textContent'), "search uses the tab's name")
+    check("Nothing matches" not in ctx.eval('document.getElementById("rooms").textContent'), "no 'Nothing matches' when a page matches")
+    ctx.eval('go("settings"); const s4 = document.getElementById("search"); s4.value = "lamp"; s4.fire("input")')
+    n = ctx.eval('document.getElementById("searchGo").children.length')
+    ctx.eval('for (let i = 0; i < ' + str(n - 1) + '; i++) document.getElementById("search").fire("keydown", {key: "ArrowDown"})')
+    check(ctx.eval('document.getElementById("search").attrs["aria-activedescendant"]') == f"sg{n - 1}" and
+          ctx.eval('document.getElementById("searchGo").children[' + str(n - 1) + '].textContent').startswith("Devices matching"),
+          "the arrows reach the 'on Home' row")
+    ctx.eval('document.getElementById("search").fire("keydown", {key: "Enter"})')
+    settle()
+    check(ctx.eval('document.getElementById("homeView").style.display') == "", "Enter on the 'on Home' row goes Home")
+    ctx.eval('document.getElementById("search").value = ""; document.getElementById("search").fire("input"); closeSearch()')
+    check(ctx.eval('document.getElementById("search").attrs["aria-expanded"]') == "false", "closed search says so")
+    # round 4: no menus that are gone; search keeps "on Home", knows type words, Z-Wave tools and actions
+    check("☰ More" not in html, "no pointers to the old ☰ More menu")
+    readme = open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[2])), "..", "..", "README.md"), encoding="utf-8").read()
+    check("Home → " not in readme and "→ Scan" not in readme and "#settings`" not in readme, "README names the places the app has now")
+    ctx.eval('go("settings"); document.getElementById("search").value = "house"; pickSearch("")')
+    settle()
+    check(ctx.eval('document.getElementById("search").value') == "house" and "House mode" in ctx.eval('document.getElementById("rooms").textContent'),
+          "'on Home' keeps the search and shows the matching devices")
+    ctx.eval('document.getElementById("search").value = "heal"')
+    check(ctx.eval('searchMatches()[0][0]').startswith("Z-Wave settings"), f"'heal' finds the Z-Wave settings first ({ctx.eval('searchMatches()[0][0]')})")
+    ctx.eval('document.getElementById("search").value = "new automation"')
+    check(ctx.eval('searchMatches()[0][0]') == "New automation", "search can start a new automation")
+    ctx.eval('document.getElementById("search").value = "switch"')
+    check(ctx.eval('searchMatches().some((m) => m[3] === "Device")'), "type words find devices")
+    ctx.eval('document.getElementById("search").value = ""; render(); closeSearch(); go("")')
+    # a new automation from a template is not an edit
+    ctx.eval(f'openAuto(null, {{triggers: [{{type: "state", entity_id: "{sw}"}}]}})')
+    check(ctx.eval('autoEditing === null && document.getElementById("aeDelete").style.display === "none" && document.getElementById("aeTitle").textContent === "New automation"'),
+          "an automation from a template is new")
+    ctx.eval('document.getElementById("aeCancel").click()')
+    check(ctx.eval('stateValueInput("", "").tagName === "SELECT" && stateValueInput("", "").disabled === true'), "no free-text state before a device is picked")
+    # the device dialog links to what uses it, and can start an automation
+    ctx.eval(f'autos = [{{id: "a9", name: "Night light", enabled: true, triggers: [{{type: "state", entity_id: "{sw}"}}], conditions: [], actions: []}}]')
+    ctx.eval(f'openEntity(findEntity("{sw}"), devices.find((d) => d.id === "zwave_{home}_2"))')
+    settle()
+    t = ctx.eval('document.getElementById("edUses").textContent')
+    check("Night light" in t and "New automation with this device" in t, f"device dialog shows where it is used ({t!r})")
+    ctx.eval('__find(document.getElementById("edUses"), (e) => e.tagName === "BUTTON" && e.textContent.includes("New automation"))[0].click()')
+    check(ctx.eval('document.getElementById("autoEdit").classList.contains("show") && !document.getElementById("entityDlg").classList.contains("show") && autoEditing === null'),
+          "'New automation with this device' opens a new automation")
+    ctx.eval('document.getElementById("aeCancel").click(); autos = []')
+    # notifications: the empty list offers to make one; Settings shows the phone status
+    ctx.eval('notes = Object.assign({}, notes, {notifications: []}); renderNotes()')
+    check("Notify me when" in ctx.eval('document.getElementById("notesList").textContent'), "empty notifications offer to set one up")
+    ctx.eval('document.getElementById("alNotify").click()')
+    check(ctx.eval('document.getElementById("autoEdit").classList.contains("show") && document.getElementById("aeName").value === "Alarm went off"'),
+          "the alarm page starts an 'alarm went off' automation")
+    ctx.eval('document.getElementById("aeCancel").click()')
+    # Home offers a first scene when there are none
+    ctx.eval('sceneFromNow()')
+    check(ctx.eval('document.getElementById("sceneEdit").classList.contains("show")'), "save the current state as a scene from Home")
+    ctx.eval('document.getElementById("scCancel").click()')
+    # after adding a device, Done shows it on Home
+    ctx.eval('go("settings"); const real = devices.filter(isRealDevice); addStart = new Set(devices.filter((d) => d !== real[0]).map((d) => d.id)); addSeen = new Set(addStart); document.getElementById("adClose").click()')
+    settle()
+    check(ctx.eval('document.getElementById("homeView").style.display') == "", "Done after adding a device goes Home")
+    ctx.eval('go("")')
+    check(errors() == [], "no errors in the simpler navigation")
+    # round 5: a dropout of a moment is folded away; a removed device's diagnostics are skipped
+    f = ctx.eval('JSON.stringify(foldBlips([[100, "a", "off"], [200, "a", "unavailable"], [230, "a", "off"], [300, "b", "unavailable"], [900, "b", "on"], [1000, "a", "on"]]))')
+    check(json.loads(f) == [[100, "a", "off"], [300, "b", "unavailable"], [900, "b", "on"], [1000, "a", "on"]], f"a short dropout is folded, a long one kept ({f})")
+    f = ctx.eval('JSON.stringify(foldBlips([[100, "a", "on"], [200, "a", "unavailable"], [230, "a", "off"]]))')
+    check(json.loads(f) == [[100, "a", "on"], [230, "a", "off"]], f"a dropout that comes back changed keeps the change ({f})")
+    check(ctx.eval('DIAG_ID.test("zwave_e1_7_x_rssi") && DIAG_ID.test("zwave_e1_7_x_status") && !DIAG_ID.test("zwave_e1_7_0_37_0_0")'), "diagnostic ids are known")
+    check(ctx.eval('autoLabel("zwave_gone_9_0_37_0_0")') == "a Z-Wave device the hub can't find", "the logbook names a removed device in words")
+    ctx.eval(f'__api["/api/hub/logbook?limit=100"] = {{entries: [[1797100090, "{sw}", "off", "s"], [1797100030, "{sw}", "unavailable", "s"],'
+             f' [1797100000, "zwave_gone_9_x_rssi", "-74", "s"], [1797099000, "zwave_gone_9_0_37_0_0", "unknown", "s"], [1797098000, "zwave_gone_9_0_37_0_0", "on", "s"], [1797090000, "{sw}", "off", "s"]]}};'
+             'document.getElementById("btnLog").click()')
+    settle()
+    lb = ctx.eval('Array.from(document.getElementById("logList").children).filter((r) => r.hay !== undefined).map((r) => r.textContent).join("|")')
+    check("Unavailable" not in lb and "rssi" not in lb and "zwave_gone" not in lb and "Unknown" not in lb and lb.count("Off") == 1
+          and "a Z-Wave device the hub can't find On" in lb, f"logbook: no blips, no raw ids ({lb})")
+    ctx.eval('document.getElementById("logClose").click()')
+    # an automation using a device the hub can't find says so in its box
+    ctx.eval('openAuto({id: "a8", name: "Gone", enabled: true, triggers: [{type: "state", entity_id: "zwave_gone_9_0_37_0_0"}], conditions: [],'
+             ' actions: [{service: "switch.turn_on", entity_id: "zwave_gone_9_0_37_0_0"}]})')
+    miss = ctx.eval('["aeTrigs", "aeActs"].flatMap((id) => __find(document.getElementById(id), (e) => e.tagName === "SELECT" && e.classList.contains("missing"))).map((s) => s.value).join("|")')
+    check(miss.count("zwave_gone_9_0_37_0_0") == 2, f"missing device selects keep it and are marked ({miss})")
+    opts = ctx.eval('["aeTrigs", "aeActs"].flatMap((id) => __find(document.getElementById(id), (e) => e.tagName === "OPTION")).map((o) => o.textContent).join("|")')
+    check("⚠ a Z-Wave device the hub can't find (pick another)" in opts and "turn on" in opts, "the missing device and its action are named")
+    ctx.eval('document.getElementById("aeCancel").click(); autoEditing = null')
+    # the device dialog has its switch at the top
+    ctx.eval(f'openEntity(findEntity("{sw}"), devices.find((d) => d.id === "zwave_{home}_2"))')
+    n = ctx.eval('__find(document.getElementById("edCtl"), (e) => e.tagName === "INPUT" && e.getAttribute("type") === "checkbox").length')
+    check(n == 1, f"the device dialog has its on/off switch ({n})")
+    check(ctx.eval('document.getElementById("edKey").style.display') == "none", "no Change key for a Z-Wave device")
+    ctx.eval('document.getElementById("entityDlg").classList.remove("show"); editing = null')
+    posts()
+    ctx.eval(f'openEntity(findEntity("{sw}"), Object.assign({{}}, devices.find((d) => d.id === "zwave_{home}_2"), {{id: "tuya_abc"}}));'
+             'globalThis.prompt = () => " 0123456789abcdef "; document.getElementById("edKey").click()')
+    settle()
+    p = posts()
+    check(ctx.eval('document.getElementById("edKey").style.display') == "" and any(x["path"] == "/api/tuya" and x["body"] == {"id": "tuya_abc", "key": "0123456789abcdef"} for x in p),
+          f"Change key from a Tuya device's settings -> {p}")
+    ctx.eval('document.getElementById("entityDlg").classList.remove("show"); editing = null')
+    # notifications: no Clear all on an empty list
+    ctx.eval('notes = Object.assign({}, notes, {notifications: []}); renderNotes()')
+    check(ctx.eval('document.getElementById("notesClear").style.display') == "none", "no Clear all when there is nothing")
+    # Nearby: a Tuya device has Add (to Add device, for its key), not Track
+    ctx.eval('renderScan({running: false, phase: "done", wifi: [], bluetooth: [], errors: {}, hosts: [{ip: "192.168.1.75", mac: "2c:f4:32:00:00:01", kind: "Tuya / Smart Life device", protocol: "Wi-Fi", add: "tuya", tuya: {id: "x1"}}]})')
+    bs = ctx.eval('__find(document.getElementById("scResults"), (e) => e.tagName === "BUTTON").map((b) => b.textContent + ":" + b.className).join("|")')
+    check("Add:primary" in bs and "Track" not in bs, f"Nearby: Add on a Tuya row, no Track ({bs})")
+    check(errors() == [], "no errors in round 5")
     sys.exit(1 if failures else 0)
 
 

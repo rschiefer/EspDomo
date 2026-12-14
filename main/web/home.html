@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#14284B">
 <link rel="icon" type="image/svg+xml" href="/brand/favicon.svg">
 <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
@@ -11,13 +11,13 @@
 <style>
 :root {
   --bg: #EEF1F4; --card: #fff; --text: #14284B; --muted: #5B6B82; --line: #D9DFE7;
-  --accent: #3E6A9A; --brand: #14284B; --brand-line: #0B1A33; --ok: #16a34a; --warn: #d97706; --bad: #dc2626; --on: #f59e0b;
-  --shadow: 0 1px 2px rgba(0,0,0,.06), 0 1px 8px rgba(0,0,0,.04);
+  --accent: #3E6A9A; --brand: #14284B; --brand-line: #0B1A33; --ok: #15803d; --warn: #b45309; --bad: #dc2626; --on: #f59e0b;
+  --shadow: 0 1px 2px rgba(0,0,0,.06), 0 1px 8px rgba(0,0,0,.04); --on-accent: #fff;
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #0B1629; --card: #132544; --text: #F3F5F7; --muted: #9FB0C4; --line: #24406A;
-          --accent: #8FA9C4; --brand: #14284B; --brand-line: #24406A; --shadow: none; }
-  button.primary { color: #14284B; }
+          --accent: #8FA9C4; --brand: #14284B; --brand-line: #24406A; --shadow: none;
+          --bad: #ff7b72; --warn: #f0a03c; --ok: #4ade80; --on-accent: #14284B; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -33,7 +33,7 @@ header h1 { font-size: 18px; margin: 0; font-weight: 650; }
 button, a.btn { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text);
          padding: 6px 12px; border-radius: 8px; cursor: pointer; text-decoration: none; }
 button:hover, a.btn:hover { border-color: var(--accent); }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 /* a click is answered at once: pressed look, then a spinner on what was clicked while the hub works */
 button:active, a.btn:active { transform: scale(.96); }
 button, a.btn { transition: transform .06s ease; }
@@ -54,18 +54,17 @@ button.busy::before, a.btn.busy::before { content: ""; display: inline-block; wi
 button.danger { color: var(--bad); }
 main { max-width: 1200px; margin: 0 auto; padding: 20px; }
 h2.room { font-size: 15px; font-weight: 650; color: var(--muted); margin: 22px 0 10px; text-transform: none; }
-h2.room:first-child { margin-top: 0; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 .tile { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
         box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 8px; min-height: 92px; }
 .tile.on { border-color: var(--on); }
 .tile.dim { opacity: .55; }
 header .bell { position: relative; font-size: 16px; padding: 4px 9px; }
-header .bell .count { position: absolute; top: -6px; right: -6px; background: #d9534f; color: #fff; border-radius: 9px;
+header .bell .count { position: absolute; top: -6px; right: -6px; background: #c0392b; color: #fff; border-radius: 9px;
   font-size: 11px; min-width: 18px; padding: 1px 4px; line-height: 16px; display: none; }
 header .bell .count.show { display: inline-block; }
 header .addbtn { position: relative; }
-header .addbtn .count { position: absolute; top: -6px; right: -6px; background: #d9534f; color: #fff; border-radius: 9px;
+header .addbtn .count { position: absolute; top: -6px; right: -6px; background: #8FA9C4; color: #14284B; border-radius: 9px;
   font-size: 11px; min-width: 18px; padding: 1px 4px; line-height: 16px; display: none; }
 header .addbtn .count.show { display: inline-block; }
 .addcard { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line);
@@ -75,7 +74,7 @@ header .addbtn .count.show { display: inline-block; }
 .tabs .seg { font-size: 13px; padding: 5px 12px; }
 .stab { display: none; flex-direction: column; gap: 10px; }
 .stab.on { display: flex; }
-.stab h4 { margin: 6px 0 0; font-size: 14px; }
+.stab h4 { margin: 6px 0 0; }
 .stab p { margin: 0; }
 .addcard.link { cursor: pointer; }
 .addcard .go { color: var(--muted); font-size: 20px; }
@@ -104,9 +103,14 @@ table.parts tr.pick:hover td, table.parts tr.sel td { background: rgba(127,127,1
 table.parts td.v { text-align: right; font-weight: 600; white-space: nowrap; }
 table.parts input { width: 70px; }
 .mi-now .dev { font-size: 13px; font-weight: 400; }
+select.missing { border-color: var(--warn); color: var(--warn); }
+.edctl:empty { display: none; }
+.edctl .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.edctl { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; margin: 0 0 10px; border: 1px solid var(--line); border-radius: 12px; }
+#edSettings label.chk { margin-bottom: 8px; }
 .mi-range { display: flex; align-items: center; gap: 4px; margin: 6px 0; }
 .seg { padding: 3px 10px; font-size: 12px; }
-.seg.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.seg.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .chart { width: 100%; height: 170px; display: block; }
 .chart .grid { stroke: var(--line); stroke-width: 1; }
 .chart .line { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
@@ -117,7 +121,7 @@ table.parts input { width: 70px; }
 .tile .alarm .keys button { padding: 6px 4px; }
 .tile .alarm input.pin { grid-column: 1 / -1; width: auto; font-size: 1.1em; padding: 5px 8px; letter-spacing: 0.2em; }
 .tile .alarm .keys button.primary { grid-column: 1 / -1; }
-.alarm.triggered .state { color: #c62828; }
+.alarm.triggered .state { color: var(--bad); }
 .alarm.pending .state, .alarm.arming .state { color: #b26a00; }
 .form3 { display: flex; gap: 14px; flex-wrap: wrap; margin: 6px 0; }
 .form3 label { display: flex; align-items: center; gap: 5px; margin: 0; }
@@ -145,7 +149,10 @@ details#edSettings summary { cursor: pointer; font-weight: 600; margin-bottom: 6
 .badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--bg); color: var(--muted); }
 .switch { position: relative; width: 46px; height: 26px; flex: none; }
 .switch input { opacity: 0; width: 0; height: 0; }
-.switch span { position: absolute; inset: 0; background: var(--line); border-radius: 26px; transition: .15s; cursor: pointer; }
+.switch span { position: absolute; inset: 0; background: var(--line); border-radius: 26px; transition: .15s; cursor: pointer;
+               box-shadow: inset 0 0 0 1.5px var(--muted); }
+.switch input:checked + span { box-shadow: none; }
+.switch input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
 .switch span:before { content: ""; position: absolute; width: 20px; height: 20px; left: 3px; top: 3px;
                       background: #fff; border-radius: 50%; transition: .15s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
 .switch input:checked + span { background: var(--on); }
@@ -160,10 +167,12 @@ details#edSettings summary { cursor: pointer; font-weight: 600; margin-bottom: 6
 .panel h3 { margin: 0; font-size: 17px; }
 .panel label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .panel label.chk { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 14px; }
-.panel input[type=text], .panel input[type=password], .panel select { font: inherit; padding: 6px 8px; border: 1px solid var(--line);
+.panel input[type=text], .panel input[type=password], .panel input[type=search], .panel input[type=number], .panel select { font: inherit; padding: 6px 8px; border: 1px solid var(--line);
          border-radius: 8px; background: var(--bg); color: var(--text); }
 .panel .actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .panel .sep { border-top: 1px solid var(--line); padding-top: 10px; font-weight: 600; font-size: 14px; }
+#edUses .row, #edCam { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+#edCam:empty { display: none; }
 .panel table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .panel td { padding: 4px 2px; border-bottom: 1px solid var(--line); }
 .arealist .row { display: flex; gap: 6px; align-items: center; }
@@ -205,9 +214,6 @@ details#edSettings summary { cursor: pointer; font-weight: 600; margin-bottom: 6
 .attention { background: var(--card); border: 1px solid var(--warn); border-radius: 12px; padding: 10px 14px;
         margin-bottom: 16px; display: flex; flex-direction: column; gap: 4px; }
 .attention b { color: var(--warn); }
-.battrow { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
-.battrow span:first-child { flex: 1; }
-.battrow meter { width: 90px; }
 .panel.wide { width: min(820px, 100%); }
 .scantbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .scantbl th { text-align: left; color: var(--muted); font-weight: 500; padding: 4px 6px; border-bottom: 1px solid var(--line); }
@@ -215,20 +221,12 @@ details#edSettings summary { cursor: pointer; font-weight: 600; margin-bottom: 6
 .scantbl small { color: var(--muted); }
 .scantbl button.track { padding: 0; border: 0; background: none; color: var(--accent); font-size: 12px; text-decoration: underline; cursor: pointer; }
 header { position: relative; flex-wrap: wrap; }
-.menu { display: none; position: absolute; right: 16px; top: calc(100% - 4px); z-index: 20; background: var(--brand);
-        border: 1px solid rgba(243,245,247,.25); border-radius: 12px; padding: 8px; min-width: 220px;
-        box-shadow: 0 8px 24px rgba(0,0,0,.3); flex-direction: column; gap: 4px; }
-.menu.show { display: flex; }
-.menu button, .menu a.btn { text-align: left; width: 100%; border-color: transparent; }
-.menu label.top { padding: 6px 10px; }
-.toolbar { max-width: 1200px; margin: 0 auto; padding: 14px 20px 0; }
-.toolbar input { width: min(360px, 100%); padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line);
-                 background: var(--card); color: inherit; font-size: 15px; }
 .tile .star { border: 0; background: none; padding: 0 2px; font-size: 18px; line-height: 1; color: var(--muted);
               cursor: pointer; opacity: .55; }
 .tile .star.on { color: #e0a800; opacity: 1; }
 .tile .star:hover { opacity: 1; }
-h2.room.fav { color: #b8860b; }
+h2.room.fav { color: #8a6100; }
+@media (prefers-color-scheme: dark) { h2.room.fav { color: #e0b040; } }
 .roomrow { display: flex; align-items: center; gap: 6px; }
 .roomrow span { flex: 1; }
 .roomrow button.mv { padding: 2px 8px; }
@@ -240,19 +238,17 @@ h2.room.fav { color: #b8860b; }
           max-height: 46vh; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 4px 0; }
 .syslog .W { color: #f0c040; }
 .syslog .E { color: #ff7b72; }
-.crash { border: 1px solid #c62828; border-radius: 10px; padding: 8px 12px; margin: 6px 0 10px; }
+.crash { border: 1px solid var(--bad); border-radius: 10px; padding: 8px 12px; margin: 6px 0 10px; }
 .crash code { font-size: 12px; word-break: break-all; }
-.lowstack { color: #c62828; font-weight: 600; }
+.lowstack { color: var(--bad); font-weight: 600; }
 .logfilter { display: flex; gap: 8px; margin-bottom: 8px; }
 .logfilter input { flex: 1; }
 @media (max-width: 600px) {
   header { padding: 8px 10px; gap: 6px; }
   header .brand img { height: 24px; }
   header #live span:last-child { display: none; }
-  header button, header a.btn { padding: 5px 8px; font-size: 13px; }
+  header button, header a.btn { padding: 5px 8px; font-size: 13px; min-width: 44px; min-height: 44px; }
   main { padding: 10px; }
-  .toolbar { padding: 10px 10px 0; }
-  .toolbar input { width: 100%; }
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .tile { padding: 10px; border-radius: 10px; }
   .tile .dev.make { display: none; }
@@ -269,71 +265,320 @@ header .brand .section { font-size: 15px; font-weight: 600; color: #8FA9C4; padd
          border-left: 1px solid rgba(143,169,196,.45); }
 header button, header a.btn { background: transparent; color: #F3F5F7; border-color: rgba(243,245,247,.3); }
 header button:hover, header a.btn:hover { border-color: #8FA9C4; background: rgba(143,169,196,.14); }
-header button.primary { background: #8FA9C4; border-color: #8FA9C4; color: #14284B; font-weight: 600; }
+header button.primary { background: #fff; border-color: #fff; color: #14284B; font-weight: 600; }
+header button.primary:hover { background: #E3EAF2; border-color: #E3EAF2; }
 header .pill { background: rgba(243,245,247,.1); color: #D5DEE8; }
 header label.top { color: #D5DEE8; }
+
+/* ---- navigation: a sidebar on a wide screen, a bar at the bottom on a phone ---- */
+:root { --nav-w: 216px; }
+.sidenav { position: fixed; top: 0; bottom: 0; left: 0; width: var(--nav-w); background: var(--brand); color: #F3F5F7;
+           display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; z-index: 6; border-right: 1px solid var(--brand-line); }
+.sidenav .brand { display: flex; padding: 4px 10px 18px; }
+.sidenav .brand img { height: 30px; width: auto; }
+.navi { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; color: #D5DEE8;
+        text-decoration: none; font-size: 15px; font-weight: 500; }
+.navi:hover { background: rgba(143,169,196,.14); color: #fff; }
+.navi.on { background: rgba(143,169,196,.22); color: #fff; font-weight: 650; box-shadow: inset 3px 0 0 #8FA9C4; }
+.navi .ni { width: 22px; text-align: center; font-size: 18px; line-height: 1; }
+.navi.navset { margin-top: auto; }
+header, main { margin-left: var(--nav-w); }
+header .brand { display: none; }
+header .gear { display: none; }
+.gsearch { position: relative; flex: 0 1 420px; min-width: 160px; }
+.gsearch input { width: 100%; padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(243,245,247,.3);
+                 background: rgba(243,245,247,.1); color: #F3F5F7; font-size: 15px; }
+.gsearch input::placeholder { color: #B7C4D4; }
+.gsearch input:focus { background: #fff; color: #14284B; outline: none; border-color: #8FA9C4; }
+.searchgo { display: none; position: absolute; left: 0; right: 0; top: calc(100% + 6px); background: var(--card); color: var(--text);
+            border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 6px; z-index: 30;
+            flex-direction: column; gap: 2px; }
+.searchgo.show { display: flex; max-height: 50vh; overflow-y: auto; }
+.searchgo .sg { display: flex; gap: 8px; align-items: baseline; }
+.searchgo .sg span:first-child { flex: 1; }
+.searchgo .kind, .gotolist .kind { color: var(--muted); font-size: 12px; }
+.searchgo .sg { cursor: pointer; text-align: left; border: 0; background: none; color: var(--text); padding: 8px 10px; border-radius: 8px; }
+.searchgo .sg:hover, .searchgo .sg.on { background: var(--bg); }
+main { max-width: none; }
+main > * { max-width: 1200px; margin-left: auto; margin-right: auto; }
+.pagehead { margin-bottom: 14px; }
+.pagehead h1 { font-size: 22px; margin: 0 0 10px; }
+.pagetabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.ptab { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; color: var(--muted);
+        padding: 8px 12px; font-weight: 550; }
+.ptab:hover { color: var(--text); border-bottom-color: var(--line); }
+.ptab.on { color: var(--text); border-bottom-color: var(--accent); }
+/* a section shown as a page, not a dialog */
+.overlay.page { position: static; display: block; background: none; padding: 0; z-index: auto; inset: auto; }
+.overlay.page > .panel { width: 100%; max-width: none; max-height: none; overflow: visible; box-shadow: var(--shadow);
+                         border: 1px solid var(--line); }
+.overlay.page .pgclose { display: none; }
+#settingsDlg.page #setTabs, #settingsDlg.page > .panel > h3 { display: none; }
+@media (max-width: 760px) {
+  header, main { margin-left: 0; }
+  header .brand { display: inline-flex; }
+  .addbtn .lbl2 { display: none; }
+  .gsearch { order: 10; flex: 1 1 100%; }
+  .sidenav { top: auto; right: 0; width: auto; height: calc(62px + env(safe-area-inset-bottom)); flex-direction: row; justify-content: space-around;
+             padding: 4px 4px env(safe-area-inset-bottom); border-right: 0; border-top: 1px solid var(--brand-line); z-index: 15; }
+  .sidenav .brand, header .gear { display: none; }
+  .navi.navset { margin-top: 0; }
+  .navi { flex-direction: column; gap: 2px; padding: 6px 4px; font-size: 11px; flex: 1; justify-content: center; border-radius: 8px; }
+  .navi .ni { font-size: 20px; }
+  .navi.on { box-shadow: none; }
+  main { padding-bottom: 84px; }
+  .toast { bottom: 80px; }
+  /* every tab in view: they wrap onto a second row instead of scrolling sideways */
+  .pagetabs { flex-wrap: wrap; gap: 0 2px; }
+  .ptab { white-space: nowrap; padding: 8px 9px; }
+  .overlay.page > .panel { padding: 12px; border-radius: 12px; }
+}
+/* small laptop or tablet: the header stays one row */
+@media (min-width: 761px) and (max-width: 1100px) {
+  header { flex-wrap: nowrap; }
+  .gsearch { flex: 1 1 200px; min-width: 0; }
+  .addbtn .lbl2 { display: none; }
+}
+/* Home at a glance: status chips, scenes, cameras, rooms side by side */
+.grid { align-items: start; grid-auto-flow: row dense; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+.chips:empty { display: none; }
+.chips.scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 2px 0 4px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 6px 14px; background: var(--card);
+        border: 1px solid var(--line); box-shadow: var(--shadow); white-space: nowrap; font-weight: 550; flex: none; }
+.chip.warn { border-color: var(--warn); color: var(--warn); }
+.chip.sel { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.chip.add { color: var(--muted); border-style: dashed; box-shadow: none; background: none; }
+@media (max-width: 760px) {
+  /* the glance chips share rows instead of one each */
+  .chips { gap: 6px; margin-bottom: 8px; }
+  .chip { padding: 5px 11px; font-size: 14px; }
+  .chip.add { padding: 3px 10px; font-size: 13px; }
+}
+.attention.fold { display: none; }
+.attention .att { text-align: left; border: 0; background: none; padding: 5px 0; color: var(--text); display: flex; gap: 8px; }
+.attention .att span { flex: 1; }
+.attention .att::after { content: "›"; color: var(--muted); }
+.roomhint { font-size: 13px; color: var(--muted); margin: -4px 0 8px; }
+a.lnk, button.lnk { color: var(--accent); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; font: inherit; }
+.camstrip { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x proximity; padding-bottom: 4px; }
+.camstrip .tile.cam { flex: 0 0 min(380px, 86%); scroll-snap-align: start; gap: 6px; }
+.tile .motion { font-size: 12px; color: var(--muted); }
+.tile .motion.now { color: var(--warn); font-weight: 600; }
+.roomsec { min-width: 0; }
+.sechead { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.sechead h2.room { margin-top: 22px; }
+.roomsec:first-child h2.room { margin-top: 0; }
+@media (min-width: 1100px) {
+  #rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 18px 22px; align-items: start; }
+  #rooms h2.room { margin: 0 0 10px; }
+  #rooms > .roomsec.wide, #rooms > .empty { grid-column: 1 / -1; }
+}
+.tile .more { border: 0; background: none; padding: 0 4px; font-size: 18px; line-height: 1; color: var(--muted);
+              min-width: 44px; min-height: 44px; margin: -13px -10px -13px 0; }
+.tile .more:hover { color: var(--accent); }
+.tile .star { display: none; }
+.tile .star.on { display: inline; }
+@media (hover: hover) { .tile:hover .star { display: inline; } }
+.tile.tap { cursor: pointer; }
+.tile .sub { color: var(--muted); font-size: 12px; }
+/* pages: device list, camera cards, empty states */
+.devrow { display: flex; align-items: center; gap: 10px; padding: 10px 4px; border-bottom: 1px solid var(--line); cursor: pointer; min-height: 56px; }
+.devrow:hover { background: var(--bg); }
+.devrow:focus-visible { outline-offset: -3px; }
+.devrow .chev { color: var(--muted); font-size: 22px; padding: 0 4px; }
+.devrow .dev select { font-size: 13px; padding: 2px 4px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); max-width: 150px; }
+.devrow .badge { margin-left: 6px; }
+.devrow .showbtn { padding: 6px 10px; font-size: 13px; }
+@media (max-width: 600px) { .devrow .what { min-width: 0; } }
+.devbanner { display: flex; width: 100%; text-align: left; gap: 8px; margin: 8px 0 4px; padding: 10px 12px; border-radius: 10px;
+             border: 1px solid var(--accent); background: none; color: var(--text); font-weight: 550; }
+.devbanner span { flex: 1; }
+.devbanner::after { content: "›"; color: var(--muted); }
+.devrow .ic { font-size: 22px; width: 30px; text-align: center; }
+.devrow .what { flex: 1; min-width: 120px; }
+.devrow .what .dev { font-size: 13px; }
+.devrow .st { font-size: 13px; color: var(--muted); }
+.devrow .st.warn { color: var(--warn); font-weight: 600; }
+.devtools { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.devtools input[type=search] { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); min-width: 160px; }
+.roomcard { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin-bottom: 8px; }
+.roomdevs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.roomdevs label { flex-direction: row; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px;
+                  padding: 2px 4px 2px 10px; color: var(--text); font-size: 13px; }
+.roomdevs select { font-size: 12px; padding: 2px 4px; border-radius: 999px; }
+.camgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px; }
+.camcard { border: 1px solid var(--line); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.camcard img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: #000; display: block; cursor: pointer; }
+.camcard .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.camcard .warn { color: var(--warn); }
+.emptyst { text-align: center; padding: 28px 16px; color: var(--muted); display: flex; flex-direction: column; gap: 12px; align-items: center; }
+.emptyst p { margin: 0; max-width: 440px; }
+@media (max-width: 600px) { .tile .state { font-size: 18px; } .tile .row { flex-wrap: wrap; row-gap: 6px; } }
+/* phones: big enough to tap, nothing wider than the screen */
+main { overflow-x: clip; }
+.sechead a.lnk, .sechead button.lnk { padding: 12px 0; }
+.camcard .pic { position: relative; }
+.camcard .livebadge { position: absolute; left: 8px; bottom: 8px; background: rgba(0,0,0,.6); color: #fff; border: 0;
+                      border-radius: 999px; padding: 6px 12px; font-weight: 600; font-size: 13px; }
+.auto.tap { cursor: pointer; }
+.auto.tap:hover { border-color: var(--accent); }
+.auto .runbtn { min-width: 44px; min-height: 36px; }
+.inl { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.xclose { position: sticky; top: 0; align-self: flex-end; margin: -10px -10px -34px 0; width: 40px; height: 40px; flex: none; z-index: 2;
+          border: 0; border-radius: 999px; background: var(--bg); color: var(--muted); font-size: 20px; line-height: 1; padding: 0; }
+.xclose:hover { color: var(--text); }
+.overlay:not(.page) .panel > h3 { padding-right: 40px; }
+.overlay:not(.page) .panel > .actions:last-child { position: sticky; bottom: -18px; background: var(--card); margin: 0 -20px -18px;
+          padding: 10px 20px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); z-index: 1; }
+.overlay.page .panel > h3.plain { display: none; }
+#entityDlg.manage .panel > * { order: 1; }
+#entityDlg.manage .panel > .xclose, #entityDlg.manage .panel > h3, #entityDlg.manage .mi-now, #entityDlg.manage #edSettings { order: 0; }
+#entityDlg.manage .panel > .actions { order: 2; }
+.devchips { margin: 10px 0 0; }
+.devchips .chip { box-shadow: none; padding: 6px 12px; }
+.scanopts { display: flex; gap: 8px 14px; flex-wrap: wrap; align-items: center; }
+.ptab .ps { display: none; }
+@media (max-width: 760px) {
+  input[type=checkbox] { width: 22px; height: 22px; }
+  .panel label.chk, label.chk { min-height: 40px; }
+  select, input[type=text], input[type=search], input[type=password], input[type=number], .panel select, .panel input[type=text] { min-height: 40px; font-size: 16px; }
+  .devrow .dev select { min-height: 32px; font-size: 14px; }
+  .roomrow button.mv { min-width: 44px; min-height: 40px; }
+  .roomdevs select { min-height: 36px; font-size: 14px; }
+  .ptab .pl { display: none; }
+  .ptab .ps { display: inline; }
+  .ptab { padding: 10px 12px; }
+  .scantbl, .scantbl tbody, .scantbl tr, .scantbl td { display: block; }
+  .scantbl tr:first-child { display: none; }
+  .scantbl tr { padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .scantbl td { border: 0; padding: 1px 0; }
+  .scantbl button.track { padding: 8px 10px; margin: 2px 0; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; font-size: 13px; }
+  .overlay:not(.page) .panel > .actions:last-child { bottom: -14px; margin: 0 -14px -14px; padding-left: 14px; padding-right: 14px; }
+  .auto .row { flex-wrap: wrap; }
+}
+/* one look for focus, readable status colours, calmer motion */
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+header :focus-visible, .sidenav :focus-visible { outline-color: #8FA9C4; }
+#pageTitle:focus, main:focus { outline: none; }
+.skip { position: absolute; left: -999px; top: 8px; z-index: 50; background: var(--card); color: var(--text); padding: 8px 12px; border-radius: 8px; }
+.skip:focus { left: 8px; }
+.panel input[type=search], .panel input[type=number] { padding: 8px 10px; }
+.panel input[type=file] { font: inherit; color: var(--text); }
+.panel input[type=file]::file-selector-button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text);
+  padding: 6px 12px; border-radius: 8px; margin-right: 10px; cursor: pointer; }
+.stab h4, .sect, .panel .sep { font-size: 16px; font-weight: 650; }
+.overlay.page .stab h4:not(:first-child) { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 10px; }
+.pagehead { display: flex; flex-direction: column; }
+.pagehead h1 { margin-bottom: 10px; }
+.pagetabs:empty { display: none; }
+.overlay.page .panel > h3 .pt { display: none; }
+.overlay.page .panel > h3 { justify-content: flex-end; font: inherit; }
+.overlay.page .auto { border-width: 0 0 1px; border-radius: 0; padding: 10px 4px; }
+.overlay.page .auto.tap:hover { background: var(--bg); }
+.gotolist { display: flex; flex-direction: column; gap: 4px; max-width: 560px; }
+.gotolist .sg { display: flex; gap: 8px; align-items: baseline; text-align: left; padding: 10px 12px; }
+.gotolist .sg span:first-child { flex: 1; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; scroll-behavior: auto !important; }
+  #busyBar::before { left: 0; width: 100%; opacity: .6; }
+}
 </style>
 </head>
 <body>
+<a class="skip" href="#main" onclick="event.preventDefault();document.querySelector('main').focus()">Skip to content</a>
 <div id="busyBar"></div>
 <header>
-  <a class="brand" href="/" title="Home"><img src="/brand/logo.svg" alt="EspDomo"></a>
+  <a class="brand" href="#/" id="brandLink" title="Home" tabindex="-1"><img src="/brand/logo.svg" alt="EspDomo"></a>
   <span class="pill" id="live"><span class="dot"></span><span>connecting…</span></span>
-  <span class="spacer"></span>
-  <button id="btnBell" class="bell" title="Notifications">🔔<span id="bellCount" class="count"></span></button>
-  <button id="btnAdd" class="primary addbtn" title="Find and add devices">＋ Add device<span id="addCount" class="count"></span></button>
-  <button id="btnAutos">Automations</button>
-  <button id="btnLog">Logbook</button>
-  <button id="btnMenu" title="More" aria-haspopup="true">☰ More</button>
-  <div class="menu" id="menu">
-    <button id="btnScenes">Scenes</button>
-    <button id="btnAlarm">Alarm</button>
-    <button id="btnHelpers">Helpers</button>
-    <button id="btnGroups">Groups</button>
-    <button id="btnRooms">Rooms</button>
-    <button id="btnBatt">Batteries</button>
-    <button id="btnCams">Cameras</button>
-    <button id="btnScan">Scan the network</button>
-    <button id="btnSystem">System</button>
-    <button id="btnSettings">Settings</button>
-    <label class="top"><input type="checkbox" id="showHidden"> Show hidden</label>
+  <div class="gsearch">
+    <input type="search" id="search" placeholder="Search devices, settings and actions" autocomplete="off" aria-label="Search"
+           role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="searchGo">
+    <div class="searchgo" id="searchGo" role="listbox" aria-label="Go to"></div>
   </div>
+  <span class="spacer"></span>
+  <button id="btnBell" class="bell" title="Notifications" aria-label="Notifications">🔔<span id="bellCount" class="count"></span></button>
+  <button id="btnAdd" class="primary addbtn" title="Find and add devices" aria-label="Add a device">+<span class="lbl"> Add<span class="lbl2"> device</span></span><span id="addCount" class="count"></span></button>
+  <button id="btnGear" class="gear" title="Settings" aria-label="Settings">⚙️</button>
 </header>
-<div class="toolbar"><input type="search" id="search" placeholder="Search devices and rooms" autocomplete="off"></div>
-<main>
-  <div id="attention"></div>
-  <div id="rooms"></div>
-</main>
-
-<div class="overlay" id="entityDlg">
+<nav class="sidenav" id="nav" aria-label="Main">
+  <a class="brand" href="#/" aria-label="Home"><img src="/brand/logo.svg" alt="EspDomo"></a>
+  <a href="#/" id="navHome" class="navi on"><span class="ni" aria-hidden="true">🏠</span><span class="nl">Home</span></a>
+  <a href="#/cameras" id="navCameras" class="navi"><span class="ni" aria-hidden="true">📷</span><span class="nl">Cameras</span></a>
+  <a href="#/automations" id="navAutomations" class="navi"><span class="ni" aria-hidden="true">⚡</span><span class="nl">Automations</span></a>
+  <a href="#/activity" id="navActivity" class="navi"><span class="ni" aria-hidden="true">📜</span><span class="nl">Activity</span></a>
+  <a href="#/devices" id="navDevices" class="navi"><span class="ni" aria-hidden="true">🧩</span><span class="nl">Devices</span></a>
+  <a href="#/settings" id="navSettings" class="navi navset"><span class="ni" aria-hidden="true">⚙️</span><span class="nl">Settings</span></a>
+</nav>
+<!-- what the pages are made of: each page's sections open through these (and tests drive them) -->
+<div id="legacyNav" style="display:none">
+  <button id="btnScenes">Scenes</button><button id="btnAlarm">Alarm</button><button id="btnHelpers">Helpers</button>
+  <button id="btnGroups">Groups</button><button id="btnRooms">Rooms</button>
+  <button id="btnCams">Cameras</button><button id="btnScan">Find nearby devices</button><button id="btnSystem">System</button>
+  <button id="btnAutos">Automations</button><button id="btnLog">Logbook</button>
+  <button id="btnNotes">Notifications</button><button id="btnDevs">Devices</button>
+</div>
+<main id="main" tabindex="-1">
+  <div class="pagehead" id="pageHead" style="display:none">
+    <h1 id="pageTitle" tabindex="-1"></h1>
+    <nav class="pagetabs" id="pageTabs" aria-label="Sections"></nav>
+  </div>
+  <section id="homeView">
+    <div class="chips" id="homeChips" aria-label="At a glance"></div>
+    <div id="attention"></div>
+    <div class="chips scroll" id="sceneChips" aria-label="Scenes"></div>
+    <div id="rooms"></div>
+  </section>
+  <div id="pageHost">
+<div class="overlay" id="camsDlg">
   <div class="panel">
-    <h3 id="edTitle"></h3>
-    <div class="mi-now"><span id="edState"></span> <span class="dev" id="edAgo"></span></div>
-    <div class="mi-range"><span class="dev">History</span><span class="spacer"></span>
-      <button class="seg on" id="edR1">24 h</button><button class="seg" id="edR7">7 days</button></div>
-    <div id="edHist" class="dev">Loading…</div>
-    <table id="edParts" class="parts"></table>
-    <details id="edSettings"><summary>Settings</summary>
-    <label>Name <input type="text" id="edName" maxlength="47"></label>
-    <label>Room <select id="edArea"></select></label>
-    <label id="edClassWrap">Shows as <select id="edClass"></select></label>
-    <label class="chk"><input type="checkbox" id="edHidden"> Hide from the dashboard</label>
-    <label class="chk"><input type="checkbox" id="edFav"> Show in Favourites (the ☆ on the tile does the same)</label>
-    <div class="sep">Device</div>
-    <label>Device name <input type="text" id="edDevName" maxlength="47"></label>
-    <label>Device room <select id="edDevArea"></select></label>
-    </details>
-    <table id="edInfo"></table>
-    <div class="actions">
-      <button id="edCancel">Cancel</button>
-      <button class="primary" id="edSave">Save</button>
-    </div>
+    <h3 style="display:flex;align-items:center;gap:8px"><span class="pt" style="flex:1">Cameras</span>
+      <button id="btnCamSetup" title="Put a reset camera on your Wi-Fi from the hub, with its WPS button">Set up over Wi-Fi</button>
+      <button class="primary" id="btnNewCam">+ Add camera</button></h3>
+    <div class="camgrid" id="camList"></div>
+    <div class="actions"><button id="camsClose" class="pgclose">Close</button></div>
   </div>
 </div>
-
+<div class="overlay" id="autosDlg">
+  <div class="panel wide">
+    <h3 style="display:flex;align-items:center;gap:10px"><span class="pt">Automations</span> <span class="spacer"></span>
+      <button class="primary" id="btnNewAuto">+ New automation</button></h3>
+    <div class="dev" id="autoClock"></div>
+    <div class="autolist" id="autoList"></div>
+    <div class="actions"><button id="autosClose" class="pgclose">Close</button></div>
+  </div>
+</div>
+<div class="overlay" id="scenesDlg">
+  <div class="panel">
+    <h3 style="display:flex;align-items:center;gap:8px"><span class="pt" style="flex:1">Scenes</span>
+      <button class="primary" id="btnNewScene">+ New scene</button></h3>
+    <div class="dev">A scene sets several devices at once: "Movie night" dims the lamps, closes the blinds and
+      sets the House mode. Set things the way you want them, then make a scene from how they are now.</div>
+    <div class="autolist" id="sceneList"></div>
+    <div class="actions"><button id="scenesClose" class="pgclose">Close</button></div>
+  </div>
+</div>
+<div class="overlay" id="helpersDlg">
+  <div class="panel">
+    <h3 style="display:flex;align-items:center;gap:8px"><span class="pt" style="flex:1">Helpers</span>
+      <button class="primary" id="btnNewHelper">+ New helper</button></h3>
+    <div class="dev">Helpers hold a bit of state for automations and the dashboard: a toggle ("Guest mode"),
+      a choice ("House mode": Home / Away / Night / Vacation) or a timer ("Porch light", 5 min).</div>
+    <div class="autolist" id="helperList"></div>
+    <div class="actions"><button id="helpersClose" class="pgclose">Close</button></div>
+  </div>
+</div>
+<div class="overlay" id="logDlg">
+  <div class="panel wide">
+    <h3 class="plain">Logbook</h3>
+    <div class="logfilter"><input type="search" id="logFilter" placeholder="Filter: a device, a room, a state…" autocomplete="off"></div>
+    <div class="loglist" id="logList"></div>
+    <div class="actions"><button id="logMore">Older</button><button id="logClose" class="pgclose">Close</button></div>
+  </div>
+</div>
 <div class="overlay" id="notesDlg">
   <div class="panel">
-    <h3 style="display:flex;align-items:center;gap:10px">Notifications <span class="spacer"></span>
+    <h3 style="display:flex;align-items:center;gap:10px"><span class="pt">Notifications</span> <span class="spacer"></span>
       <button id="notesClear">Clear all</button></h3>
     <div class="loglist" id="notesList"></div>
     <div class="sep">Send to my phone</div>
@@ -346,63 +591,48 @@ header label.top { color: #D5DEE8; }
     <div class="actions">
       <button id="pushTest">Send a test</button>
       <span class="spacer"></span>
-      <button id="notesClose">Close</button>
+      <button id="notesClose" class="pgclose">Close</button>
       <button class="primary" id="pushSave">Save</button>
     </div>
   </div>
 </div>
-
+<div class="overlay" id="devsDlg">
+  <div class="panel wide">
+    <h3 class="plain">All devices</h3>
+    <div class="devtools"><input type="search" id="devFilter" placeholder="Filter devices" autocomplete="off" style="flex:1">
+      <button class="primary" id="devAdd">+ Add device</button></div>
+    <div class="chips devchips" id="devChips" role="group" aria-label="Show"></div>
+    <div id="devList"></div>
+    <div class="actions"><button id="devsClose" class="pgclose">Close</button></div>
+  </div>
+</div>
 <div class="overlay" id="roomsDlg">
   <div class="panel">
-    <h3>Rooms</h3>
+    <h3 class="plain">Rooms</h3>
+    <div class="dev">Pick a room for each device. Home shows them room by room.</div>
     <div class="arealist" id="roomList"></div>
     <div class="row" style="display:flex;gap:6px">
       <input type="text" id="newRoom" placeholder="New room" maxlength="31" style="flex:1">
       <button id="btnAddRoom">Add</button>
     </div>
-    <div class="actions"><button id="roomsClose">Close</button></div>
+    <div class="actions"><button id="roomsClose" class="pgclose">Close</button></div>
   </div>
 </div>
-
-<div class="overlay" id="autosDlg">
-  <div class="panel wide">
-    <h3 style="display:flex;align-items:center;gap:10px">Automations <span class="spacer"></span>
-      <button class="primary" id="btnNewAuto">+ New</button></h3>
-    <div class="dev" id="autoClock"></div>
-    <div class="autolist" id="autoList"></div>
-    <div class="actions"><button id="autosClose">Close</button></div>
-  </div>
-</div>
-
-<div class="overlay" id="autoEdit">
-  <div class="panel wide">
-    <h3 id="aeTitle">New automation</h3>
-    <label>Name <input type="text" id="aeName" maxlength="47" placeholder="e.g. Door alarm"></label>
-    <div class="sect">When <button id="aeAddTrig">+ trigger</button></div>
-    <div id="aeTrigs"></div>
-    <div class="sect">Only if <button id="aeAddCond">+ condition</button></div>
-    <div id="aeConds"></div>
-    <div class="sect">Then <button id="aeAddAct">+ action</button></div>
-    <div id="aeActs"></div>
-    <div class="actions">
-      <button id="aeCancel">Cancel</button>
-      <button class="primary" id="aeSave">Save</button>
-    </div>
-  </div>
-</div>
-
-<div class="overlay" id="battDlg">
+<div class="overlay" id="groupsDlg">
   <div class="panel">
-    <h3>Batteries</h3>
-    <div id="battList"></div>
-    <div class="actions"><button id="battClose">Close</button></div>
+    <h3 style="display:flex;align-items:center;gap:8px"><span class="pt" style="flex:1">Groups</span>
+      <button class="primary" id="btnNewGroup">+ New group</button></h3>
+    <div class="dev">A group shows several devices as one: "All doors" is open when any door is,
+      "Downstairs lights" turns them all on or off.</div>
+    <div class="autolist" id="groupList"></div>
+    <div class="actions"><button id="groupsClose" class="pgclose">Close</button></div>
   </div>
 </div>
-
 <div class="overlay" id="scanDlg">
   <div class="panel wide">
-    <h3>What's around the hub</h3>
-    <div class="row" style="gap:14px; flex-wrap:wrap">
+    <h3 class="plain">Find nearby devices</h3>
+    <div class="dev">What the hub can see on your network, Wi-Fi and Bluetooth. Devices you have already added are under All devices.</div>
+    <div class="scanopts">
       <label class="chk"><input type="checkbox" id="scNet" checked> Home network</label>
       <label class="chk"><input type="checkbox" id="scWifi" checked> Nearby Wi-Fi</label>
       <label class="chk"><input type="checkbox" id="scBle" checked> Bluetooth</label>
@@ -413,59 +643,9 @@ header label.top { color: #D5DEE8; }
     <div id="scTracked"></div>
     <div id="scMesh"></div>
     <div id="scResults"></div>
-    <div class="actions"><button id="scClose">Close</button></div>
+    <div class="actions"><button id="scClose" class="pgclose">Close</button></div>
   </div>
 </div>
-
-<div class="overlay" id="addDlg">
-  <div class="panel wide">
-    <h3>Add a device</h3>
-    <div class="dev" id="adStatus"></div>
-    <div id="adNew"></div>
-    <div id="adFound"></div>
-    <h4>Z-Wave sensors, switches and locks</h4>
-    <div id="adZw"></div>
-    <div id="adPhones"></div>
-    <div id="adOther"></div>
-    <div class="actions"><button id="adAgain">Look again</button><button class="primary" id="adClose">Done</button></div>
-  </div>
-</div>
-
-<div class="overlay" id="logDlg">
-  <div class="panel wide">
-    <h3>Logbook</h3>
-    <div class="logfilter"><input type="search" id="logFilter" placeholder="Filter: a device, a room, a state…" autocomplete="off"></div>
-    <div class="loglist" id="logList"></div>
-    <div class="actions"><button id="logMore">Older</button><button id="logClose">Close</button></div>
-  </div>
-</div>
-
-<div class="overlay" id="groupsDlg">
-  <div class="panel">
-    <h3 style="display:flex;align-items:center;gap:8px"><span style="flex:1">Groups</span>
-      <button class="primary" id="btnNewGroup">+ New</button></h3>
-    <div class="dev">A group shows several devices as one: "All doors" is open when any door is,
-      "Downstairs lights" turns them all on or off.</div>
-    <div class="autolist" id="groupList"></div>
-    <div class="actions"><button id="groupsClose">Close</button></div>
-  </div>
-</div>
-
-<div class="overlay" id="systemDlg">
-  <div class="panel wide">
-    <h3 style="display:flex;align-items:center;gap:8px"><span style="flex:1">System</span>
-      <button id="sysReboot" class="danger">Restart</button></h3>
-    <div id="sysSummary" class="syssum"></div>
-    <div id="sysCrash"></div>
-    <details id="sysTasksWrap"><summary>Tasks</summary><table class="scantbl" id="sysTasks"></table></details>
-    <div class="sect" style="display:flex;align-items:center;gap:8px"><span style="flex:1">Recent log</span>
-      <input type="search" id="sysLogFilter" placeholder="Filter" autocomplete="off" style="width:12em">
-      <label class="chk" style="margin:0"><input type="checkbox" id="sysLogWarn"> Warnings and errors only</label></div>
-    <pre class="syslog" id="sysLog"></pre>
-    <div class="actions"><button id="systemClose">Close</button></div>
-  </div>
-</div>
-
 <div class="overlay" id="settingsDlg">
   <div class="panel wide">
     <h3>Settings</h3>
@@ -474,14 +654,17 @@ header label.top { color: #D5DEE8; }
       <button class="seg" id="tabWifi" data-tab="Wifi">Wi-Fi</button>
       <button class="seg" id="tabRemote" data-tab="Remote">Remote access</button>
       <button class="seg" id="tabMqtt" data-tab="Mqtt">Home Assistant (MQTT)</button>
-      <button class="seg" id="tabProtocols" data-tab="Protocols">Protocols</button>
+      <button class="seg" id="tabProtocols" data-tab="Protocols">Z-Wave and radios</button>
+      <button class="seg" id="tabMaint" data-tab="Maint">Backup and updates</button>
     </div>
 
     <div class="stab on" id="stGeneral">
       <div class="dev" id="setHub"></div>
+      <div class="dev">Phone notifications: <span id="setPushState">off</span> <button class="lnk" id="btnSetPush">Set up ›</button></div>
       <h4>Time zone <span class="dev" id="timeState"></span></h4>
       <label>Zone <select id="tzSel"></select></label>
-      <label>Other (POSIX rule) <input type="text" id="tzCustom" placeholder="e.g. EST5EDT,M3.2.0,M11.1.0" autocomplete="off"></label>
+      <details id="tzMore"><summary class="dev">Custom rule</summary>
+      <label>Rule (POSIX) <input type="text" id="tzCustom" placeholder="e.g. EST5EDT,M3.2.0,M11.1.0" autocomplete="off"></label></details>
       <div class="actions"><button class="primary" id="btnTz">Save time zone</button></div>
       <h4>Location <span class="dev" id="locState"></span></h4>
       <div class="dev">For sunrise and sunset automations.</div>
@@ -492,16 +675,6 @@ header label.top { color: #D5DEE8; }
       <div class="dev">Asked for when anyone opens the hub (user "admin"). Empty = no password.</div>
       <label>Password <input type="password" id="webPass" maxlength="63" autocomplete="new-password"></label>
       <div class="actions"><button class="primary" id="btnWebPass">Save password</button></div>
-      <h4>Backup</h4>
-      <div class="dev">Everything in one file: the Z-Wave stick's network, devices, names, rooms, automations, cameras, plugs, time zone and MQTT settings (with their passwords: keep the file safe).</div>
-      <div class="actions"><button id="btnFullDownload">Download backup</button></div>
-      <label>Restore from a file <input type="file" id="fullFile" accept=".json,application/json"></label>
-      <div class="actions"><button class="danger" id="btnFullRestore">Restore backup…</button></div>
-      <h4>Firmware update</h4>
-      <label>New firmware (espdomo.bin) <input type="file" id="otaFile" accept=".bin"></label>
-      <div class="actions"><span class="dev" id="otaStatus"></span><button id="btnOta">Upload and install</button></div>
-      <h4>Restart</h4>
-      <div class="actions"><button id="btnSetSystem">System health and log</button><button class="danger" id="btnReboot">Restart the hub</button></div>
     </div>
 
     <div class="stab" id="stWifi">
@@ -534,18 +707,28 @@ header label.top { color: #D5DEE8; }
       <div class="actions"><button class="primary" id="btnMqtt">Save MQTT</button></div>
     </div>
 
+    <div class="stab" id="stMaint">
+      <h4>Backup</h4>
+      <div class="dev">Everything in one file: the Z-Wave stick's network, devices, names, rooms, automations, cameras, plugs, time zone and MQTT settings (with their passwords: keep the file safe).</div>
+      <div class="actions"><button id="btnFullDownload">Download backup</button></div>
+      <label>Restore from a file <input type="file" id="fullFile" accept=".json,application/json"></label>
+      <div class="actions"><button class="danger" id="btnFullRestore">Restore backup…</button></div>
+      <h4>Firmware update</h4>
+      <label>New firmware (espdomo.bin) <input type="file" id="otaFile" accept=".bin"></label>
+      <div class="actions"><span class="dev" id="otaStatus"></span><button id="btnOta">Upload and install</button></div>
+    </div>
+
     <div class="stab" id="stProtocols">
       <div id="protoList"></div>
       <div id="protoPage"></div>
     </div>
 
-    <div class="actions"><button id="settingsClose">Close</button></div>
+    <div class="actions"><button id="settingsClose" class="pgclose">Close</button></div>
   </div>
 </div>
-
 <div class="overlay" id="alarmDlg">
   <div class="panel">
-    <h3>Alarm</h3>
+    <h3 class="plain">Alarm</h3>
     <label class="chk"><input type="checkbox" id="alOn"> Use the alarm panel (a tile to arm and disarm)</label>
     <label>Name <input type="text" id="alName" maxlength="47" placeholder="Alarm"></label>
     <label>PIN <input type="password" id="alPin" inputmode="numeric" maxlength="10" autocomplete="new-password" placeholder="4 to 10 digits"></label>
@@ -561,22 +744,93 @@ header label.top { color: #D5DEE8; }
     <div class="arealist" id="alSensors"></div>
     <div class="sect">Sirens to turn on when it goes off</div>
     <div class="arealist" id="alSirens"></div>
-    <div class="dev">Tip: an automation "Alarm becomes triggered → notify" sends a push when it goes off.</div>
+    <div class="dev">Want a message on your phone when it goes off? <button class="lnk" id="alNotify">Notify me when the alarm goes off ›</button></div>
     <div class="actions">
-      <button id="alCancel">Cancel</button>
+      <button id="alCancel" class="pgclose">Cancel</button>
       <button class="primary" id="alSave">Save</button>
     </div>
   </div>
 </div>
+<div class="overlay" id="systemDlg">
+  <div class="panel wide">
+    <h3 style="display:flex;align-items:center;gap:8px"><span class="pt" style="flex:1">System</span>
+      <button id="sysReboot" class="danger">Restart the hub</button></h3>
+    <div id="sysSummary" class="syssum"></div>
+    <div id="sysCrash"></div>
+    <details id="sysTasksWrap"><summary>Tasks</summary><table class="scantbl" id="sysTasks"></table></details>
+    <div class="sect" style="display:flex;align-items:center;gap:8px"><span style="flex:1">Recent log</span>
+      <input type="search" id="sysLogFilter" placeholder="Filter" autocomplete="off" style="width:12em">
+      <label class="chk" style="margin:0"><input type="checkbox" id="sysLogWarn"> Warnings and errors only</label></div>
+    <pre class="syslog" id="sysLog"></pre>
+    <div class="actions"><button id="systemClose" class="pgclose">Close</button></div>
+  </div>
+</div>
+  </div>
+</main>
 
-<div class="overlay" id="scenesDlg">
+<div class="overlay" id="entityDlg">
   <div class="panel">
-    <h3 style="display:flex;align-items:center;gap:8px"><span style="flex:1">Scenes</span>
-      <button class="primary" id="btnNewScene">+ New</button></h3>
-    <div class="dev">A scene sets several devices at once: "Movie night" dims the lamps, closes the blinds and
-      sets the House mode. Set things the way you want them, then make a scene from how they are now.</div>
-    <div class="autolist" id="sceneList"></div>
-    <div class="actions"><button id="scenesClose">Close</button></div>
+    <h3 id="edTitle"></h3>
+    <div class="mi-now"><span id="edState"></span> <span class="dev" id="edAgo"></span></div>
+    <div id="edCtl" class="edctl"></div>
+    <div id="edCam"></div>
+    <div class="mi-range"><span class="dev">History</span><span class="spacer"></span>
+      <button class="seg on" id="edR1">24 h</button><button class="seg" id="edR7">7 days</button></div>
+    <div id="edHist" class="dev">Loading…</div>
+    <table id="edParts" class="parts"></table>
+    <details id="edSettings"><summary>Settings</summary>
+    <label id="edNameWrap">Name <input type="text" id="edName" maxlength="47"></label>
+    <label id="edAreaWrap">Room <select id="edArea"></select></label>
+    <label id="edClassWrap">Shows as <select id="edClass"></select></label>
+    <label class="chk"><input type="checkbox" id="edHidden"> Hide from the dashboard</label>
+    <label class="chk"><input type="checkbox" id="edFav"> Show in Favorites (the ☆ on the tile does the same)</label>
+    <div class="sep" id="edDevSep">Device</div>
+    <label><span id="edDevNameLbl">Device name</span> <input type="text" id="edDevName" maxlength="47"></label>
+    <label><span id="edDevAreaLbl">Device room</span> <select id="edDevArea"></select></label>
+    </details>
+    <div id="edUses"></div>
+    <table id="edInfo"></table>
+    <div class="actions">
+      <button class="danger" id="edRemove" style="display:none">Remove device</button>
+      <button id="edKey" style="display:none" title="Its local key, from your Tuya account">Change key</button>
+      <a class="btn" id="edZwave" href="/zwave" style="display:none" title="Z-Wave devices are removed with the Z-Wave stick">Remove…</a>
+      <span class="spacer"></span>
+      <button id="edCancel">Cancel</button>
+      <button class="primary" id="edSave">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="autoEdit">
+  <div class="panel wide">
+    <h3 id="aeTitle">New automation</h3>
+    <label>Name <input type="text" id="aeName" maxlength="47" placeholder="e.g. Door alarm"></label>
+    <div class="sect">When <button id="aeAddTrig">+ trigger</button></div>
+    <div id="aeTrigs"></div>
+    <div class="sect">Only if <button id="aeAddCond">+ condition</button></div>
+    <div id="aeConds"></div>
+    <div class="sect">Then <button id="aeAddAct">+ action</button></div>
+    <div id="aeActs"></div>
+    <div class="actions">
+      <button class="danger" id="aeDelete" style="display:none">Delete</button>
+      <span class="spacer"></span>
+      <button id="aeCancel">Cancel</button>
+      <button class="primary" id="aeSave">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="addDlg">
+  <div class="panel wide">
+    <h3>Add a device</h3>
+    <div class="dev" id="adStatus"></div>
+    <div id="adNew"></div>
+    <div id="adFound"></div>
+    <h4>Z-Wave sensors, switches and locks</h4>
+    <div id="adZw"></div>
+    <div id="adPhones"></div>
+    <div id="adOther"></div>
+    <div class="actions"><button id="adAgain">Look again</button><button class="primary" id="adClose">Done</button></div>
   </div>
 </div>
 
@@ -591,17 +845,6 @@ header label.top { color: #D5DEE8; }
       <button id="scCancel">Cancel</button>
       <button class="primary" id="scSave">Save</button>
     </div>
-  </div>
-</div>
-
-<div class="overlay" id="helpersDlg">
-  <div class="panel">
-    <h3 style="display:flex;align-items:center;gap:8px"><span style="flex:1">Helpers</span>
-      <button class="primary" id="btnNewHelper">+ New</button></h3>
-    <div class="dev">Helpers hold a bit of state for automations and the dashboard: a toggle ("Guest mode"),
-      a choice ("House mode": Home / Away / Night / Vacation) or a timer ("Porch light", 5 min).</div>
-    <div class="autolist" id="helperList"></div>
-    <div class="actions"><button id="helpersClose">Close</button></div>
   </div>
 </div>
 
@@ -648,16 +891,6 @@ header label.top { color: #D5DEE8; }
   </div>
 </div>
 
-<div class="overlay" id="camsDlg">
-  <div class="panel">
-    <h3 style="display:flex;align-items:center;gap:8px"><span style="flex:1">Cameras</span>
-      <button id="btnCamSetup" title="Put a reset camera on your Wi-Fi from the hub, with its WPS button">Set up over Wi-Fi</button>
-      <button class="primary" id="btnNewCam">+ Add</button></h3>
-    <div class="autolist" id="camList"></div>
-    <div class="actions"><button id="camsClose">Close</button></div>
-  </div>
-</div>
-
 <div class="overlay" id="camSetupDlg">
   <div class="panel">
     <h3>Set up a camera over Wi-Fi</h3>
@@ -690,7 +923,9 @@ header label.top { color: #D5DEE8; }
     <label>Password <input type="password" id="cePass" maxlength="63" autocomplete="new-password"></label>
     <div class="dev" id="ceResult"></div>
     <div class="actions">
+      <button class="danger" id="ceDelete" style="display:none">Delete</button>
       <button id="ceTest">Test</button>
+      <span class="spacer"></span>
       <button id="ceCancel">Cancel</button>
       <button class="primary" id="ceSave">Save</button>
     </div>
@@ -915,7 +1150,7 @@ function stateText(e) {
     const w = BINARY_WORDS[e.device_class] || ["On", "Off"];
     return e.state === "on" ? w[0] : e.state === "off" ? w[1] : "—";
   }
-  if (e.state === undefined || e.state === "unknown") return "—";
+  if (e.state === undefined || e.state === "unknown") return e.domain === "device_tracker" ? "Unknown" : "—";
   if (e.domain === "device_tracker") return e.state === "home" ? "Home" : e.state === "not_home" ? "Away" : e.state;
   return e.state;
 }
@@ -925,10 +1160,13 @@ function isOn(e) {
     !(e.domain === "binary_sensor" && e.device_class === "battery");
 }
 
-function toggle(e, onData) {
+function toggle(e, onData, ask) {
   const w = el("label", { class: "switch" });
-  const i = el("input", { type: "checkbox", checked: e.state === "on", disabled: e.state === "unavailable" });
-  i.addEventListener("change", () => call(e, `${e.domain}.${i.checked ? "turn_on" : "turn_off"}`, i.checked && onData ? onData() : undefined));
+  const i = el("input", { type: "checkbox", role: "switch", checked: e.state === "on", disabled: e.state === "unavailable" });
+  i.addEventListener("change", () => {
+    if (ask && i.checked && !confirm(ask)) { i.checked = false; return; }
+    call(e, `${e.domain}.${i.checked ? "turn_on" : "turn_off"}`, i.checked && onData ? onData() : undefined);
+  });
   w.append(i, el("span"));
   return w;
 }
@@ -971,11 +1209,12 @@ function colourControls(e, off) {
 }
 
 let tempTimer = null;
+const HVAC_WORDS = { off: "Off", heat: "Heat", cool: "Cool", heat_cool: "Heat/Cool", auto: "Auto", dry: "Dry", fan_only: "Fan only" };
 function climateControls(e) {
   const a = e.attributes || {};
   const off = e.state === "unavailable";
   const sel = el("select", { disabled: off });
-  for (const m of a.hvac_modes || []) sel.append(el("option", { value: m, selected: m === e.state, text: m.replace("_", " ") }));
+  for (const m of a.hvac_modes || []) sel.append(el("option", { value: m, selected: m === e.state, text: HVAC_WORDS[m] || m.replace(/_/g, " ") }));
   sel.value = e.state;
   sel.addEventListener("change", () => call(e, "climate.set_hvac_mode", { hvac_mode: sel.value }));
   const row = el("div", { class: "row" }, sel);
@@ -1012,7 +1251,7 @@ function climateControls(e) {
 
 /* a siren with sounds (Aeotec Siren Gen5): pick the sound and the volume used when it turns on */
 const SIREN_VOLUMES = [[0.33, "Low"], [0.67, "Medium"], [1, "High"]];
-function sirenControls(e) {
+function sirenControls(e, ask) {
   const a = e.attributes || {};
   const off = e.state === "unavailable";
   const tone = el("select", { disabled: off, title: "Sound" });
@@ -1024,19 +1263,20 @@ function sirenControls(e) {
   for (const [v, label] of SIREN_VOLUMES) vol.append(el("option", { value: String(v), selected: v === near[0], text: label }));
   vol.value = String(near[0]);
   const data = () => ({ tone: Number(tone.value), volume_level: Number(vol.value) });
-  return [el("div", { class: "row" }, el("span", { class: "state", text: off ? "Unavailable" : e.state === "on" ? "On" : "Off" }), toggle(e, data)),
+  return [el("div", { class: "row" }, el("span", { class: "state", text: off ? "Unavailable" : e.state === "on" ? "On" : "Off" }), toggle(e, data, ask)),
     el("div", { class: "row" }, tone, vol)];
 }
 
-function controls(e) {
+/* ask: a question to confirm before switching on (a siren, from its settings) */
+function controls(e, ask) {
   const off = e.state === "unavailable";
   const a = e.attributes || {};
   switch (e.domain) {
     case "siren":
-      if (Array.isArray(a.available_tones) && a.available_tones.length) return sirenControls(e);
+      if (Array.isArray(a.available_tones) && a.available_tones.length) return sirenControls(e, ask);
       /* falls through */
     case "switch":
-      return [el("div", { class: "row" }, el("span", { class: "state", text: off ? "Unavailable" : e.state === "on" ? "On" : "Off" }), toggle(e))];
+      return [el("div", { class: "row" }, el("span", { class: "state", text: off ? "Unavailable" : e.state === "on" ? "On" : "Off" }), toggle(e, undefined, ask))];
     case "light": {
       const pct = a.brightness ? Math.round(a.brightness * 100 / 255) : 0;
       const modes = a.supported_color_modes || [];
@@ -1105,21 +1345,46 @@ function makeModel(d) {
   return [d.manufacturer, model].filter(Boolean).join(" · ");
 }
 
+/* the name a tile shows: its device's, when that's the one tile of a named device ("Back deck door"),
+ * else its own with the device's under it ("Switch 1" / "Kitchen plug") */
+let tileCount = new Map();
+function genericName(n) { return !n || /^(Z-Wave node \d+|Node \d+)$/i.test(n); }
+function tileNames(e, dev) {
+  if (!dev.name || dev.name === e.name) return [e.name, null];
+  if ((tileCount.get(dev.id) || 1) === 1 && !genericName(dev.name)) return [dev.name, null];
+  return [e.name, dev.name];
+}
+/* readings without controls: the whole tile opens the details */
+const TAP_DOMAINS = ["sensor", "binary_sensor", "event", "device_tracker"];
 function tile(e, dev) {
-  const t = el("div", { class: e.domain === "camera" ? "tile cam" : "tile", "data-entity": e.entity_id });
+  const t = el("div", { class: e.domain === "camera" ? "tile cam" : "tile", "data-entity": e.entity_id, "data-name": e.name });
   if (isOn(e)) t.classList.add("on");
   if (busyTiles[e.entity_id]) t.classList.add("busy"); /* redrawn while its request is out */
   const down = notResponding(dev);
   if (e.state === "unavailable" || down) t.classList.add("dim");
-  const name = el("span", { class: "name", text: e.name, title: "Settings", onclick: () => openEntity(e, dev) });
-  t.append(el("div", { class: "head" }, el("span", { class: "icon", text: icon(e), title: "Details", onclick: () => openEntity(e, dev) }), el("div", { style: "flex:1;min-width:0" }, name,
-    dev.name && dev.name !== e.name ? el("div", { class: "dev", text: dev.name }) : null,
-    makeModel(dev) ? el("div", { class: "dev make", text: makeModel(dev) }) : null),
+  const [title, subtitle] = tileNames(e, dev);
+  const open = () => openEntity(e, dev);
+  const name = el("span", { class: "name", text: title, title: "Settings", onclick: open });
+  t.append(el("div", { class: "head" }, el("span", { class: "icon", text: icon(e), title: "Details", onclick: open }), el("div", { style: "flex:1;min-width:0" }, name,
+    subtitle ? el("div", { class: "dev", text: subtitle }) : null),
     e.hidden ? el("span", { class: "badge", text: "hidden" }) : null,
-    el("button", { class: e.favorite ? "star on" : "star", text: e.favorite ? "★" : "☆", title: e.favorite ? "Remove from Favourites" : "Add to Favourites",
-      onclick: () => setFavorite(e, !e.favorite) })));
+    el("button", { class: e.favorite ? "star on" : "star", text: e.favorite ? "★" : "☆", title: e.favorite ? "Remove from Favorites" : "Add to Favorites",
+      "aria-label": e.favorite ? "Remove from Favorites" : "Add to Favorites", onclick: () => setFavorite(e, !e.favorite) }),
+    el("button", { class: "more", text: "⋯", title: "Settings", "aria-label": `Settings for ${title}`, onclick: open })));
   if (down) t.append(el("div", { class: "down", text: `Not responding · ${lastHeard(dev)}` }));
+  if (e.domain === "camera") {
+    const m = camMotionOf(dev);
+    if (m) {
+      const now = m.state === "on";
+      t.append(el("div", { class: now ? "motion now" : "motion", text: now ? "Motion now" : m.last_changed ? `Motion ${ago(m.last_changed)}` : "No motion yet" }));
+    }
+  }
   for (const c of controls(e)) t.append(c);
+  nameControls(t, e, title);
+  if (TAP_DOMAINS.includes(e.domain)) {
+    t.classList.add("tap");
+    t.addEventListener("click", (ev) => { const x = ev && ev.target; if (!x || !x.closest || !x.closest("button,input,select,label,a,.name,.icon")) open(); });
+  }
   if (e.last_changed && e.domain !== "camera") {
     const a = el("div", { class: "ago", text: ago(e.last_changed), title: `Changed ${whenText(e.last_changed)}` });
     a.t = e.last_changed;
@@ -1127,6 +1392,20 @@ function tile(e, dev) {
     t.append(a);
   }
   return t;
+}
+/* a screen reader says what each control on a tile is for: "Lamp", "Brightness of Lamp" */
+function nameControls(t, e, title) {
+  const level = e.domain === "cover" ? "Position" : e.domain === "fan" ? "Speed" : "Brightness";
+  for (const x of [...t.querySelectorAll("input"), ...t.querySelectorAll("select")]) {
+    if (x.getAttribute("aria-label")) continue;
+    const ty = x.getAttribute("type"), what = x.getAttribute("title");
+    x.setAttribute("aria-label", ty === "checkbox" ? title : ty === "range" ? `${level} of ${title}` : what ? `${what} of ${title}` : title);
+  }
+}
+/* a camera's own motion sensor: shown on its picture, not as a tile */
+function camMotionOf(d) {
+  if (!d || !d.entities.some((x) => x.domain === "camera")) return null;
+  return d.entities.find((x) => x.domain === "binary_sensor" && !x.entity_category && (x.device_class === "motion" || x.name === "Motion")) || null;
 }
 
 /* devices that others are connected through (the controller) are managed on the Z-Wave page */
@@ -1160,25 +1439,126 @@ function unreachable(d) {
   const main = d.entities.filter((e) => !e.entity_category && e.state !== undefined);
   return main.length > 0 && main.every((e) => e.state === "unavailable");
 }
-function renderAttention() {
+/* what needs looking at: [{text, d}] */
+function attentionItems() {
   const items = [];
-  for (const b of batteries()) if (b.low) items.push(`${b.d.name}: battery ${b.level !== null ? b.level + "%" : "low"}`);
-  for (const d of devices) if (!isHubDevice(d) && notResponding(d)) items.push(`${d.name}: not responding, ${lastHeard(d)}`);
+  for (const b of batteries()) if (b.low) items.push({ text: `${b.d.name}: battery ${b.level !== null ? b.level + "%" : "low"}`, d: b.d });
+  for (const d of devices) if (!isHubDevice(d) && notResponding(d)) items.push({ text: `${d.name}: not responding, ${lastHeard(d)}`, d });
+  return items;
+}
+let attentionOpen = false;
+function renderAttention() {
+  const items = attentionItems();
   const box = $("attention");
   if (!items.length) { box.replaceChildren(); box.className = ""; return; }
-  box.className = "attention";
-  box.replaceChildren(el("b", { text: "Needs attention" }), ...items.map((t) => el("div", { text: t })));
+  box.className = attentionOpen ? "attention" : "attention fold";
+  box.replaceChildren(el("b", { text: "Needs attention" }), ...items.map((x) => el("button", { class: "att", onclick: () => openDevice(x.d) },
+    el("span", { text: x.text }))));
 }
-function renderBatteries() {
-  const list = batteries();
-  $("battList").replaceChildren(...list.map((b) => el("div", { class: "battrow" },
-    el("span", { text: b.d.name }),
-    b.level !== null ? el("meter", { min: "0", max: "100", low: String(BATTERY_LOW_PCT + 1), high: "50", optimum: "100", value: String(b.level) }) : null,
-    el("span", { text: b.level !== null ? `${b.level}%` : b.low ? "Low" : "OK" }))));
-  if (!list.length) $("battList").replaceChildren(el("div", { class: "dev", text: "No battery devices." }));
+/* a device's settings: those of its main entity */
+function mainEntity(d) {
+  return d.entities.find((e) => !e.entity_category && e.state !== undefined && e.domain !== "sensor") ||
+    d.entities.find((e) => !e.entity_category && e.state !== undefined) || d.entities.find((e) => e.state !== undefined) || d.entities[0] || null;
 }
-$("btnBatt").addEventListener("click", () => { renderBatteries(); $("battDlg").classList.add("show"); });
-$("battClose").addEventListener("click", () => $("battDlg").classList.remove("show"));
+function openDevice(d, opts) { const e = mainEntity(d); if (e) openEntity(e, d, opts); else toast(`${d.name} has nothing to set`); }
+
+/* ---- the device list (Devices page): every device, its room, status and its Remove ---- */
+/* devices added to the hub by hand, and where to remove them; Z-Wave ones leave on the Z-Wave page */
+const REMOVE_API = { kasa_: "/api/kasa/", plug_: "/api/plugs/", tuya_: "/api/tuya/", mesh_: "/api/mesh/", cam_: "/api/cams/", presence_: "/api/presence/" };
+function isRealDevice(d) { return !isHubDevice(d) && !/^(group|helper|scene|alarm)_/.test(d.id); }
+function deviceStatus(d) {
+  if (notResponding(d)) return [`Not responding · ${lastHeard(d)}`, true];
+  const b = batteries().find((x) => x.d === d);
+  if (b) return [`Battery ${b.level !== null ? b.level + "%" : b.low ? "low" : "OK"}`, b.low];
+  return ["", false];
+}
+async function removeDevice(d) {
+  const pre = Object.keys(REMOVE_API).find((p) => d.id.startsWith(p));
+  if (!pre) return false;
+  const what = pre === "mesh_" ? " The bulb is reset; to use it with Alexa again, add it in the Alexa app." :
+    pre === "presence_" ? " It is no longer tracked home or away." : " The device itself is not changed.";
+  if (!confirm(`Remove ${d.name} from EspDomo?${what}`)) return false;
+  let ok = false;
+  try {
+    await api("POST", `${REMOVE_API[pre]}${d.id}/delete`);
+    toast(`${d.name} removed`);
+    ok = true;
+  } catch (e) { toast(e.message); }
+  await loadDevices().catch(() => {});
+  renderDevs();
+  return ok;
+}
+/* the list's view: all, the ones needing attention, battery devices, the ones hidden from Home */
+let devView = "";
+const DEV_VIEWS = [["", "All"], ["attention", "Needs attention"], ["batteries", "Batteries"], ["hidden", "Hidden"]];
+function mainEntities(d) { return d.entities.filter((x) => !x.entity_category && x.state !== undefined); }
+function isHiddenDevice(d) { const m = mainEntities(d); return m.length > 0 && m.every((x) => x.hidden); }
+async function showOnHome(d) {
+  try {
+    for (const x of mainEntities(d)) { await api("POST", `/api/hub/entities/${x.entity_id}`, { hidden: false }); x.hidden = false; }
+    toast(`${d.name} shows on Home again`);
+  } catch (e) { toast(e.message); }
+  await loadDevices().catch(() => {});
+  renderDevs();
+}
+/* a device's room, picked right in the list */
+function roomSelect(d, after) {
+  const sel = el("select", { "aria-label": `Room for ${d.name}` });
+  sel.replaceChildren(el("option", { value: "", text: "No room" }), ...areas.map((a) => el("option", { value: a, text: a })));
+  sel.value = d.area || "";
+  sel.addEventListener("change", () => setDeviceRoom(d, sel.value, after));
+  for (const t of ["click", "keydown"]) sel.addEventListener(t, (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); });
+  return sel;
+}
+function renderDevs() {
+  const words = (($("devFilter") || {}).value || "").toLowerCase().split(/\s+/).filter(Boolean);
+  const all = devices.filter(isRealDevice);
+  const batt = batteries();
+  const views = { attention: (d) => deviceStatus(d)[1], batteries: (d) => batt.some((b) => b.d === d), hidden: isHiddenDevice };
+  const counts = {};
+  for (const [v] of DEV_VIEWS) if (v) counts[v] = all.filter(views[v]).length;
+  if (devView && !counts[devView]) devView = "";
+  $("devChips").replaceChildren(...DEV_VIEWS.filter(([v]) => !v || counts[v]).map(([v, label]) => el("button", {
+    class: "chip" + (v === devView ? " sel" : "") + (v === "attention" ? " warn" : ""), "aria-pressed": String(v === devView),
+    text: v ? `${label} (${counts[v]})` : label, onclick: () => { devView = v; renderDevs(); } })));
+  const level = (d) => { const b = batt.find((x) => x.d === d); return b ? (b.level !== null ? b.level : b.low ? 0 : 100) : 101; };
+  const list = all.filter((d) => !devView || views[devView](d)).filter((d) => {
+    const hay = `${d.name} ${d.area || ""} ${makeModel(d)}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  }).sort((a, b) => devView === "batteries" ? level(a) - level(b) || a.name.localeCompare(b.name) : a.name.localeCompare(b.name));
+  const rows = list.map((d) => {
+    const e = mainEntity(d);
+    const [st, warn] = deviceStatus(d);
+    const hidden = isHiddenDevice(d);
+    const row = el("div", { class: "devrow", "data-device": d.id, role: "button", tabindex: "0", title: `Settings for ${d.name}`,
+        onclick: () => openDevice(d, { manage: true }) },
+      el("span", { class: "ic", text: e ? icon(e) : "•" }),
+      el("div", { class: "what" }, el("b", { text: d.name }), hidden ? el("span", { class: "badge", text: "Hidden from Home" }) : null,
+        el("div", { class: "dev" }, roomSelect(d, renderDevs), makeModel(d) ? ` · ${makeModel(d)}` : ""),
+        st ? el("div", { class: warn ? "st warn" : "st", text: st }) : null),
+      hidden ? el("button", { class: "showbtn", text: "Show on Home", onclick: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); showOnHome(d); } }) : null,
+      el("span", { class: "chev", "aria-hidden": "true", text: "›" }));
+    row.addEventListener("keydown", (ev) => {
+      if ((ev.key === "Enter" || ev.key === " ") && ev.target === row) { if (ev.preventDefault) ev.preventDefault(); openDevice(d, { manage: true }); }
+    });
+    return row;
+  });
+  const n = addableCount(addScan);
+  if (n > 0 && !words.length && !devView) rows.unshift(el("button", { class: "devbanner", onclick: () => $("btnAdd").click() },
+    el("span", { text: `${n} new device${n > 1 ? "s" : ""} found nearby` }), "Add"));
+  if (!list.length) rows.push(words.length || devView ? el("div", { class: "dev", text: "No device matches." })
+    : emptyState("No devices yet. Add plugs, lights, sensors and cameras, and they show up here.", "＋ Add a device", () => $("btnAdd").click()));
+  $("devList").replaceChildren(...rows);
+}
+/* an empty list: what it is for, and the one thing to do */
+function emptyState(text, label, fn) {
+  return el("div", { class: "emptyst" }, el("p", { text }), label ? el("button", { class: "primary", text: label, onclick: fn }) : null);
+}
+$("btnDevs").addEventListener("click", () => { renderDevs(); $("devsDlg").classList.add("show"); });
+$("devsClose").addEventListener("click", () => $("devsDlg").classList.remove("show"));
+$("devFilter").addEventListener("input", renderDevs);
+$("devAdd").addEventListener("click", () => $("btnAdd").click());
+
 
 /* ---- scan: devices on the network, Wi-Fi networks, Bluetooth ---- */
 
@@ -1191,6 +1571,12 @@ async function loadPlugs() {
   renderPlugs();
   renderTracked();
   if (lastScan) renderScan(lastScan);
+}
+/* a Tuya device's local key: asked for, checked by the hub with the device before it is kept */
+async function changeTuyaKey(id) {
+  const key = prompt("Its new local key (16 characters, from your Tuya account)");
+  if (!key) return false;
+  try { await api("POST", "/api/tuya", { id, key: key.trim() }); toast("Key changed"); return true; } catch (e) { toast(e.message); return false; }
 }
 function renderPlugs() {
   const rel = relays.length ? [el("h4", { text: "Tasmota and Shelly switches in EspDomo" }), ...relays.map((k) => el("div", { class: "row" },
@@ -1205,12 +1591,7 @@ function renderPlugs() {
     el("span", {}, k.name || (k.kind === "mattress pad" ? "Heated mattress pad" : "Tuya device"),
       sub(`${k.ip || "address not known yet"} · ${k.kind}${k.online ? "" : " · " + (k.error || "not read yet")}`)),
     el("span", {},
-      el("button", { text: "Key", title: "Change its local key", onclick: async () => {
-        const key = prompt("Its new local key (16 characters, from your Tuya account)");
-        if (!key) return;
-        try { await api("POST", "/api/tuya", { id: k.id, key: key.trim() }); toast("Key changed"); } catch (e) { toast(e.message); }
-        await loadPlugs();
-      } }), " ",
+      el("button", { text: "Key", title: "Change its local key", onclick: async () => { await changeTuyaKey(k.id); await loadPlugs(); } }), " ",
       el("button", { text: "Remove", onclick: async () => {
         if (!confirm(`Remove ${k.name || "this device"} from EspDomo? (The device itself is not changed.)`)) return;
         try { await api("POST", `/api/tuya/${k.id}/delete`); } catch (e) { toast(e.message); }
@@ -1253,7 +1634,7 @@ async function trackHost(h, btn) {
 function addressCell(h) {
   const out = [h.ip];
   if (h.mac) out.push(el("div", {}, el("small", { text: h.mac })));
-  if (h.mac && h.kind !== "Router") {
+  if (h.mac && h.kind !== "Router" && !(h.add && h.add !== "presence")) { /* tracking is for phones, not plugs or cameras */
     const mac = h.mac.toLowerCase();
     if (tracked.some((t) => t.mac === mac)) out.push(" ", el("small", { text: "· tracked" }));
     else {
@@ -1289,6 +1670,9 @@ function plugCell(h) {
     });
     return [h.protocol, el("div", {}, b)];
   }
+  /* a camera or a Tuya device: added (with its login or key) in Add device */
+  if ((h.add === "camera" || (h.add === "tuya" && h.tuya)) && !h.known && !tuyaDevs.some((k) => k.ip === h.ip))
+    return [h.protocol, el("div", {}, el("button", { class: "primary", text: "Add", onclick: () => $("btnAdd").click() }))];
   if (h.kind !== "TP-Link Kasa device") return h.protocol;
   if (kasaPlugs.some((k) => k.host === h.ip)) return [h.protocol, el("div", {}, el("small", { text: "in EspDomo" }))];
   const b = el("button", { text: "Add" });
@@ -1306,8 +1690,7 @@ function sub(text) { return text ? el("small", { text: ` ${text}` }) : null; }
 function renderScan(r) {
   lastScan = r;
   const errs = r.errors || {};
-  const when = r.finished ? new Date(r.finished * 1000).toLocaleString() : "";
-  $("scStatus").textContent = r.running ? `Scanning: ${r.phase}…` : r.phase === "done" ? `Done${when ? " " + when : ""}.` : "";
+  $("scStatus").textContent = r.running ? `Scanning: ${r.phase}…` : r.phase === "done" ? (r.finished ? `Last scan ${whenText(r.finished)}` : "Scan done") : "";
   const out = [];
   const hosts = r.hosts || [], wifi = r.wifi || [], ble = r.bluetooth || [];
   if (hosts.length || errs.network) {
@@ -1404,7 +1787,7 @@ $("scStart").addEventListener("click", async () => {
 
 /* ---- Add device: one place that finds everything the hub can add ---- */
 
-let addTimer = null, addScan = null, addMesh = null, addSeen = null, addZw = null;
+let addTimer = null, addScan = null, addMesh = null, addSeen = null, addZw = null, addStart = null;
 const addDone = new Set(); /* added from this dialog (the scan still lists them until it runs again) */
 const NOT_YET = {
   tuya: ["Tuya / Smart Life device", "Not heard announcing itself yet: switch it off and on, then look again."],
@@ -1423,6 +1806,8 @@ async function refreshAddCount() {
   const n = addableCount(addScan), c = $("addCount");
   c.textContent = n ? String(n) : "";
   c.classList.toggle("show", n > 0);
+  $("btnAdd").setAttribute("aria-label", n ? `Add a device (${n} found nearby)` : "Add a device");
+  if ($("devsDlg").classList.contains("show")) renderDevs();
 }
 function addCard(icon, title, detail, ...rest) {
   return el("div", { class: "addcard" }, el("span", { class: "ic", text: icon }),
@@ -1523,7 +1908,7 @@ function relayCard(h) {
       el("div", { class: "dev", text: `${RELAY[h.add]} Wi-Fi switch · ${h.ip}` }), fields, err), go);
 }
 /* a Tuya / Smart Life device: it needs its local key, from the owner's Tuya account */
-function tuyaCard(h) {
+function tuyaCard(h, n) {
   const key = el("input", { type: "password", placeholder: "Local key (16 characters)", autocomplete: "new-password" });
   const err = el("div", { class: "err" });
   const t = h.tuya || {};
@@ -1536,8 +1921,9 @@ function tuyaCard(h) {
     }
   }, h.ip);
   return el("div", { class: "addcard" }, el("span", { class: "ic", text: /mattress/i.test(h.kind || "") ? "🛏️" : "🔌" }),
-    el("div", { class: "what" }, el("b", { text: h.name || h.kind || "Tuya device" }),
-      el("div", { class: "dev", text: `Tuya / Smart Life device · ${h.ip} · device id ${t.id || "?"}` }), el("div", { class: "fields" }, key), err), go);
+    el("div", { class: "what" }, el("b", { text: h.name || (/mattress/i.test(h.kind || "") ? "Heated mattress pad" : `Smart Life device ${n || ""}`.trim()) }),
+      el("div", { class: "dev", text: `Tuya / Smart Life · ${h.ip}` }), el("small", { class: "dev", text: `Device id ${t.id || "?"}` }),
+      el("div", { class: "fields" }, key), err), go);
 }
 /* not found by the scan: by its address */
 function relayByAddress() {
@@ -1556,13 +1942,14 @@ function renderAdd() {
   $("adStatus").textContent = r.running ? "Looking around the house for devices… (about a minute)"
     : r.finished ? `Looked ${whenText(r.finished)}. Plug in or switch on a new device, then press “Look again”.` : "";
   const cards = [];
+  let tuyaN = 0;
   for (const h of (r.hosts || []).filter((x) => !x.known && !addDone.has(x.ip))) {
     if (h.add === "kasa")
       cards.push(addCard("🔌", h.name || "Smart plug", `TP-Link Kasa plug · ${h.ip}`,
         addButton("Add", () => api("POST", "/api/kasa", { host: h.ip }), h.ip)));
     else if (h.add === "camera") cards.push(camCard(h));
     else if (RELAY[h.add]) cards.push(relayCard(h));
-    else if (h.add === "tuya" && h.tuya) cards.push(tuyaCard(h));
+    else if (h.add === "tuya" && h.tuya) cards.push(tuyaCard(h, ++tuyaN));
   }
   /* Bluetooth lights: the mesh's own list once it listens, else what the scan heard */
   const adding = m.adding && m.adding.active ? m.adding : null;
@@ -1596,7 +1983,8 @@ function renderAdd() {
   const kinds = [...new Set(other.map((h) => h.add))];
   $("adOther").replaceChildren(...(kinds.length ? [el("h4", { text: "Found, but not supported yet" }),
     ...kinds.map((k) => addCard("⏳", `${NOT_YET[k][0]}${other.filter((h) => h.add === k).length > 1 ? ` (${other.filter((h) => h.add === k).length})` : ""}`, NOT_YET[k][1]))] : []),
-    el("div", { class: "dev", text: "A camera that wasn't found? Add it by its address under ☰ More → Cameras." }), relayByAddress());
+    el("div", { class: "dev" }, "A camera that wasn't found? ", el("button", { class: "lnk", text: "Add a camera by its address ›",
+      onclick: () => { $("adClose").click(); go("cameras"); openCam(null); } })), relayByAddress());
   $("adAgain").disabled = !!r.running || zwBusy;
   renderAddZw();
 }
@@ -1605,7 +1993,7 @@ function renderAddZw() {
   let text = "Press Start, then press the button on your device (often 3 quick presses). Keep it near the hub.";
   if (z.busy) text = `Now press the button on your device…${z.left ? ` (${z.left}s left)` : ""}`;
   else if (z.result === "added") text = "Added. Name it above; it may take a minute to show everything it can do.";
-  else if (z.result === "timeout") text = "No device answered. If it was used with another hub before, remove it first on the Z-Wave page, then try again.";
+  else if (z.result === "timeout") text = "No device answered. If it was used with another hub before, remove it from that hub first (or with “Remove a device” in the Z-Wave settings), then try again.";
   else if (z.result === "failed") text = "Adding it failed. Bring it closer to the hub and try again.";
   const b = el("button", { class: z.busy ? "" : "primary", text: z.busy ? "Stop" : z.result ? "Try again" : "Start" });
   b.addEventListener("click", async () => {
@@ -1617,7 +2005,8 @@ function renderAddZw() {
     renderAddZw();
     pollAdd();
   });
-  $("adZw").replaceChildren(addCard("📡", "Z-Wave device", text, b));
+  $("adZw").replaceChildren(addCard("📡", "Z-Wave device", text, b,
+    z.result === "timeout" ? el("a", { class: "btn", href: "/zwave", text: "Z-Wave settings" }) : null));
 }
 async function pollAdd() {
   clearTimeout(addTimer);
@@ -1654,6 +2043,7 @@ async function lookAgain() {
 async function openAdd() {
   $("addDlg").classList.add("show");
   addSeen = new Set(devices.map((d) => d.id));
+  addStart = new Set(addSeen);
   addZw = null;
   $("adNew").replaceChildren();
   try { addScan = await api("GET", "/api/scan"); } catch (e) { addScan = null; }
@@ -1669,8 +2059,17 @@ $("adClose").addEventListener("click", async () => {
   clearTimeout(addTimer);
   if (addZw && addZw.busy) { try { await api("POST", "/api/inclusion/stop"); } catch (e) { /* it times out anyway */ } }
   $("addDlg").classList.remove("show");
-  addSeen = null;
+  /* like Apple and Google Home: finish by showing what was added, on Home */
+  const added = addStart ? devices.filter((d) => !addStart.has(d.id) && isRealDevice(d)) : [];
+  addSeen = null; addStart = null;
   refreshAddCount();
+  if (added.length) {
+    const noRoom = added.filter((d) => !d.area).length;
+    toast(`${added.length === 1 ? added[0].name : added.length + " devices"} added${noRoom ? ". Put them in rooms under Devices › Rooms." : ""}`);
+    go("");
+    const m = mainEntity(added[0]);
+    if (m) setTimeout(() => scrollToTile(m.entity_id), 100);
+  }
 });
 
 /* A thermostat is one card: its temperature, humidity and other readings are on it and in its
@@ -1682,20 +2081,87 @@ function cardParts(card, d) {
     ((partOfCard(x) && !x.entity_category) || (x.domain === "number" && x.entity_category === "config")));
 }
 
+/* the chips at the top of Home: the alarm, who is home, what is on / open / unlocked, the temperature */
+let homeFilter = null;
+const HOME_FILTERS = {
+  on: (e) => ["light", "switch", "fan"].includes(e.domain) && e.state === "on",
+  open: (e) => e.domain === "binary_sensor" && ["door", "window", "garage_door", "opening"].includes(e.device_class) && e.state === "on",
+  unlocked: (e) => e.domain === "lock" && e.state === "unlocked",
+};
+function homeEntities() {
+  const out = [];
+  for (const d of devices) if (!isHubDevice(d)) for (const e of d.entities) if (!e.entity_category && !e.hidden && e.state !== undefined) out.push([e, d]);
+  return out;
+}
+function renderChips() {
+  const all = homeEntities();
+  const chips = [];
+  const filterChip = (key, text) => {
+    const n = all.filter(([e]) => HOME_FILTERS[key](e)).length;
+    if (n || homeFilter === key) chips.push(el("button", { class: homeFilter === key ? "chip sel" : "chip", text: text(n),
+      title: homeFilter === key ? "Show everything" : "Show only these", "aria-pressed": String(homeFilter === key),
+      onclick: () => { homeFilter = homeFilter === key ? null : key; render(); } }));
+  };
+  const alarm = all.find(([e]) => e.domain === "alarm_control_panel");
+  if (alarm) {
+    const [e] = alarm;
+    chips.push(el("button", { class: e.state === "triggered" ? "chip warn" : "chip", text: `🛡️ ${stateWord(e.entity_id, e.state)}`,
+      onclick: () => scrollToTile(e.entity_id) }));
+  }
+  const people = all.filter(([e]) => e.domain === "device_tracker" && (e.state === "home" || e.state === "not_home"));
+  if (people.length) {
+    const home = people.filter(([e]) => e.state === "home").length;
+    chips.push(el("button", { class: "chip", text: home ? `👤 ${home} home` : "👤 Nobody home",
+      title: people.map(([e, d]) => `${d.name}: ${stateText(e)}`).join("\n"), onclick: () => scrollToTile(people[0][0].entity_id) }));
+  }
+  filterChip("on", (n) => `💡 ${n} on`);
+  filterChip("open", (n) => `🚪 ${n} open`);
+  filterChip("unlocked", (n) => `🔓 ${n} unlocked`);
+  const temps = all.filter(([e]) => e.domain === "climate" && Number.isFinite(Number((e.attributes || {}).current_temperature)))
+    .map(([e]) => Number(e.attributes.current_temperature));
+  if (temps.length) {
+    const lo = Math.min(...temps), hi = Math.max(...temps), r = (v) => Math.round(v * 10) / 10;
+    chips.push(el("span", { class: "chip", title: "Inside temperature", text: `🌡️ ${lo === hi ? r(lo) : r(lo) + "–" + r(hi)}°` }));
+  }
+  const att = attentionItems().length;
+  if (att) chips.push(el("button", { class: attentionOpen ? "chip warn sel" : "chip warn", text: `⚠️ ${att} need${att === 1 ? "s" : ""} attention`,
+    "aria-expanded": String(attentionOpen), onclick: () => { attentionOpen = !attentionOpen; render(); } }));
+  $("homeChips").replaceChildren(...chips);
+  /* scenes: one tap */
+  const sc = all.filter(([e]) => e.domain === "scene").sort((x, y) => x[0].name.localeCompare(y[0].name));
+  $("sceneChips").replaceChildren(...(sc.length ? [...sc.map(([e]) => el("button", { class: "chip", text: `🎬 ${e.name}`, title: "Turn on this scene",
+    disabled: e.state === "unavailable", onclick: async () => { await call(e, "scene.turn_on"); toast(`${e.name} on`); } })),
+    el("button", { class: "chip add", text: "Edit scenes", onclick: () => go("automations/scenes") })]
+    : [el("button", { class: "chip add", id: "chipSaveScene", text: "＋ Save current as a scene", title: "Remember how your lights and plugs are now", onclick: sceneFromNow })]));
+}
+/* a first scene from Home: what is on now is ticked, at how it is now */
+function sceneFromNow() {
+  openScene(null);
+  for (const r of $("scEntities").children) if (r.tick && ["light", "switch", "fan"].includes(r.entity.domain) && r.entity.state === "on") r.tick(true);
+}
+function scrollToTile(id) {
+  const t = typeof document.querySelector === "function" ? document.querySelector(`[data-entity="${id}"]`) : null;
+  if (t && t.scrollIntoView) t.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
 function render() {
   agoEls = [];
   timerEls = [];
   if (busy) return;  /* the user is moving a slider or the setpoint: don't redraw under them */
   renderAttention();
-  const showHidden = $("showHidden").checked;
-  const groups = new Map();
+  renderChips();
+  const groups = new Map(), cams = [];
+  tileCount = new Map();
   for (const d of devices) {
     if (isHubDevice(d)) continue;
-    const card = cardOf(d);
+    const card = cardOf(d), motion = camMotionOf(d);
     for (const e of d.entities) {
       if (e.entity_category) continue;  /* diagnostics / config: in the settings panel */
       if (card && card !== e && partOfCard(e)) continue; /* shown on the device's one card and in its details */
-      if (e.hidden && !showHidden) continue;
+      if (e === motion || e.domain === "scene") continue; /* on the camera's picture; scenes are chips */
+      if (e.hidden) continue; /* listed under Devices › Hidden, with Show on Home */
+      tileCount.set(d.id, (tileCount.get(d.id) || 0) + 1);
+      if (e.domain === "camera") { cams.push([e, d]); continue; }
       const room = e.area || "";
       if (!groups.has(room)) groups.set(room, []);
       groups.get(room).push([e, d]);
@@ -1703,35 +2169,60 @@ function render() {
   }
   /* search: a tile stays when its name, its device's or its room has every word typed */
   const words = ($("search").value || "").toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length) {
+  const keepIf = (f) => {
     for (const [room, items] of groups) {
-      const keep = items.filter(([e, d]) => { const hay = `${e.name} ${d.name} ${room} ${stateText(e)}`.toLowerCase(); return words.every((w) => hay.includes(w)); });
+      const keep = items.filter(([e, d]) => f(e, d, room));
       if (keep.length) groups.set(room, keep); else groups.delete(room);
     }
-  }
-  /* rooms in the order set under Rooms, then any others by name, "No room" last */
+  };
+  const matches = (e, d, room) => { const hay = `${e.name} ${d.name} ${room} ${stateText(e)} ${domainWords(e)}`.toLowerCase(); return words.every((w) => hay.includes(w)); };
+  if (words.length) keepIf(matches);
+  if (homeFilter) keepIf((e) => HOME_FILTERS[homeFilter](e));
+  const camShown = homeFilter ? [] : cams.filter(([e, d]) => !words.length || matches(e, d, e.area || ""));
+  /* rooms in the order set under Rooms, then any others by name, the ones without a room last */
   const rank = (n) => { const i = areas.findIndex((a) => a.toLowerCase() === n.toLowerCase()); return i < 0 ? 1000 : i; };
   const names = [...groups.keys()].sort((a, b) => (a === "") - (b === "") || rank(a) - rank(b) || a.localeCompare(b));
   const root = $("rooms");
-  const favs = words.length ? [] : [...groups.values()].flat().filter(([e]) => e.favorite);
-  if (!names.length && words.length) {
-    root.replaceChildren(el("div", { class: "empty", text: `Nothing matches "${$("search").value.trim()}".` }));
+  const favs = words.length || homeFilter ? [] : [...groups.values()].flat().filter(([e]) => e.favorite);
+  if (!names.length && !camShown.length && (words.length || homeFilter)) {
+    /* no tiles: the settings and pages that match stay listed here, even after the search box closes */
+    const go2 = words.length ? searchMatches() : [];
+    const clear = () => { $("search").value = ""; render(); closeSearch(); };
+    root.replaceChildren(go2.length ? el("div", { class: "gotolist" }, el("h4", { text: "Settings and pages" }),
+      ...go2.map(([label, , to, kind]) => el("button", { class: "sg", onclick: () => pickSearch(to) }, el("span", { text: label }), el("span", { class: "kind", text: kind }))))
+      : words.length ? el("div", { class: "empty" }, el("p", { text: `Nothing matches "${$("search").value.trim()}". Try a device, room or setting name.` }),
+        el("button", { text: "Clear search", onclick: clear }))
+      : el("div", { class: "empty", text: "Nothing to show." }));
     return;
   }
-  if (!names.length) {
-    root.replaceChildren(el("div", { class: "empty", text: devices.length ? "Nothing to show yet." :
-      "No devices yet. Add them on the Z-Wave page, or add a camera." }));
+  if (!names.length && !camShown.length) {
+    root.replaceChildren(devices.length ? el("div", { class: "empty", text: "Nothing to show yet." }) :
+      el("div", { class: "empty" }, emptyState("No devices yet. Add plugs, lights, sensors and Z-Wave devices, or a camera.", "＋ Add a device", () => $("btnAdd").click()),
+        el("button", { text: "Add a camera", onclick: () => { go("cameras"); openCam(null); } })));
     return;
   }
   const out = [];
+  const section = (title, cls, kids, extra, link) => {
+    const h = title ? el("h2", { class: title === "★ Favorites" ? "room fav" : "room", text: title }) : null;
+    out.push(el("section", { class: "roomsec" + (cls ? " " + cls : "") }, link ? el("div", { class: "sechead" }, h, link) : h, extra || null, ...kids));
+  };
+  /* a working device first, one that isn't answering last */
+  const dead = ([e, d]) => (e.state === "unavailable" || notResponding(d)) ? 1 : 0;
   if (favs.length) {
-    out.push(el("h2", { class: "room fav", text: "★ Favourites" }));
-    out.push(el("div", { class: "grid" }, ...favs.sort((x, y) => x[0].name.localeCompare(y[0].name)).map(([e, d]) => tile(e, d))));
+    const f = favs.sort((x, y) => dead(x) - dead(y) || x[0].name.localeCompare(y[0].name));
+    section("★ Favorites", f.length > 4 ? "wide" : "", [el("div", { class: "grid" }, ...f.map(([e, d]) => tile(e, d)))]);
   }
+  if (camShown.length) {
+    section("Cameras", "wide", [el("div", { class: "camstrip" }, ...camShown.sort((x, y) => x[1].name.localeCompare(y[1].name)).map(([e, d]) => tile(e, d)))],
+      null, el("button", { class: "lnk", text: "All cameras ›", onclick: () => go("cameras") }));
+  }
+  const alone = names.length + (favs.length ? 1 : 0) === 1; /* one section of tiles: the full width */
+  const onlyOther = names.length === 1 && names[0] === "" && !favs.length && !camShown.length;
   for (const n of names) {
-    const items = groups.get(n).sort((x, y) => x[1].name.localeCompare(y[1].name) || x[0].name.localeCompare(y[0].name));
-    out.push(el("h2", { class: "room", text: n || "No room" }));
-    out.push(el("div", { class: "grid" }, ...items.map(([e, d]) => tile(e, d))));
+    const items = groups.get(n).sort((x, y) => dead(x) - dead(y) || x[1].name.localeCompare(y[1].name) || x[0].name.localeCompare(y[0].name));
+    const hint = n === "" && !words.length && !homeFilter ? el("div", { class: "roomhint" }, areas.length ? "Put these in rooms: " : "Tip: group your devices by room. ",
+      el("button", { class: "lnk", text: areas.length ? "pick a room for each device" : "Set up rooms", onclick: () => go(areas.length ? "devices" : "devices/rooms") })) : null;
+    section(onlyOther ? "" : n || (names.length > 1 ? "Other" : "No room"), items.length > 4 || alone ? "wide" : "", [el("div", { class: "grid" }, ...items.map(([e, d]) => tile(e, d)))], hint);
   }
   root.replaceChildren(...out);
 }
@@ -1743,6 +2234,7 @@ async function loadDevices() {
   devices = j.devices || [];
   try { areas = (await api("GET", "/api/hub/areas")).areas || []; } catch (e) { areas = []; }
   render();
+  if ($("devsDlg").classList.contains("show")) renderDevs();
 }
 
 /* as the hub's history counts it: the first state isn't a change, and a dropout (unavailable,
@@ -1815,12 +2307,29 @@ function pickNewRoom(sel) {
   });
 }
 
-function openEntity(e, d) {
+const DIALOG_CONTROLS = ["switch", "light", "fan", "siren", "cover", "input_boolean"];
+function openEntity(e, d, opts) {
   editing = { e, d };
+  const manage = !!(opts && opts.manage);
   $("edTitle").textContent = e.name;
   $("edState").textContent = e.state === undefined ? "" : stateWord(e.entity_id, e.state);
   $("edAgo").textContent = e.last_changed ? `· changed ${ago(e.last_changed)}` : "";
-  $("edSettings").open = false;
+  /* its main control at the top, as on its tile: no trip back to Home to switch it */
+  const ctl = DIALOG_CONTROLS.includes(e.domain) ? controls(e, e.domain === "siren" ? `Sound ${e.name} now?` : undefined) : [];
+  $("edCtl").replaceChildren(...ctl);
+  nameControls($("edCtl"), e, e.name);
+  /* folded away, unless there's something to set up: no room yet, or hidden */
+  $("edSettings").open = manage || !e.area || !!e.hidden;
+  /* from the device list: its settings first; a one-part device gets one name and one room */
+  $("entityDlg").classList.toggle("manage", manage);
+  const single = d.entities.filter((x) => !x.entity_category).length <= 1;
+  for (const id of ["edNameWrap", "edAreaWrap", "edDevSep"]) $(id).style.display = single ? "none" : "";
+  $("edDevNameLbl").textContent = single ? "Name" : "Device name";
+  $("edDevAreaLbl").textContent = single ? "Room" : "Device room";
+  const pre = Object.keys(REMOVE_API).find((p) => d.id.startsWith(p));
+  $("edRemove").style.display = pre ? "" : "none";
+  $("edKey").style.display = d.id.startsWith("tuya_") ? "" : "none";
+  $("edZwave").style.display = !pre && d.id.startsWith("zwave_") ? "" : "none";
   histDays = 1;
   $("edR1").classList.add("on"); $("edR7").classList.remove("on");
   $("edName").value = e.name === e.original_name ? "" : e.name;
@@ -1851,6 +2360,42 @@ function openEntity(e, d) {
   $("edInfo").replaceChildren(...info.filter((r) => r[1]).map(([k, v]) => el("tr", {}, el("td", { text: k }), el("td", { text: String(v) }))));
   $("entityDlg").classList.add("show");
   showHistory(e);
+  renderUses(e, d);
+}
+/* the device's links to the rest of the app: its camera controls, and the automations and scenes that use it */
+async function renderUses(e, d) {
+  const box = $("edUses");
+  const closeThen = (fn) => () => { $("entityDlg").classList.remove("show"); editing = null; fn(); };
+  const ids = d.entities.map((x) => x.entity_id);
+  const uses = (def) => { const j = JSON.stringify(def || {}); return ids.some((id) => j.includes(`"${id}"`)); };
+  const draw = () => {
+    const kids = [];
+    /* a camera's own controls, at the top: no trip to the Cameras page */
+    const c = d.id.startsWith("cam_") && cams.find((x) => x.id === d.id), ce = d.id.startsWith("cam_") && d.entities.find((x) => x.domain === "camera");
+    $("edCam").replaceChildren(...(d.id.startsWith("cam_") ? [
+      ce ? el("button", { class: "primary", text: "▶ Live", onclick: closeThen(() => openLive(ce)) }) : null,
+      c ? el("button", { text: "Picture", title: "Picture size and quality, night vision, camera password", onclick: closeThen(() => openCamSet(c)) }) : null,
+      c ? el("button", { text: "Name and login", onclick: closeThen(() => openCam(c)) }) : null] : []));
+    const au = autos.filter(uses), sc = scenes.filter(uses);
+    if (au.length || sc.length) kids.push(el("div", { class: "sep", text: "Used in" }),
+      el("div", { class: "row" }, ...au.map((x) => el("button", { class: "lnk", text: `⚙️ ${x.name || x.id}`, onclick: closeThen(() => openAuto(x)) })),
+        ...sc.map((x) => el("button", { class: "lnk", text: `🎬 ${x.name}`, onclick: closeThen(() => openScene(x)) }))));
+    const trig = STATEFUL(e) ? { type: "state", entity_id: e.entity_id } : undefined;
+    kids.push(el("div", { class: "row" }, el("button", { text: "+ New automation with this device",
+      onclick: closeThen(() => openAuto(null, { triggers: [trig] })) })));
+    box.replaceChildren(...kids);
+  };
+  draw();
+  const want = editing;
+  if (!autos.length || !scenes.length || (d.id.startsWith("cam_") && !cams.length)) {
+    try {
+      const [a, s] = await Promise.all([autos.length ? null : api("GET", "/api/hub/automations"), scenes.length ? null : api("GET", "/api/hub/scenes")]);
+      if (a) autos = a.automations || [];
+      if (s) scenes = s.scenes || [];
+      if (d.id.startsWith("cam_") && !cams.length) cams = (await api("GET", "/api/cams")).cameras || [];
+    } catch (err) { /* the links are extras: leave them out */ }
+    if (editing === want && $("entityDlg").classList.contains("show")) draw();
+  }
 }
 
 /* the details of a device's one card: each reading (click: its history above) and its setpoints */
@@ -1915,22 +2460,43 @@ async function moveRoom(i, by) {
   try { await api("POST", "/api/hub/areas/order", { areas: order }); await loadDevices(); renderRooms(); }
   catch (e) { toast(e.message); }
 }
+/* a device's room, from the Rooms page */
+async function setDeviceRoom(d, area, after) {
+  try {
+    await api("POST", `/api/hub/devices/${d.id}`, { area: area || null });
+    await loadDevices();
+    toast(area ? `${d.name} is in ${area}` : `${d.name} has no room`);
+  } catch (e) { toast(`Not moved: ${e.message}`); }
+  (after || renderRooms)();
+}
+function roomChip(d) {
+  return el("label", {}, el("span", { text: d.name }), roomSelect(d));
+}
 function renderRooms() {
-  $("roomList").replaceChildren(...areas.map((a, i) => el("div", { class: "row roomrow" }, el("span", { text: a }),
-    el("button", { class: "mv", text: "↑", title: "Show earlier", disabled: i === 0, onclick: () => moveRoom(i, -1) }),
-    el("button", { class: "mv", text: "↓", title: "Show later", disabled: i === areas.length - 1, onclick: () => moveRoom(i, 1) }),
-    el("button", { text: "Rename", onclick: async () => {
-      const to = (prompt("New name", a) || "").trim();
-      if (!to || to === a) return;
-      try { await api("POST", "/api/hub/areas/rename", { from: a, to }); await loadDevices(); renderRooms(); }
-      catch (e) { toast(e.message); }
-    } }),
-    el("button", { class: "danger", text: "Delete", onclick: async () => {
-      if (!confirm(`Delete the room "${a}"? Its devices keep working, without a room.`)) return;
-      try { await api("POST", "/api/hub/areas/delete", { name: a }); await loadDevices(); renderRooms(); }
-      catch (e) { toast(e.message); }
-    } }))));
-  if (!areas.length) $("roomList").replaceChildren(el("div", { class: "dev", text: "No rooms yet." }));
+  const devs = devices.filter(isRealDevice).sort((a, b) => a.name.localeCompare(b.name));
+  const inRoom = (a) => devs.filter((d) => (d.area || "").toLowerCase() === a.toLowerCase());
+  const cards = areas.map((a, i) => {
+    const mine = inRoom(a);
+    return el("div", { class: "roomcard" }, el("div", { class: "row roomrow" }, el("b", { text: a, style: "flex:1" }),
+      el("button", { class: "mv", text: "↑", title: "Show earlier", disabled: i === 0, onclick: () => moveRoom(i, -1) }),
+      el("button", { class: "mv", text: "↓", title: "Show later", disabled: i === areas.length - 1, onclick: () => moveRoom(i, 1) }),
+      el("button", { text: "Rename", onclick: async () => {
+        const to = (prompt("New name", a) || "").trim();
+        if (!to || to === a) return;
+        try { await api("POST", "/api/hub/areas/rename", { from: a, to }); await loadDevices(); renderRooms(); }
+        catch (e) { toast(e.message); }
+      } }),
+      el("button", { class: "danger", text: "Delete", onclick: async () => {
+        if (!confirm(`Delete the room "${a}"? Its devices keep working, without a room.`)) return;
+        try { await api("POST", "/api/hub/areas/delete", { name: a }); await loadDevices(); renderRooms(); }
+        catch (e) { toast(e.message); }
+      } })),
+      el("div", { class: "roomdevs" }, ...(mine.length ? mine.map(roomChip) : [el("span", { class: "dev", text: "Nothing here yet: pick this room for a device below." })])));
+  });
+  const homeless = devs.filter((d) => !d.area || !areas.some((a) => a.toLowerCase() === d.area.toLowerCase()));
+  if (homeless.length && areas.length) cards.push(el("div", { class: "roomcard" }, el("b", { text: "No room" }), el("div", { class: "roomdevs" }, ...homeless.map(roomChip))));
+  if (!areas.length) cards.push(el("div", { class: "dev", text: "No rooms yet. Add one below (Kitchen, Bedroom…), then pick it for your devices." }));
+  $("roomList").replaceChildren(...cards);
 }
 
 $("btnRooms").addEventListener("click", () => { renderRooms(); $("roomsDlg").classList.add("show"); });
@@ -1943,14 +2509,13 @@ $("btnAddRoom").addEventListener("click", async () => {
 });
 $("edCancel").addEventListener("click", () => { $("entityDlg").classList.remove("show"); editing = null; });
 $("edSave").addEventListener("click", saveEntity);
-$("showHidden").addEventListener("change", render);
+$("edKey").addEventListener("click", async () => { if (editing) await changeTuyaKey(editing.d.id); });
+$("edRemove").addEventListener("click", async () => {
+  const d = editing && editing.d;
+  if (!d) return;
+  if (await removeDevice(d)) { $("entityDlg").classList.remove("show"); editing = null; }
+});
 $("search").addEventListener("input", () => render());
-/* the ☰ More menu: opens under the button, closes on a choice or a click elsewhere */
-$("btnMenu").addEventListener("click", (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); $("menu").classList.toggle("show"); });
-for (const id of ["btnScenes", "btnAlarm", "btnHelpers", "btnGroups", "btnRooms", "btnBatt", "btnCams", "btnScan", "btnSystem"])
-  $(id).addEventListener("click", () => $("menu").classList.remove("show"));
-$("menu").addEventListener("click", (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); }); /* the Show hidden box keeps it open */
-document.addEventListener("click", () => $("menu").classList.remove("show"));
 async function setFavorite(e, on) {
   try {
     await api("POST", `/api/hub/entities/${e.entity_id}`, { favorite: on || null });
@@ -1960,7 +2525,6 @@ async function setFavorite(e, on) {
 }
 pickNewRoom($("edArea"));
 pickNewRoom($("edDevArea"));
-
 
 /* ---- automations ---- */
 
@@ -1997,6 +2561,16 @@ function entityLabel(id) {
   const x = allEntities().find((x) => x.e.entity_id === id);
   return x ? x.label : id;
 }
+/* in an automation's summary: a device the hub no longer has, in words */
+function autoLabel(id) {
+  const x = allEntities().find((x) => x.e.entity_id === id);
+  return x ? x.label : /^zwave_/.test(id || "") ? "a Z-Wave device the hub can't find" : "a removed device";
+}
+/* an automation that uses a device the hub no longer has */
+function missingIn(x) {
+  const ids = [...(x.triggers || []), ...(x.conditions || []), ...(x.actions || [])].map((p) => p.entity_id).filter(Boolean);
+  return ids.some((id) => !allEntities().some((y) => y.e.entity_id === id));
+}
 function entityById(id) { const x = allEntities().find((x) => x.e.entity_id === id); return x ? x.e : null; }
 
 function stateChoices(e) {
@@ -2026,6 +2600,12 @@ function entitySelect(filter, value) {
   const sel = el("select");
   sel.append(el("option", { value: "", text: "— pick —" }));
   for (const x of allEntities()) if (filter(x.e)) sel.append(el("option", { value: x.e.entity_id, text: x.label, selected: x.e.entity_id === value }));
+  /* a device the hub can't find: say so in the box, keep it until another is picked */
+  if (value && !Array.from(sel.children).some((o) => o.value === value)) {
+    sel.append(el("option", { value, text: `⚠ ${autoLabel(value)} (pick another)`, selected: true }));
+    sel.classList.add("missing");
+    sel.addEventListener("change", () => sel.classList.toggle("missing", sel.value === value));
+  }
   sel.value = value || "";
   return sel;
 }
@@ -2049,7 +2629,9 @@ function stateValueInput(entityId, value) {
     if (value) s.value = value;
     return s;
   }
-  return el("input", { type: "text", value: value || "", placeholder: "state" });
+  /* no device yet: nothing to type, the choices come once one is picked */
+  if (!entityId) return el("select", { disabled: true }, el("option", { value: "", text: "pick a device first" }));
+  return el("input", { type: "text", value: value || "", placeholder: "state, e.g. on" });
 }
 const NUMERIC = (e) => e.domain === "sensor" || e.domain === "number" || e.domain === "climate";
 const STATEFUL = (e) => !["button", "event"].includes(e.domain);
@@ -2071,7 +2653,7 @@ function triggerRow(t) {
       const holder = el("span", {}, to);
       ent.addEventListener("change", () => { to = stateValueInput(ent.value, ""); holder.replaceChildren(to); });
       const f = numInput(t.for_s, "0");
-      kids.push(ent, "becomes", holder, "for", f, "s");
+      kids.push(ent, "becomes", holder, el("span", { class: "inl" }, "for", f, "s"));
       get = () => {
         if (!ent.value) throw "pick a device for the trigger";
         const o = { type: "state", entity_id: ent.value };
@@ -2082,7 +2664,7 @@ function triggerRow(t) {
     } else if (type.value === "numeric") {
       const ent = entitySelect(NUMERIC, t.entity_id);
       const ab = numInput(t.above, "above"), be = numInput(t.below, "below"), f = numInput(t.for_s, "0");
-      kids.push(ent, "above", ab, "below", be, "for", f, "s");
+      kids.push(ent, "above", ab, "below", be, el("span", { class: "inl" }, "for", f, "s"));
       get = () => {
         if (!ent.value) throw "pick a device for the trigger";
         const o = { type: "numeric", entity_id: ent.value };
@@ -2257,6 +2839,8 @@ function actionRow(a) {
       const fillSvc = () => {
         const e = entityById(ent.value);
         svc.replaceChildren(...(e ? SERVICES[e.domain] : []).map((x) => el("option", { value: `${e.domain}.${x}`, text: x.replace(/_/g, " "), selected: `${e.domain}.${x}` === a.service })));
+        /* a device the hub can't find: still show what it did */
+        if (!e && a.service) svc.append(el("option", { value: a.service, text: a.service.split(".").pop().replace(/_/g, " "), selected: true }));
         if (a.service) svc.value = a.service;
         fillData();
       };
@@ -2295,14 +2879,14 @@ function describe(x) {
       return `${m ? Math.abs(m) + " min " + (m < 0 ? "before " : "after ") : "at "}${t.event}${dayList(t.days)}`;
     }
     if (t.type === "time") return `at ${t.at}${t.days ? " (" + t.days.map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d]).join(", ") + ")" : ""}`;
-    const n = entityLabel(t.entity_id);
+    const n = autoLabel(t.entity_id);
     if (t.type === "event") return `${n} ${t.event_type ? t.event_type.replace(/_/g, " ") : "pressed"}`;
     if (t.type === "numeric") return `${n} ${t.above !== undefined ? "above " + t.above : ""}${t.above !== undefined && t.below !== undefined ? " and " : ""}${t.below !== undefined ? "below " + t.below : ""}`;
     return `${n} ${t.to ? "becomes " + stateWord(t.entity_id, t.to) : "changes"}${t.for_s ? " for " + t.for_s + "s" : ""}`;
   }).join(" or ");
   const a = (x.actions || []).map((a) => a.delay_s !== undefined ? `wait ${a.delay_s}s` :
     a.service && a.service.startsWith("notify.") ? `notify "${(a.data && (a.data.title || a.data.message)) || ""}"` :
-    `${entityLabel(a.entity_id)}: ${a.service.split(".")[1].replace(/_/g, " ")}${a.data ? " " + Object.values(a.data).join(" ") : ""}`).join(", then ");
+    `${autoLabel(a.entity_id)}: ${a.service.split(".")[1].replace(/_/g, " ")}${a.data ? " " + Object.values(a.data).join(" ") : ""}`).join(", then ");
   return `When ${t}${(x.conditions || []).length ? " (if conditions hold)" : ""} → ${a}`;
 }
 
@@ -2310,16 +2894,17 @@ async function loadAutos() {
   try {
     const j = await api("GET", "/api/hub/automations");
     autos = j.automations || [];
-    $("autoClock").textContent = !j.clock ? "The clock isn't set yet: time triggers and conditions wait for it." :
-      j.sunrise ? `Today: sunrise ${j.sunrise}, sunset ${j.sunset}.` :
-      "Sun triggers need the hub's location: set it under Z-Wave → Settings → Time zone.";
+    $("autoClock").replaceChildren(!j.clock ? "The clock isn't set yet: time triggers and conditions wait for it." :
+      j.sunrise ? `Today: sunrise ${j.sunrise}, sunset ${j.sunset}.` : "Sunrise and sunset triggers need the hub's location. ",
+      j.clock && !j.sunrise ? el("button", { class: "lnk", text: "Set the hub's location", onclick: () => go("settings/general") }) : "");
   } catch (e) { autos = []; toast(e.message); }
   renderAutos();
 }
 
 function renderAutos() {
   const list = $("autoList");
-  if (!autos.length) { list.replaceChildren(el("div", { class: "dev", text: "No automations yet." })); return; }
+  if (!autos.length) { list.replaceChildren(emptyState("No automations yet. An automation does things for you: turn on the porch light at sunset, or tell you when a door opens.",
+    "+ New automation", () => $("btnNewAuto").click())); return; }
   list.replaceChildren(...autos.map((x) => {
     const sw = el("label", { class: "switch" });
     const i = el("input", { type: "checkbox", checked: x.enabled });
@@ -2328,30 +2913,44 @@ function renderAutos() {
       catch (e) { toast(e.message); }
     });
     sw.append(i, el("span"));
-    const last = x.last_triggered ? new Date(x.last_triggered * 1000).toLocaleString() : "never";
-    return el("div", { class: "auto" },
+    const stop = (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); };
+    sw.addEventListener("click", stop);
+    const last = x.last_triggered ? whenText(x.last_triggered) : "never";
+    /* the card opens the editor (delete is in there); the switch and Run work right here */
+    const card = el("div", { class: "auto tap", role: "button", tabindex: "0", title: "Edit", onclick: () => openAuto(x) },
       el("div", { class: "row" }, el("b", { text: x.name || x.id, style: "flex:1" }), sw),
+      missingIn(x) ? el("button", { class: "badge", style: "color:var(--warn);align-self:flex-start", text: "⚠ Uses a device the hub can't find · Pick a new device ›",
+        onclick: (ev) => { stop(ev); openAuto(x); } }) : null,
       el("div", { class: "what", text: describe(x) }),
-      el("div", { class: "row" }, el("span", { class: "dev", style: "flex:1", text: `last ran: ${last}${x.running ? " · running" : ""}` }),
-        el("button", { text: "Run", onclick: async () => { try { await api("POST", `/api/hub/automations/${x.id}/run`); toast("Ran"); await loadAutos(); } catch (e) { toast(e.message); } } }),
-        el("button", { text: "Edit", onclick: () => openAuto(x) }),
-        el("button", { class: "danger", text: "Delete", onclick: async () => {
-          if (!confirm(`Delete "${x.name || x.id}"?`)) return;
-          try { await api("POST", `/api/hub/automations/${x.id}/delete`); await loadAutos(); } catch (e) { toast(e.message); }
-        } })));
+      el("div", { class: "row" }, el("span", { class: "dev", style: "flex:1", text: `Last ran: ${last}${x.running ? " · running" : ""}` }),
+        el("button", { class: "runbtn", text: "▶ Run", title: "Run it now", onclick: async (ev) => { stop(ev); try { await api("POST", `/api/hub/automations/${x.id}/run`); toast("Ran"); await loadAutos(); } catch (e) { toast(e.message); } } })));
+    card.addEventListener("keydown", (ev) => { if ((ev.key === "Enter" || ev.key === " ") && ev.target === card) { if (ev.preventDefault) ev.preventDefault(); openAuto(x); } });
+    return card;
   }));
 }
 
-function openAuto(x) {
+/* x: an automation to edit; tpl: a new one started from a template (not an edit) */
+function openAuto(x, tpl) {
   autoEditing = x || null;
+  const src = x || tpl || {};
   $("aeTitle").textContent = x ? "Edit automation" : "New automation";
-  $("aeName").value = x ? x.name : "";
-  $("aeTrigs").replaceChildren(...(x ? x.triggers : [undefined]).map(triggerRow));
-  $("aeConds").replaceChildren(...(x ? x.conditions || [] : []).map(conditionRow));
-  $("aeActs").replaceChildren(...(x ? x.actions : [undefined]).map(actionRow));
+  $("aeName").value = src.name || "";
+  $("aeTrigs").replaceChildren(...(src.triggers && src.triggers.length ? src.triggers : [undefined]).map(triggerRow));
+  $("aeConds").replaceChildren(...(src.conditions || []).map(conditionRow));
+  $("aeActs").replaceChildren(...(src.actions && src.actions.length ? src.actions : [undefined]).map(actionRow));
+  $("aeDelete").style.display = x ? "" : "none";
   $("autoEdit").classList.add("show");
+  /* the first box with a device the hub can't find: in view, to pick another */
+  const miss = ["aeTrigs", "aeActs", "aeConds"].map((id) => $(id).querySelectorAll("select")).flatMap((l) => Array.from(l)).find((s) => s.classList.contains("missing"));
+  if (miss) { if (typeof miss.scrollIntoView === "function") miss.scrollIntoView({ block: "center" }); if (miss.focus) miss.focus(); }
 }
 
+$("aeDelete").addEventListener("click", async () => {
+  const x = autoEditing;
+  if (!x || !confirm(`Delete "${x.name || x.id}"?`)) return;
+  try { await api("POST", `/api/hub/automations/${x.id}/delete`); $("autoEdit").classList.remove("show"); autoEditing = null; await loadAutos(); }
+  catch (e) { toast(e.message); }
+});
 async function saveAuto() {
   let def;
   try {
@@ -2447,6 +3046,26 @@ function lineChart(e, pts, since, now, days) {
   return [box, read];
 }
 
+/* a device that didn't answer for a moment: an "Unavailable" row followed within 2 minutes by a real state.
+ * Rows are [t, id, state, kind], oldest first; returns them without the blip (and without the "back to Off"
+ * row when it is the state from before). */
+function foldBlips(rows) {
+  const gap = (s) => s === "unavailable" || s === "unknown";
+  const drop = new Set(), before = {}, open = {};
+  rows.forEach(([t, id, s, k], i) => {
+    if (k === "e" || k === "event") return;
+    if (gap(s)) { (open[id] = open[id] || { t, idx: [] }).idx.push(i); return; }
+    const o = open[id];
+    if (o && t && o.t && t - o.t <= 120) {
+      o.idx.forEach((x) => drop.add(x));
+      if (before[id] === undefined || before[id] === s) drop.add(i);
+    }
+    delete open[id];
+    before[id] = s;
+  });
+  return rows.filter((r, i) => !drop.has(i));
+}
+
 async function showHistory(e) {
   const box = $("edHist");
   box.textContent = "Loading…";
@@ -2475,7 +3094,7 @@ async function showHistory(e) {
       title: `${stateWord(e.entity_id, s)} ${axisTime(a, days)}–${axisTime(b, days)}`, style: `width:${((b - a) * 100 / span).toFixed(2)}%` }))));
     out.push(el("div", { class: "histaxis" }, el("span", { text: axisTime(since, days) }), el("span", { text: "now" })));
   }
-  const last = (j.changes || []).slice(-10).reverse();
+  const last = foldBlips((j.changes || []).map(([t, s, k]) => [t, e.entity_id, s, k])).slice(-10).reverse().map(([t, , s, k]) => [t, s, k]);
   if (last.length) out.push(el("div", { class: "loglist" }, ...last.map(([t, s, k]) => el("div", { class: "row" },
     el("span", { class: "t", text: t ? axisTime(t, days) : "—" }),
     el("span", { text: k === "event" ? s.replace(/_/g, " ") : stateWord(e.entity_id, s) })))));
@@ -2512,13 +3131,16 @@ function renderNotes() {
     el("span", { class: "t", text: n.t ? whenText(n.t) : "" }),
     el("button", { class: "x", text: "✕", title: "Dismiss", onclick: async () => {
       try { setNotes(await api("POST", `/api/notify/${n.id}/dismiss`)); } catch (e) { toast(e.message); } } })));
-  list.replaceChildren(...(items.length ? items : [el("div", { class: "dev", text: "No notifications. Automations can send them with a Notify action." })]));
+  $("notesClear").style.display = items.length ? "" : "none";
+  list.replaceChildren(...(items.length ? items : [emptyState("No notifications. An automation can send you one, here and to your phone.",
+    "+ Notify me when…", () => openAuto(null, { actions: [{ service: "notify.notify", data: { message: "" } }] }))]));
   const p = notes.push || {};
+  $("setPushState").textContent = !p.kind ? "off" : p.error ? "not working" : `on (${p.kind === "ntfy" ? "ntfy" : "web hook"})`;
   const st = $("pushState");
   st.textContent = !p.kind ? "" : p.error ? `Last try failed: ${p.error}` :
     `Sending to ${p.target}${p.last_ok ? ", last sent " + whenText(p.last_ok) : ""}.`;
 }
-$("btnBell").addEventListener("click", async () => {
+$("btnNotes").addEventListener("click", async () => {
   const p = notes.push || {};
   $("pushKind").value = p.kind || "";
   $("pushUrl").value = "";
@@ -2529,6 +3151,12 @@ $("btnBell").addEventListener("click", async () => {
   if (notes.unread) { try { setNotes(await api("POST", "/api/notify/read")); } catch (e) { /* stays unread */ } }
 });
 $("pushKind").addEventListener("change", () => { $("pushUrlWrap").style.display = $("pushKind").value ? "" : "none"; });
+$("btnSetPush").addEventListener("click", () => go("activity/notifications"));
+$("alNotify").addEventListener("click", () => {
+  const a = allEntities().find((x) => x.e.domain === "alarm_control_panel");
+  openAuto(null, { name: "Alarm went off", triggers: [a ? { type: "state", entity_id: a.e.entity_id, to: "triggered" } : undefined],
+    actions: [{ service: "notify.notify", data: { message: "The alarm went off" } }] });
+});
 $("notesClose").addEventListener("click", () => $("notesDlg").classList.remove("show"));
 $("notesClear").addEventListener("click", async () => {
   try { setNotes(await api("POST", "/api/notify/clear")); } catch (e) { toast(e.message); }
@@ -2536,7 +3164,13 @@ $("notesClear").addEventListener("click", async () => {
 $("pushSave").addEventListener("click", async () => {
   const body = { kind: $("pushKind").value };
   if ($("pushUrl").value.trim()) body.url = $("pushUrl").value.trim();
-  try { setNotes(await api("POST", "/api/notify", body)); toast("Saved"); $("pushUrl").value = ""; }
+  try {
+    setNotes(await api("POST", "/api/notify", body)); $("pushUrl").value = "";
+    /* the next step: check it reaches the phone */
+    $("pushTest").classList.toggle("primary", !!body.kind);
+    toast(body.kind ? "Saved. Now press “Send a test” to check it reaches your phone." : "Saved");
+    if (body.kind && $("pushTest").focus) $("pushTest").focus();
+  }
   catch (e) { toast(e.message); }
 });
 $("pushTest").addEventListener("click", async () => {
@@ -2546,27 +3180,36 @@ $("pushTest").addEventListener("click", async () => {
 });
 
 /* logbook: everything, newest first */
-let logOldest = 0;
-async function loadLog(more) {
+let logOldest = 0, logRaw = [];
+const DIAG_ID = /_x_(rssi|status|battery_low)$|_0_49_/;
+async function loadLog(more, depth) {
   let j;
   try { j = await api("GET", `/api/hub/logbook?limit=100${more && logOldest ? "&before=" + logOldest : ""}`); }
   catch (e) { toast(e.message); return; }
+  const got = j.entries || [];
+  logRaw = more ? logRaw.concat(got) : got.slice(); /* newest first; folded as a whole, so a blip across pages folds too */
+  for (const [t] of got) if (t) logOldest = t; /* the next page starts below the oldest, shown or not */
   const list = $("logList");
-  if (!more) { list.replaceChildren(); list.lastDay = null; }
-  for (const [t, id, s, k] of j.entries || []) {
+  list.replaceChildren(); list.lastDay = null;
+  const gap = (s) => s === "unavailable" || s === "unknown";
+  for (const [t, id, s, k] of foldBlips(logRaw.slice().reverse()).reverse()) {
     const ent = entityById(id);
     if (ent && ent.entity_category) continue; /* diagnostics: in the device's settings */
+    if (!ent && (DIAG_ID.test(id) || gap(s))) continue; /* the same, and dropouts, for a device the hub no longer has */
     const day = t ? dayName(t) : "Before the clock was set";
     if (day !== list.lastDay) { list.append(el("div", { class: "day", text: day })); list.lastDay = day; }
-    const what = k === "e" ? s.replace(/_/g, " ") : stateWord(id, s);
+    const w = k === "e" ? s.replace(/_/g, " ") : stateWord(id, s), what = w.charAt(0).toUpperCase() + w.slice(1);
     const row = el("div", { class: "row" }, el("span", { class: "t", text: t ? hhmm(t) : "—" }),
-      el("span", {}, el("b", { text: entityLabel(id) }), " ", what));
-    row.hay = `${entityLabel(id)} ${(ent && ent.area) || ""} ${what}`.toLowerCase();
+      el("span", {}, el("b", { text: autoLabel(id) }), " ", what));
+    row.hay = `${autoLabel(id)} ${(ent && ent.area) || ""} ${what}`.toLowerCase();
     list.append(row);
-    if (t) logOldest = t;
   }
+  /* a page that was mostly blips and diagnostics: fetch on, so there is something to read */
+  const full = got.length >= 100;
+  if (full && (depth || 0) < 4 && Array.from(list.children).filter((r) => r.hay !== undefined).length < 25)
+    return loadLog(true, (depth || 0) + 1);
   if (!list.children.length) list.append(el("div", { class: "dev", text: "Nothing yet." }));
-  $("logMore").disabled = (j.entries || []).length < 100;
+  $("logMore").disabled = !full;
   filterLog();
 }
 /* hide the rows (and the days left empty) that don't have every word of the filter */
@@ -2616,7 +3259,7 @@ function renderGroups() {
       try { await api("POST", `/api/hub/groups/${g.id}/delete`); await loadGroups(); await loadDevices(); }
       catch (e) { toast(e.message); }
     } }))));
-  if (!groups.length) $("groupList").replaceChildren(el("div", { class: "dev", text: "No groups yet." }));
+  if (!groups.length) $("groupList").replaceChildren(emptyState("No groups yet.", "+ New group", () => $("btnNewGroup").click()));
 }
 function groupMembers(type, chosen) {
   const doms = GROUP_MEMBER_DOMAINS[type] || [];
@@ -2691,7 +3334,8 @@ function renderHelpers() {
       try { await api("POST", `/api/hub/helpers/${h.id}/delete`); await loadHelpers(); await loadDevices(); }
       catch (e) { toast(e.message); }
     } }))));
-  if (!helpers.length) $("helperList").replaceChildren(el("div", { class: "dev", text: "No helpers yet." }));
+  $("btnNewHelper").style.display = helpers.length ? "" : "none"; /* empty: the one in the middle */
+  if (!helpers.length) $("helperList").replaceChildren(emptyState("No helpers yet.", "+ New helper", () => $("btnNewHelper").click()));
 }
 function syncHelperForm() {
   const t = $("heType").value;
@@ -2762,7 +3406,7 @@ async function loadSystem() {
   $("sysSummary").replaceChildren(
     sysCell("Firmware", `${s.firmware || "?"}${s.partition ? " · " + s.partition : ""}`),
     sysCell("Up", `${s.uptime_s !== undefined ? upText(s.uptime_s) : "?"}${s.reset_reason ? " · last start: " + s.reset_reason : ""}`),
-    sysCell("WiFi", w.connected ? `${w.ssid || ""} · ${w.rssi} dBm` : "not connected"),
+    sysCell("Wi-Fi", w.connected ? `${w.ssid || ""} · ${w.rssi} dBm` : "not connected"),
     sysCell("Memory (internal)", i.total ? `${kb(i.free)} free of ${kb(i.total)} · lowest ${kb(i.min_free)}` : "?", used(i)),
     sysCell("Memory (PSRAM)", p.total ? `${kb(p.free)} free of ${kb(p.total)}` : "?", used(p)),
     fs ? sysCell("Storage (history, backups)", `${kb(fs.used)} of ${kb(fs.total)}`, fs.used / fs.total) : null,
@@ -2839,7 +3483,7 @@ const TZ_BY_IANA = {
   "Europe/Helsinki": TZ_PRESETS[9][1], "Europe/Athens": TZ_PRESETS[9][1], "Australia/Sydney": TZ_PRESETS[10][1],
   "Australia/Melbourne": TZ_PRESETS[10][1], "UTC": "UTC0" };
 $("tzSel").replaceChildren(...TZ_PRESETS.map(([n, v]) => el("option", { value: v, text: n })), el("option", { value: "custom", text: "Other (type the rule below)" }));
-$("tzSel").addEventListener("change", () => { if ($("tzSel").value !== "custom") $("tzCustom").value = $("tzSel").value; });
+$("tzSel").addEventListener("change", () => { if ($("tzSel").value !== "custom") $("tzCustom").value = $("tzSel").value; $("tzMore").open = $("tzSel").value === "custom"; });
 
 /* POST with a toast; true when it worked */
 async function setPost(path, body, okText) {
@@ -2853,7 +3497,7 @@ function setTab(name) {
   }
   if (name === "Protocols") renderProtocols();
 }
-const SET_TABS = ["General", "Wifi", "Remote", "Mqtt", "Protocols"];
+const SET_TABS = ["General", "Wifi", "Remote", "Mqtt", "Protocols", "Maint"];
 for (const t of SET_TABS) $("tab" + t).addEventListener("click", () => setTab(t));
 
 async function loadSettings() {
@@ -2874,6 +3518,7 @@ function renderSettings() {
     }
     $("tzSel").value = TZ_PRESETS.some((z) => z[1] === tz) ? tz : "custom";
     $("tzCustom").value = tz;
+    $("tzMore").open = $("tzSel").value === "custom";
   }
   if (!setLoaded.loc && s.time) {
     setLoaded.loc = true;
@@ -2920,9 +3565,7 @@ function openSettings(tab) {
   setTab(tab || "General");
   loadSettings();
 }
-$("btnSettings").addEventListener("click", () => { $("menu").classList.remove("show"); openSettings(); });
 $("settingsClose").addEventListener("click", () => $("settingsDlg").classList.remove("show"));
-$("btnSetSystem").addEventListener("click", () => { $("settingsDlg").classList.remove("show"); $("btnSystem").click(); });
 
 $("btnTz").addEventListener("click", async () => {
   let tz = $("tzCustom").value.trim();
@@ -2998,10 +3641,6 @@ $("btnOta").addEventListener("click", async () => {
   } catch (e) { $("otaStatus").textContent = "Failed: " + e.message; }
   finally { $("btnOta").disabled = false; }
 });
-$("btnReboot").addEventListener("click", async () => {
-  if (!confirm("Restart the hub? It is back in about 15 seconds.")) return;
-  setPost("/api/system/reboot", undefined, "Restarting…");
-});
 $("btnWifi").addEventListener("click", () => {
   const ssid = $("wifiSsid").value.trim(), password = $("wifiPass").value;
   if (!ssid) return toast("Type the Wi-Fi network's name");
@@ -3059,7 +3698,7 @@ const PROTOCOLS = [
       return [el("p", { class: "dev", text: "Z-Wave devices talk to the hub through the USB stick: a mesh network of its own, apart from Wi-Fi." }),
         protoRows([["State", c.state || "?"], ["Stick", `${c.version || "?"} (firmware ${c.firmware || "?"})`], ["Network (home ID)", c.home_id || "?"],
           ["Region", c.region_name || "?"], ["Devices", c.nodes || 0]]),
-        el("div", { class: "actions" }, el("button", { text: "Add a Z-Wave device", onclick: () => { $("settingsDlg").classList.remove("show"); $("btnAdd").click(); } }),
+        el("div", { class: "actions" }, el("button", { text: "Add a Z-Wave device", onclick: () => $("btnAdd").click() }),
           el("a", { class: "btn primary", href: "/zwave", text: "Z-Wave settings" })),
         el("p", { class: "dev", text: "Z-Wave settings: the radio region, repairing routes (heal), backing up the stick, removing and re-pairing devices." })];
     } },
@@ -3072,7 +3711,7 @@ const PROTOCOLS = [
       const m = protoData.mesh || {}, lights = m.lights || [];
       return [el("p", { class: "dev", text: "Bluetooth Mesh lights (for example Sengled bulbs), and the Bluetooth part of the device scan. Bluetooth is on only while lights are added or used, to save memory." }),
         protoRows([["Bluetooth Mesh", m.running ? "on" : "off"], ["Lights", lights.length ? lights.map((l) => `${l.name}${l.online === false ? " (not answering)" : ""}`).join(", ") : "none"]]),
-        el("div", { class: "actions" }, el("button", { class: "primary", text: "Add a light", onclick: () => { $("settingsDlg").classList.remove("show"); $("btnAdd").click(); } }))];
+        el("div", { class: "actions" }, el("button", { class: "primary", text: "Add a light", onclick: () => $("btnAdd").click() }))];
     } },
   { id: "wifi", icon: "🔌", name: "Wi-Fi devices", state() {
       const n = ((protoData.kasa || {}).plugs || []).length + ((protoData.plugs || {}).plugs || []).length + ((protoData.cams || {}).cameras || []).length;
@@ -3082,8 +3721,8 @@ const PROTOCOLS = [
       return [el("p", { class: "dev", text: "Devices on your home Wi-Fi that the hub controls directly, with no cloud account: TP-Link Kasa plugs, Tasmota and Shelly switches, and IP cameras." }),
         protoRows([["Kasa plugs", k.length], ["Tasmota and Shelly switches", p.length], ["Cameras", c.length]]),
         el("p", { class: "dev", text: "Tuya / Smart Life plugs need new firmware (Tasmota) first." }),
-        el("div", { class: "actions" }, el("button", { text: "Cameras", onclick: () => { $("settingsDlg").classList.remove("show"); $("btnCams").click(); } }),
-          el("button", { class: "primary", text: "Add a device", onclick: () => { $("settingsDlg").classList.remove("show"); $("btnAdd").click(); } }))];
+        el("div", { class: "actions" }, el("button", { text: "Cameras", onclick: () => go("cameras") }),
+          el("button", { class: "primary", text: "Add a device", onclick: () => $("btnAdd").click() }))];
     } },
   { id: "thread", icon: "🧵", name: "Thread", state: () => ["Not available yet", "off"], page() {
       return [el("p", { text: "Thread is a low-power mesh network used by many Matter devices (sensors, locks, blinds)." }),
@@ -3106,10 +3745,9 @@ function renderProtocols() {
     return card;
   }));
   $("protoPage").replaceChildren(...(open ? [
-    el("div", { class: "actions", style: "justify-content:flex-start" }, el("button", { text: "‹ Protocols", onclick: () => { protoOpen = null; renderProtocols(); } })),
+    el("div", { class: "actions", style: "justify-content:flex-start" }, el("button", { text: "‹ All radios", onclick: () => { protoOpen = null; renderProtocols(); } })),
     el("h4", { text: open.name }), ...open.page()] : []));
 }
-if (location.hash === "#settings") openSettings();
 
 /* ---- alarm ---- */
 
@@ -3243,7 +3881,9 @@ function renderScenes() {
       try { await api("POST", `/api/hub/scenes/${s.id}/delete`); await loadScenes(); await loadDevices(); }
       catch (e) { toast(e.message); }
     } }))));
-  if (!scenes.length) $("sceneList").replaceChildren(el("div", { class: "dev", text: "No scenes yet." }));
+  $("btnNewScene").style.display = scenes.length ? "" : "none";
+  if (!scenes.length) $("sceneList").replaceChildren(emptyState("No scenes yet. Set your lights the way you like them, then save it as a scene.",
+    "+ New scene", () => $("btnNewScene").click()));
 }
 /* an entity's current state as a scene entry */
 function sceneEntryNow(e) {
@@ -3285,6 +3925,7 @@ function sceneRow(x, entry) {
   fill();
   const row = el("div", { class: "chk scrow" }, el("label", {}, on, x.label), holder);
   row.recapture = () => { cur = null; fill(); };
+  row.entity = e; row.tick = (v) => { on.checked = v; };
   row.get = () => {
     if (!on.checked) return null;
     const o = { entity_id: e.entity_id, domain: e.domain, state: st.value.trim() };
@@ -3345,12 +3986,14 @@ function showBlob(img, blob, holder) {
   if (holder.url) URL.revokeObjectURL(holder.url);
   holder.url = u;
 }
-function camPicture(e) {
-  let c = camImgs.get(e.entity_id);
+/* where: "" on Home, "page" on the Cameras page (one picture element each, kept across redraws) */
+function camPicture(e, where) {
+  const key = (where ? where + ":" : "") + e.entity_id;
+  let c = camImgs.get(key);
   if (!c) {
-    c = { img: el("img", { alt: "", title: "Live view" }), url: null, last: 0, busy: false };
+    c = { img: el("img", { alt: `${e.name}: picture`, title: "Live view" }), url: null, last: 0, busy: false };
     c.img.addEventListener("click", () => openLive(c.e));
-    camImgs.set(e.entity_id, c);
+    camImgs.set(key, c);
   }
   c.e = e;
   return c.img;
@@ -3414,17 +4057,23 @@ function camStatus(c) {
   return c.error ? `Offline: ${c.error}` : "Checking…";
 }
 function renderCams() {
-  $("camList").replaceChildren(...cams.map((c) => el("div", { class: "camrow" },
-    el("div", {}, el("b", { text: c.name }), el("div", { class: "dev", text: `${c.host} · ${camStatus(c)}${c.motion ? " · motion on" : ""}` })),
-    el("button", { text: c.motion ? "Motion off" : "Motion", title: "Get the camera's motion events", onclick: () => camMotion(c, !c.motion) }),
-    el("button", { text: "Settings", title: "Picture size and quality, night vision, password…", onclick: () => openCamSet(c) }),
-    el("button", { text: "Edit", onclick: () => openCam(c) }),
-    el("button", { class: "danger", text: "Delete", onclick: async () => {
-      if (!confirm(`Remove the camera "${c.name}"?`)) return;
-      try { await api("POST", `/api/cams/${c.id}/delete`); await loadCams(); await loadDevices(); }
-      catch (e) { toast(e.message); }
-    } }))));
-  if (!cams.length) $("camList").replaceChildren(el("div", { class: "dev", text: "No cameras yet. Add one with its address and login." }));
+  $("camList").replaceChildren(...cams.map((c) => {
+    const d = devices.find((x) => x.id === c.id);
+    const e = d && d.entities.find((x) => x.domain === "camera");
+    const m = camMotionOf(d);
+    /* the picture opens live view; settings and motion below; delete is inside Edit */
+    return el("div", { class: "camcard" },
+      e ? el("div", { class: "pic" }, camPicture(e, "page"), el("button", { class: "livebadge", text: "▶ Live", "aria-label": `Live view of ${c.name}`, onclick: () => openLive(e) })) : null,
+      el("div", { class: "row" }, el("div", { style: "flex:1" }, el("b", { text: c.name }),
+        el("div", { class: c.online ? "dev" : "dev warn", text: `${camStatus(c)}${c.motion ? " · motion on" : ""}${m && m.last_changed && c.motion ? ", last " + ago(m.last_changed) : ""}` }))),
+      el("div", { class: "row" },
+        el("button", { text: "Picture", title: "Picture size and quality, night vision, camera password", onclick: () => openCamSet(c) }),
+        el("button", { text: c.motion ? "Motion off" : "Motion", title: "Get the camera's motion events", onclick: () => camMotion(c, !c.motion) }),
+        el("button", { text: "Name and login", title: "Name, address and login, or delete it", onclick: () => openCam(c) })));
+  }));
+  if (!cams.length) $("camList").replaceChildren(emptyState("No cameras yet. Add one with its address and login, or put a reset camera on your Wi-Fi from here.",
+    "+ Add a camera", () => openCam(null)));
+  setTimeout(refreshCams, 50);
 }
 async function camMotion(c, on) {
   if (on && !confirm(`Have "${c.name}" send its motion events to this hub? The camera can tell only one place, ` +
@@ -3446,8 +4095,15 @@ function openCam(c) {
   $("cePass").value = "";
   $("cePass").setAttribute("placeholder", c && c.has_pass ? "unchanged" : "");
   $("ceResult").textContent = "";
+  $("ceDelete").style.display = c ? "" : "none";
   $("camEdit").classList.add("show");
 }
+$("ceDelete").addEventListener("click", async () => {
+  const c = camEditing;
+  if (!c || !confirm(`Remove the camera "${c.name}"?`)) return;
+  try { await api("POST", `/api/cams/${c.id}/delete`); $("camEdit").classList.remove("show"); camEditing = null; await loadCams(); await loadDevices(); }
+  catch (e) { toast(e.message); }
+});
 function camForm() {
   const b = { name: $("ceName").value.trim(), host: $("ceHost").value.trim(), user: $("ceUser").value.trim() };
   if ($("cePass").value) b.pass = $("cePass").value;
@@ -3602,6 +4258,294 @@ $("csClose").addEventListener("click", () => { clearTimeout(csTimer); $("camSetu
 setTimeout(refreshAddCount, 3000);
 setInterval(refreshAddCount, 10 * 60 * 1000);
 loadDevices().then(poll, (e) => { setLive(false, e.message); setTimeout(() => loadDevices().then(poll), 3000); });
+
+/* ---- pages: a sidebar (bottom bar on a phone), each page one level deep, its parts as tabs ---- */
+const PAGES = [
+  { id: "home", label: "Home" },
+  { id: "cameras", label: "Cameras", tabs: [{ id: "", label: "Cameras", btn: "btnCams", dlg: "camsDlg", close: "camsClose" }] },
+  { id: "automations", label: "Automations", tabs: [
+    { id: "automations", label: "Automations", btn: "btnAutos", dlg: "autosDlg", close: "autosClose" },
+    { id: "scenes", label: "Scenes", btn: "btnScenes", dlg: "scenesDlg", close: "scenesClose" },
+    { id: "helpers", label: "Helpers", btn: "btnHelpers", dlg: "helpersDlg", close: "helpersClose" },
+    { id: "alarm", label: "Alarm", btn: "btnAlarm", dlg: "alarmDlg", close: "alCancel" }] },
+  { id: "activity", label: "Activity", tabs: [
+    { id: "logbook", label: "Logbook", btn: "btnLog", dlg: "logDlg", close: "logClose" },
+    { id: "notifications", label: "Notifications", btn: "btnNotes", dlg: "notesDlg", close: "notesClose" }] },
+  { id: "devices", label: "Devices", tabs: [
+    { id: "", label: "All devices", short: "All", btn: "btnDevs", dlg: "devsDlg", close: "devsClose" },
+    { id: "rooms", label: "Rooms", btn: "btnRooms", dlg: "roomsDlg", close: "roomsClose" },
+    { id: "groups", label: "Groups", btn: "btnGroups", dlg: "groupsDlg", close: "groupsClose" },
+    { id: "network", label: "Find nearby devices", short: "Nearby", btn: "btnScan", dlg: "scanDlg", close: "scClose" }] },
+  { id: "settings", label: "Settings", tabs: [
+    { id: "general", label: "General", set: "General", dlg: "settingsDlg", close: "settingsClose" },
+    { id: "wifi", label: "Wi-Fi", set: "Wifi", dlg: "settingsDlg", close: "settingsClose" },
+    { id: "remote", label: "Remote access", short: "Remote", set: "Remote", dlg: "settingsDlg", close: "settingsClose" },
+    { id: "mqtt", label: "Home Assistant", set: "Mqtt", dlg: "settingsDlg", close: "settingsClose" },
+    { id: "protocols", label: "Z-Wave and radios", short: "Radios", set: "Protocols", dlg: "settingsDlg", close: "settingsClose" },
+    { id: "backup", label: "Backup and updates", short: "Backup", set: "Maint", dlg: "settingsDlg", close: "settingsClose" },
+    { id: "system", label: "System health", short: "System", btn: "btnSystem", dlg: "systemDlg", close: "systemClose" }] },
+];
+const NAV_IDS = { home: "navHome", cameras: "navCameras", automations: "navAutomations", activity: "navActivity", devices: "navDevices", settings: "navSettings" };
+let curPage = null, curTab = null;
+function hashPath() {
+  const h = (typeof location !== "undefined" && location.hash) || "";
+  return h.replace(/^#\/?/, "");
+}
+const MOVED = { "settings/alarm": "automations/alarm" }; /* old links keep working */
+/* the device list's chips have links of their own (batteries used to be a tab) */
+const DEV_ROUTES = { "devices/batteries": "batteries", "devices/hidden": "hidden", "devices/attention": "attention" };
+function showPage(path) {
+  if (/^devices\/?$/.test(path || "")) devView = "";
+  if (DEV_ROUTES[path]) { devView = DEV_ROUTES[path]; path = "devices"; }
+  path = MOVED[path] || path || "";
+  const [pid, tid] = path.split("/");
+  const page = PAGES.find((p) => p.id === pid) || PAGES[0];
+  const tabs = page.tabs || [];
+  const tab = tabs.find((t) => t.id === (tid || "")) || tabs[0] || null;
+  if (curTab && curTab !== tab) {
+    if (tab && tab.dlg === curTab.dlg) { /* another part of the same section: settings' tabs */ }
+    else { $(curTab.dlg).classList.remove("page"); $(curTab.close).click(); }
+  }
+  for (const [p, id] of Object.entries(NAV_IDS)) {
+    $(id).classList.toggle("on", p === page.id);
+    if (p === page.id) $(id).setAttribute("aria-current", "page"); else $(id).removeAttribute("aria-current");
+  }
+  $("homeView").style.display = page.id === "home" ? "" : "none";
+  $("btnAdd").style.display = page.id === "devices" ? "none" : ""; /* the page has its own, next to the list */
+  $("pageHead").style.display = page.id === "home" ? "none" : "";
+  $("pageTitle").textContent = page.label;
+  $("pageTabs").replaceChildren(...(tabs.length > 1 ? tabs.map((t) => el("button", {
+    class: "ptab" + (t === tab ? " on" : ""), ...(t === tab ? { "aria-current": "page" } : {}), title: t.label,
+    onclick: () => go(`${page.id}/${t.id}`) }, ...(t.short ? [el("span", { class: "pl", text: t.label }), el("span", { class: "ps", text: t.short })] : [t.label]))) : []));
+  /* on a phone the tabs scroll sideways: keep the current one in view */
+  const onTab = Array.from($("pageTabs").children).find((b) => b.classList.contains("on"));
+  if (onTab && typeof onTab.scrollIntoView === "function" && $("pageTabs").scrollWidth > $("pageTabs").clientWidth)
+    onTab.scrollIntoView({ inline: "center", block: "nearest" });
+  const prev = curTab;
+  curPage = page; curTab = tab;
+  if (tab && tab !== prev) {
+    $(tab.dlg).classList.add("page");
+    if (tab.set) {
+      if (prev && prev.dlg === tab.dlg) setTab(tab.set);
+      else openSettings(tab.set);
+    } else $(tab.btn).click();
+  } else if (tab && tab.dlg === "devsDlg") renderDevs();
+  document.title = page.id === "home" ? "EspDomo" : `${tab && tabs.length > 1 ? tab.label + " · " : ""}${page.label} · EspDomo`;
+  if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
+}
+function go(path) {
+  path = path || "";
+  if (typeof history !== "undefined" && history.pushState && hashPath() !== path) history.pushState(null, "", "#/" + path);
+  closeSearch();
+  const was = curTab;
+  showPage(path);
+  /* a new page: a screen reader reads its name, and the next Tab starts in it */
+  if (curTab !== was) {
+    const h = curPage && curPage.id !== "home" ? $("pageTitle") : $("main");
+    try { h.focus({ preventScroll: true }); } catch (e) { h.focus(); }
+  }
+}
+for (const [p, id] of Object.entries(NAV_IDS)) {
+  $(id).addEventListener("click", (ev) => { if (ev && ev.preventDefault) ev.preventDefault(); go(p === "home" ? "" : p); });
+}
+$("brandLink").addEventListener("click", (ev) => { if (ev && ev.preventDefault) ev.preventDefault(); go(""); });
+$("btnGear").addEventListener("click", () => go("settings"));
+$("btnBell").addEventListener("click", () => go("activity/notifications"));
+if (typeof window.addEventListener === "function") {
+  window.addEventListener("popstate", () => showPage(hashPath()));
+  window.addEventListener("hashchange", () => showPage(hashPath()));
+}
+
+/* search: devices and rooms on Home, and every page, setting and action by name */
+const GOTO = [
+  ["Add a device", "new plug switch light sensor z-wave pair include", () => $("btnAdd").click()],
+  ["Cameras", "camera video picture snapshot live", "cameras"],
+  ["Add a camera", "camera new address", () => { go("cameras"); openCam(null); }],
+  ["Set up a new Wi-Fi camera", "camera reset wifi new setup", () => { go("cameras"); openCamSetup(); }],
+  ["Camera picture and night vision", "night vision ir infrared quality resolution camera password picture", "cameras"],
+  ["New automation", "create add rule automation", () => { go("automations/automations"); openAuto(null); }],
+  ["New scene", "create add scene", () => { go("automations/scenes"); openScene(null); }],
+  ["New helper", "create add helper toggle timer", () => { go("automations/helpers"); openHelper(null); }],
+  ["New group", "create add group", () => { go("devices/groups"); openGroup(null); }],
+  ["New room", "create add room area", "devices/rooms"],
+  ["Notify me when…", "notification alert push phone message tell", () => openAuto(null, { actions: [{ service: "notify.notify", data: { message: "" } }] })],
+  ["Automations", "rules when then trigger schedule", "automations/automations"],
+  ["Scenes", "scene movie night", "automations/scenes"],
+  ["Helpers", "toggle choice timer mode", "automations/helpers"],
+  ["Logbook", "history log events what happened", "activity/logbook"],
+  ["Notifications", "alerts messages bell", "activity/notifications"],
+  ["Push notifications to my phone", "ntfy webhook phone push", "activity/notifications"],
+  ["All devices", "device list remove delete rename", "devices"],
+  ["Rooms", "areas room order move put", "devices/rooms"],
+  ["Groups", "group all doors lights", "devices/groups"],
+  ["Batteries", "battery low", "devices/batteries"],
+  ["Devices that need attention", "offline not responding problem", "devices/attention"],
+  ["Find nearby devices", "scan network wifi bluetooth find plugs tuya kasa", "devices/network"],
+  ["Hidden devices", "hidden hide unhide show", "devices/hidden"],
+  ["Time zone", "clock time date", "settings/general"],
+  ["Location (sunrise and sunset)", "latitude longitude sun", "settings/general"],
+  ["Web password", "password login security", "settings/general"],
+  ["Wi-Fi network", "wifi wireless ssid network", "settings/wifi"],
+  ["Remote access (Tailscale)", "tailscale vpn away remote", "settings/remote"],
+  ["Home Assistant (MQTT)", "mqtt home assistant broker", "settings/mqtt"],
+  ["Z-Wave and radios", "zwave z-wave protocols radio bluetooth thread mesh", "settings/protocols"],
+  ["Backup and updates", "backup restore download file", "settings/backup"],
+  ["Firmware update", "update firmware ota upgrade", "settings/backup"],
+  ["Restart the hub", "reboot restart", "settings/system"],
+  ["Alarm", "alarm security arm disarm pin siren", "automations/alarm"],
+  ["System health and log", "system memory log tasks crash diagnostics", "settings/system"],
+  ["Z-Wave settings (remove, repair, region)", "zwave z-wave exclude remove unpair heal repair routes region frequency stick backup re-pair replace failed", "/zwave"],
+  ["Remove a Z-Wave device", "exclude unpair delete zwave z-wave", "/zwave"],
+];
+
+/* type words: "lamp" finds lights, "motion" finds motion sensors */
+const DOMAIN_WORDS = { light: "light lamp bulb", switch: "switch plug outlet", binary_sensor: "sensor door window motion leak contact",
+  sensor: "sensor temperature humidity power energy battery", camera: "camera video", lock: "lock door", climate: "thermostat heat cool temperature",
+  cover: "blind shade garage cover", fan: "fan", siren: "siren alarm", device_tracker: "phone person presence home away", scene: "scene",
+  alarm_control_panel: "alarm security", input_boolean: "toggle helper", timer: "timer helper", event: "button remote" };
+const domainWords = (e) => DOMAIN_WORDS[e.domain] || "";
+let searchSel = 0;
+async function openCamSettingsById(id) {
+  let c = cams.find((x) => x.id === id);
+  if (!c) { try { cams = (await api("GET", "/api/cams")).cameras || []; } catch (e) { /* below */ } c = cams.find((x) => x.id === id); }
+  if (c) openCamSet(c); else toast("That camera isn't answering");
+}
+/* every searchable thing: [label, keywords, where it goes, kind, rank] (rank 0: a named thing of yours, 1: a page) */
+function searchPool() {
+  const kindOf = (to) => (typeof to === "function" ? "Action" : /^settings/.test(to) || to[0] === "/" ? "Setting" : "Page");
+  const pool = GOTO.map(([l, k, to]) => [l, k, to, kindOf(to), 1]);
+  for (const d of devices.filter(isRealDevice)) {
+    const parts = d.entities.filter((x) => !x.entity_category);
+    const kw = `${d.area || ""} device ${parts.map((x) => x.name + " " + domainWords(x)).join(" ")}`;
+    const ce = d.id.startsWith("cam_") && d.entities.find((x) => x.domain === "camera");
+    if (ce) {
+      pool.push([`${d.name} · live`, kw, () => openLive(ce), "Camera", 0],
+        [`${d.name} · camera settings`, kw + " picture night vision password", () => openCamSettingsById(d.id), "Camera", 0]);
+    } else pool.push([`${d.name} · settings`, kw, () => openDevice(d), "Device", 0]);
+  }
+  for (const { e } of allEntities().filter((x) => x.e.domain === "scene"))
+    pool.push([`Run scene: ${e.name}`, "scene activate", async () => { await call(e, "scene.turn_on"); toast(`${e.name} on`); }, "Scene", 0]);
+  for (const a of autos) pool.push([`${a.name || a.id} · automation`, "automation rule", () => { go("automations/automations"); openAuto(a); }, "Automation", 0]);
+  return pool;
+}
+function searchMatches() {
+  const norm = (t) => t.toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
+  const words = norm($("search").value || "").split(" ").filter(Boolean);
+  if (!words.length) return [];
+  const q = words.join(" ");
+  /* tiers: the exact name, a name that starts with it, each typed word a whole word, name words that start with it, then keywords
+   * ("heal" finds the Z-Wave tools before "System health") */
+  const tier = ([label, kw]) => {
+    const l = norm(label), lw = " " + l, hay = " " + l + " " + norm(kw), hw = hay + " ";
+    if (l === q) return 0;
+    if (l.startsWith(q)) return 1;
+    if (words.every((w) => hw.includes(" " + w + " "))) return 2;
+    if (words.every((w) => lw.includes(" " + w))) return 3;
+    if (words.every((w) => hay.includes(" " + w))) return 4;
+    return -1;
+  };
+  return searchPool().map((g, i) => [tier(g), g[4], i, g]).filter((x) => x[0] >= 0)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]).map((x) => x[3]).slice(0, 8);
+}
+function closeSearch() {
+  $("searchGo").classList.remove("show");
+  $("search").setAttribute("aria-expanded", "false"); $("search").removeAttribute("aria-activedescendant");
+}
+/* what the list offers: pages, settings and devices by name, and off Home, the devices on Home */
+function searchItems() {
+  const q = ($("search").value || "").trim();
+  const items = searchMatches().map(([label, , to, kind]) => [label, to, kind]);
+  if (curPage && curPage.id !== "home" && q) items.push([`Devices matching “${q}” on Home`, "", "Home"]);
+  return items;
+}
+function pickSearch(to) {
+  if (typeof to === "string" && to[0] === "/") { location.href = to; return; }
+  /* "on Home" keeps what was typed: Home shows the devices that match it */
+  if (to !== "") $("search").value = "";
+  render();
+  if (typeof to === "function") { closeSearch(); to(); } else { go(to); if (to === "") closeSearch(); }
+}
+function renderSearchGo() {
+  const items = searchItems();
+  const box = $("searchGo");
+  if (searchSel >= items.length) searchSel = 0;
+  box.replaceChildren(...items.map(([label, to, kind], i) => {
+    const b = el("div", { class: "sg" + (i === searchSel ? " on" : ""), id: "sg" + i, role: "option", "aria-selected": String(i === searchSel),
+      onclick: () => pickSearch(to) }, el("span", { text: label }), kind ? el("span", { class: "kind", text: kind }) : null);
+    b.addEventListener("pointerenter", () => { if (searchSel !== i) { searchSel = i; renderSearchGo(); } });
+    /* a tap doesn't take the focus from the box (so the list stays until the pick is made) */
+    b.addEventListener("pointerdown", (ev) => { if (ev && ev.preventDefault) ev.preventDefault(); });
+    return b;
+  }));
+  box.classList.toggle("show", items.length > 0);
+  $("search").setAttribute("aria-expanded", String(items.length > 0));
+  if (items.length) $("search").setAttribute("aria-activedescendant", "sg" + searchSel); else $("search").removeAttribute("aria-activedescendant");
+  const on = box.children[searchSel];
+  if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest" });
+}
+$("search").addEventListener("input", () => { searchSel = 0; renderSearchGo(); });
+$("search").addEventListener("keydown", (ev) => {
+  const items = searchItems();
+  if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+    if (!items.length) return;
+    searchSel = (searchSel + (ev.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+    renderSearchGo();
+    if (ev.preventDefault) ev.preventDefault();
+  } else if (ev.key === "Enter" && items.length && $("searchGo").classList.contains("show")) {
+    pickSearch(items[Math.min(searchSel, items.length - 1)][1]);
+  } else if (ev.key === "Escape") {
+    $("search").value = ""; render(); closeSearch(); $("search").blur();
+  }
+});
+$("search").addEventListener("blur", closeSearch);
+$("search").addEventListener("focus", () => {
+  renderSearchGo();
+  /* automations are searchable by name: fetch them once, quietly */
+  if (!autos.length && !searchPool.asked) { searchPool.asked = true; api("GET", "/api/hub/automations").then((j) => { if (!autos.length) autos = j.automations || []; }).catch(() => {}); }
+});
+document.addEventListener("keydown", (ev) => {
+  const t = document.activeElement;
+  const typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT");
+  if ((ev.key === "/" && !typing) || (ev.key === "k" && (ev.ctrlKey || ev.metaKey))) {
+    $("search").focus(); if ($("search").select) $("search").select(); if (ev.preventDefault) ev.preventDefault();
+  }
+  if (ev.key === "Escape" && t !== $("search")) { const top = MODALS.filter(([id]) => $(id).classList.contains("show")).pop(); if (top) $(top[1]).click(); }
+});
+/* editors open over the page: a × in the corner, Escape, or a tap outside closes them (like their Cancel) */
+const MODALS = [["addDlg", "adClose"], ["entityDlg", "edCancel"], ["autoEdit", "aeCancel"], ["sceneEdit", "scCancel"], ["helperEdit", "heCancel"],
+  ["groupEdit", "geCancel"], ["camSetupDlg", "csClose"], ["camEdit", "ceCancel"], ["camSet", "csetCancel"], ["liveDlg", "liveClose"]];
+for (const [id, close] of MODALS) {
+  const ov = $(id), panel = ov.children[0];
+  const x = el("button", { class: "xclose", "aria-label": "Close", title: "Close", text: "×", onclick: () => $(close).click() });
+  if (panel && panel.insertBefore && panel.firstChild) panel.insertBefore(x, panel.firstChild); else if (panel) panel.append(x);
+  let downOut = false;
+  ov.addEventListener("pointerdown", (ev) => { downOut = ev.target === ov; });
+  ov.addEventListener("click", (ev) => { if (downOut && ev.target === ov) $(close).click(); downOut = false; });
+  /* a real dialog: named by its heading, the page behind it out of reach, the focus back where it was after */
+  ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true");
+  const h = panel && panel.querySelector ? panel.querySelector("h3") : null;
+  if (h) { if (!h.id) h.id = id + "Title"; ov.setAttribute("aria-labelledby", h.id); }
+  if (typeof MutationObserver === "undefined") continue;
+  let back = null, was = false;
+  new MutationObserver(() => {
+    const open = ov.classList.contains("show");
+    if (open === was) return;
+    was = open;
+    if (open) {
+      back = document.activeElement;
+      setBehind(true);
+      if (!ov.contains(document.activeElement)) x.focus();
+    } else {
+      if (!MODALS.some(([m]) => $(m).classList.contains("show"))) setBehind(false);
+      if (back && back.isConnected && back.focus) back.focus();
+      back = null;
+    }
+  }).observe(ov, { attributes: true, attributeFilter: ["class"] });
+}
+function setBehind(off) {
+  for (const n of [document.querySelector("header"), document.querySelector(".skip"), $("nav"), $("main")]) if (n) { if (off) n.setAttribute("inert", ""); else n.removeAttribute("inert"); }
+}
+showPage(hashPath());
 </script>
 </body>
 </html>
