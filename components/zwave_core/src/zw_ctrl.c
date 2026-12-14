@@ -1076,6 +1076,59 @@ static void noise_poll(zw_ctrl_t *c, uint32_t now)
     if (ctrl_submit(c, &req) == ZW_OK) c->noise_asked = true;
 }
 
+/* GetRoutingInfo: a 29-byte bitmap of the nodes the asked one has heard directly */
+static void nbrs_done(void *ctx, zw_status_t st, const zw_frame_t *res, const zw_frame_t *cb)
+{
+    (void)cb;
+    zw_ctrl_t *c = ctx;
+    c->nbrs_asked = false;
+    if (st != ZW_OK || !res || res->len < 29) return;
+    zw_node_t *n = zw_ctrl_node(c, c->nbrs_node);
+    if (!n) return;
+    memcpy(n->nbrs, res->payload, 29);
+    n->nbrs_valid = true;
+    n->nbrs_at = unix_now();
+}
+
+#define NBRS_FIRST_MS (2u * 60u * 1000u)  /* after the stick is ready */
+#define NBRS_STEP_MS  (20u * 1000u)       /* between nodes */
+#define NBRS_ROUND_MS (60u * 60u * 1000u) /* between rounds */
+
+static void nbrs_poll(zw_ctrl_t *c, uint32_t now)
+{
+    if (c->state != ZW_CTRL_READY || c->nbrs_asked || c->incl_state != ZW_INCL_IDLE || zw_ctrl_nvm_busy(c)) {
+        if (c->state != ZW_CTRL_READY) c->nbrs_at = 0;
+        return;
+    }
+    if (!ctrl_func_supported(c, FUNC_GET_ROUTING_INFO)) return;
+    if (!c->nbrs_at) { c->nbrs_at = now + NBRS_FIRST_MS; if (!c->nbrs_at) c->nbrs_at = 1; return; }
+    if (!time_reached(now, c->nbrs_at)) return;
+    /* next mesh node (Long Range nodes talk only to the stick, so they have no neighbours) */
+    zw_node_t *n = NULL;
+    while (c->nbrs_idx < c->node_count) {
+        zw_node_t *m = c->nodes[c->nbrs_idx++];
+        if (m && m->info.id <= 232) { n = m; break; }
+    }
+    if (!n) {
+        c->nbrs_idx = 0;
+        c->nbrs_at = now + NBRS_ROUND_MS;
+        if (!c->nbrs_at) c->nbrs_at = 1;
+        return;
+    }
+    c->nbrs_at = now + NBRS_STEP_MS;
+    if (!c->nbrs_at) c->nbrs_at = 1;
+    zw_request_t req;
+    zw_request_init(&req, FUNC_GET_ROUTING_INFO);
+    size_t k = put_node_id(c, req.payload, n->info.id);
+    req.payload[k++] = 0; /* keep bad links and non-repeaters: we want everything it hears */
+    req.payload[k++] = 0; /* no callback */
+    req.len = (uint8_t)k;
+    req.done = nbrs_done;
+    req.ctx = c;
+    c->nbrs_node = n->info.id;
+    if (ctrl_submit(c, &req) == ZW_OK) c->nbrs_asked = true;
+}
+
 void zw_ctrl_poll(zw_ctrl_t *c, uint32_t now)
 {
     c->now = now;
@@ -1100,6 +1153,7 @@ void zw_ctrl_poll(zw_ctrl_t *c, uint32_t now)
     for (int i = 0; i < c->node_count; i++) node_poll(c, c->nodes[i]);
     if (c->state == ZW_CTRL_READY) rules_poll(c);
     noise_poll(c, now);
+    nbrs_poll(c, now);
     for (int i = 0; i < c->node_count; i++) node_kick(c, c->nodes[i]);
     check_recovery(c);
     zw_engine_poll(&c->engine, now);
@@ -1123,6 +1177,8 @@ uint32_t zw_ctrl_next_timeout(zw_ctrl_t *c, uint32_t now)
     if (c->state == ZW_CTRL_READY) {
         uint32_t rt = rules_next_timeout(c);
         if (rt < t) t = rt;
+        if (c->noise_at && !c->noise_asked) MIN_DEADLINE(c->noise_at);
+        if (c->nbrs_at && !c->nbrs_asked) MIN_DEADLINE(c->nbrs_at);
     }
 #undef MIN_DEADLINE
     return t;

@@ -751,6 +751,17 @@ static void handle_host_frame(sim_t *s, const zw_frame_t *f)
         if (reachable) node_handle(s, n, 0, data, dl, 30);
         break;
     }
+    case FUNC_GET_ROUTING_INFO: {
+        /* every node hears the stick; nodes 2 and 3 also hear each other */
+        uint16_t who = 0;
+        get_id(s, p, &who);
+        memset(pl, 0, 29);
+        pl[0] |= 1;
+        if (who == 2) pl[0] |= 1u << 2;
+        if (who == 3) pl[0] |= 1u << 1;
+        push_frame(s, ZW_TYPE_RES, f->func_id, pl, 29, 3);
+        break;
+    }
     case FUNC_GET_BACKGROUND_RSSI:
         pl[0] = (uint8_t)(int8_t)-102; pl[1] = (uint8_t)(int8_t)-99; pl[2] = 127;
         push_frame(s, ZW_TYPE_RES, f->func_id, pl, 3, 3);

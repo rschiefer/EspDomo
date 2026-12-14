@@ -26,6 +26,7 @@
 #include "backup.h"
 #include "cam.h"
 #include "scan.h"
+#include "wifisniff.h"
 #include "kasa.h"
 #include "netplug.h"
 #include "tuya.h"
@@ -632,6 +633,16 @@ static esp_err_t scan_handler(httpd_req_t *req)
     return err;
 }
 
+/* GET /api/wifi/heard: how strongly the hub hears each Wi-Fi device (wifisniff.c) */
+static esp_err_t heard_handler(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    char *out = wifisniff_json();
+    esp_err_t err = json_reply(req, "200 OK", out ? out : "{\"devices\":[]}");
+    free(out);
+    return err;
+}
+
 typedef struct {
     uint8_t *buf;
     uint32_t size;
@@ -1059,6 +1070,7 @@ esp_err_t web_start(void)
         {.uri = "/api/diag*", .method = HTTP_GET, .handler = diag_handler},
         {.uri = "/api/diag*", .method = HTTP_POST, .handler = diag_handler},
         {.uri = "/api/scan", .method = HTTP_GET, .handler = scan_handler},
+        {.uri = "/api/wifi/heard", .method = HTTP_GET, .handler = heard_handler},
         {.uri = "/api/scan", .method = HTTP_POST, .handler = scan_handler},
         {.uri = "/api/*", .method = HTTP_GET, .handler = api_handler},
         {.uri = "/api/*", .method = HTTP_POST, .handler = api_handler},

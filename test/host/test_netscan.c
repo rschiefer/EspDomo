@@ -6,6 +6,7 @@
 #include "cJSON.h"
 #include "netscan.h"
 #include "netscan_oui.h"
+#include "wifiheard.h"
 #include "testing.h"
 
 static uint32_t port_bit(uint16_t port)
@@ -282,4 +283,66 @@ TEST(netscan_add_actions)
     cJSON_Delete(o);
     free(js);
     free(r);
+}
+
+/* the hub's Wi-Fi listening: only frames a device sends to our router count */
+static size_t frame(uint8_t *f, uint8_t fc0, uint8_t fc1, const uint8_t a1[6], const uint8_t a2[6])
+{
+    memset(f, 0, 32);
+    f[0] = fc0, f[1] = fc1;
+    memcpy(f + 4, a1, 6);
+    memcpy(f + 10, a2, 6);
+    return 32;
+}
+
+TEST(wifiheard_window)
+{
+    static const uint8_t AP[6] = {0x10, 1, 2, 3, 4, 5}, HUB[6] = {0x20, 1, 1, 1, 1, 1};
+    static const uint8_t P1[6] = {0x30, 9, 9, 9, 9, 1}, P2[6] = {0x30, 9, 9, 9, 9, 2}, OTHER_AP[6] = {0x40, 0, 0, 0, 0, 1};
+    static const uint8_t BCAST[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    wh_table_t *t = malloc(sizeof(*t));
+    wh_init(t);
+    wh_window_start(t, AP, HUB, 6);
+    uint8_t f[32];
+    CHECK(wh_frame(t, f, frame(f, 0x08, 0x01, AP, P1), -60));  /* data, to-DS */
+    CHECK(wh_frame(t, f, frame(f, 0x88, 0x41, AP, P1), -66));  /* QoS data, protected */
+    CHECK(wh_frame(t, f, frame(f, 0x08, 0x01, AP, P2), -81));
+    CHECK(!wh_frame(t, f, frame(f, 0x08, 0x02, P1, AP), -40)); /* from the router: its signal, not P1's */
+    CHECK(!wh_frame(t, f, frame(f, 0x08, 0x01, OTHER_AP, P1), -50)); /* to someone else's router */
+    CHECK(!wh_frame(t, f, frame(f, 0x40, 0x00, BCAST, P1), -50));    /* probe request (management) */
+    CHECK(!wh_frame(t, f, frame(f, 0x08, 0x01, AP, HUB), -20));      /* our own */
+    CHECK(!wh_frame(t, f, 10, -50));                                 /* too short */
+    wh_window_end(t, 1000);
+    wh_set_ip(t, P2, 0xC0A8014B);
+    cJSON *j = wh_json(t);
+    cJSON *d = cJSON_GetObjectItem(j, "devices");
+    CHECK_EQ(cJSON_GetArraySize(d), 2);
+    cJSON *a = cJSON_GetArrayItem(d, 0), *b = cJSON_GetArrayItem(d, 1);
+    CHECK_STR(cJSON_GetObjectItem(a, "mac")->valuestring, "30:09:09:09:09:01");
+    CHECK_EQ(cJSON_GetObjectItem(a, "rssi")->valueint, -63);
+    CHECK_EQ(cJSON_GetObjectItem(a, "min")->valueint, -66);
+    CHECK_EQ(cJSON_GetObjectItem(a, "frames")->valueint, 2);
+    CHECK_STR(cJSON_GetObjectItem(b, "ip")->valuestring, "192.168.1.75");
+    CHECK_EQ(cJSON_GetObjectItem(j, "channel")->valueint, 6);
+    cJSON_Delete(j);
+
+    /* a later window without P2: P2 keeps its last reading and time */
+    wh_window_start(t, AP, HUB, 6);
+    CHECK(wh_frame(t, f, frame(f, 0x08, 0x01, AP, P1), -70));
+    wh_window_end(t, 1300);
+    CHECK_EQ(t->d[0].rssi, -70);
+    CHECK(t->d[0].at == 1300 && t->d[1].at == 1000);
+
+    /* full table: the one heard longest ago makes room */
+    for (int i = 0; i < WH_MAX; i++) {
+        uint8_t m[6] = {0x50, 0, 0, 0, 0, (uint8_t)i};
+        wh_window_start(t, AP, HUB, 6);
+        wh_frame(t, f, frame(f, 0x08, 0x01, AP, m), -50);
+        wh_window_end(t, 2000 + i);
+    }
+    CHECK_EQ(t->count, WH_MAX);
+    bool p1 = false;
+    for (int i = 0; i < t->count; i++) p1 |= !memcmp(t->d[i].mac, P1, 6);
+    CHECK(!p1);
+    free(t);
 }

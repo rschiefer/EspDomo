@@ -64,6 +64,13 @@ typedef struct {
     char mode;               /* 'h' colour, 't' white (temperature), 0 = brightness only */
     uint8_t fails;           /* replies missed in a row */
     int8_t rssi;             /* dBm of its last message heard by the hub, 0 = none yet */
+    int64_t rssi_at;         /* Unix seconds of it, 0 = none */
+    /* its own "I'm here" Bluetooth broadcasts (mesh proxy adverts for our network), heard
+     * without asking it anything: its Bluetooth address, learnt, and their strength */
+    bool ble_known;
+    uint8_t ble[6];
+    int8_t adv_rssi;         /* dBm, smoothed; 0 = none yet */
+    int64_t adv_at;          /* Unix seconds of the last one */
     /* asked for, not yet sent: -1 = nothing */
     int8_t want_on;
     int32_t want_lightness;
@@ -94,6 +101,10 @@ bool ml_delete(ml_list_t *l, const char *id);
 ml_bulb_t *ml_find(ml_list_t *l, const char *id);
 ml_bulb_t *ml_of(ml_list_t *l, const char *unique_id);
 ml_bulb_t *ml_by_addr(ml_list_t *l, uint16_t addr); /* any of its elements */
+/* A proxy advert for our network heard from Bluetooth address ble. It belongs to the bulb that
+ * has that address; an address no bulb has is learnt by the only bulb without one (if exactly
+ * one lacks it). Returns the bulb or NULL; *learnt says the list needs saving. */
+ml_bulb_t *ml_heard_adv(ml_list_t *l, const uint8_t ble[6], int8_t rssi, int64_t now, bool *learnt);
 const char *ml_rename(ml_list_t *l, const char *id, const char *name);
 
 /* [{"id","name","uuid","addr","elems","feat","cid","pid","configured", and unless stored:

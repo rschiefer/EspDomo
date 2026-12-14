@@ -102,6 +102,40 @@ TEST(meshlight_list)
     cJSON_Delete(j);
 }
 
+/* a bulb's own proxy adverts: its address is learnt when only one bulb could be it */
+TEST(meshlight_adverts)
+{
+    static const uint8_t A1[6] = {1, 2, 3, 4, 5, 6}, A2[6] = {9, 9, 9, 9, 9, 9}, A3[6] = {7, 7, 7, 7, 7, 7};
+    ml_list_t l;
+    ml_list_init(&l);
+    bool learnt;
+    CHECK(ml_heard_adv(&l, A1, -70, 100, &learnt) == NULL); /* no bulbs */
+    ml_add(&l, UUID1, 0x0005, 1, "Lamp");
+    ml_add(&l, UUID2, 0x0009, 1, "Hall");
+    CHECK(ml_heard_adv(&l, A1, -70, 100, &learnt) == NULL); /* two could be it */
+    l.b[1].ble_known = true;
+    memcpy(l.b[1].ble, A2, 6);
+    ml_bulb_t *b = ml_heard_adv(&l, A1, -70, 100, &learnt);
+    CHECK(b == &l.b[0] && learnt && b->adv_rssi == -70);
+    b = ml_heard_adv(&l, A1, -78, 101, &learnt);
+    CHECK(b == &l.b[0] && !learnt);
+    CHECK_EQ(b->adv_rssi, -72); /* smoothed */
+    CHECK(ml_heard_adv(&l, A2, -60, 102, &learnt) == &l.b[1]);
+    CHECK(ml_heard_adv(&l, A3, -60, 102, &learnt) == NULL); /* nobody left to learn it */
+    CHECK(ml_heard_adv(&l, A1, -80, 2000, &learnt)->adv_rssi == -80); /* old reading replaced */
+
+    cJSON *j = ml_list_json(&l, false);
+    CHECK_EQ(cJSON_GetObjectItem(cJSON_GetArrayItem(j, 0), "adv_rssi")->valueint, -80);
+    CHECK(!cJSON_GetObjectItem(cJSON_GetArrayItem(j, 0), "ble")); /* the address stays inside */
+    cJSON_Delete(j);
+    j = ml_list_json(&l, true);
+    ml_list_t m;
+    CHECK(ml_list_load(&m, j));
+    cJSON_Delete(j);
+    CHECK(m.b[0].ble_known && !memcmp(m.b[0].ble, A1, 6));
+    CHECK(!m.b[0].adv_rssi);
+}
+
 TEST(meshlight_services_and_sending)
 {
     ml_list_t l;

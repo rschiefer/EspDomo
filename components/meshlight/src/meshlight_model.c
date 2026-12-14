@@ -156,10 +156,20 @@ cJSON *ml_list_json(const ml_list_t *l, bool stored)
         cJSON_AddNumberToObject(o, "cid", b->cid);
         cJSON_AddNumberToObject(o, "pid", b->pid);
         cJSON_AddBoolToObject(o, "configured", b->configured);
+        if (stored && b->ble_known) {
+            char a[13];
+            hex(b->ble, 6, a);
+            cJSON_AddStringToObject(o, "ble", a);
+        }
         if (!stored) {
             cJSON_AddBoolToObject(o, "online", b->online);
             cJSON_AddStringToObject(o, "state", state_of(b));
             if (b->rssi) cJSON_AddNumberToObject(o, "rssi", b->rssi);
+            if (b->rssi && b->rssi_at) cJSON_AddNumberToObject(o, "rssi_at", (double)b->rssi_at);
+            if (b->adv_rssi) {
+                cJSON_AddNumberToObject(o, "adv_rssi", b->adv_rssi);
+                cJSON_AddNumberToObject(o, "adv_at", (double)b->adv_at);
+            }
         }
         cJSON_AddItemToArray(arr, o);
     }
@@ -199,11 +209,37 @@ bool ml_list_load(ml_list_t *l, const cJSON *arr)
         b->cid = (uint16_t)num(x, "cid", 0);
         b->pid = (uint16_t)num(x, "pid", 0);
         b->configured = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(x, "configured"));
+        const cJSON *ble = cJSON_GetObjectItemCaseSensitive(x, "ble");
+        b->ble_known = cJSON_IsString(ble) && strlen(ble->valuestring) == 12 && unhex(ble->valuestring, b->ble, 6);
         if (k >= n->next_n) n->next_n = k + 1;
     }
     *l = *n;
     free(n);
     return true;
+}
+
+ml_bulb_t *ml_heard_adv(ml_list_t *l, const uint8_t ble[6], int8_t rssi, int64_t now, bool *learnt)
+{
+    *learnt = false;
+    if (!rssi || rssi > 20) return NULL;
+    ml_bulb_t *b = NULL, *lone = NULL;
+    int unknown = 0;
+    for (int i = 0; i < l->count; i++) {
+        ml_bulb_t *x = &l->b[i];
+        if (x->ble_known && !memcmp(x->ble, ble, 6)) { b = x; break; }
+        if (!x->ble_known) { unknown++; lone = x; }
+    }
+    if (!b && unknown == 1) {
+        b = lone;
+        memcpy(b->ble, ble, 6);
+        b->ble_known = true;
+        *learnt = true;
+    }
+    if (!b) return NULL;
+    /* adverts come several times a second and jump around: smooth them (3/4 old, 1/4 new) */
+    b->adv_rssi = b->adv_rssi && now - b->adv_at < 600 ? (int8_t)((3 * b->adv_rssi + rssi - 2) / 4) : rssi;
+    b->adv_at = now;
+    return b;
 }
 
 /* ---- composition data ---- */

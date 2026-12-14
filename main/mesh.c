@@ -20,6 +20,8 @@
 #include "storage.h"
 #include "zw_driver.h"
 
+#include <time.h>
+
 #include "esp_ble_mesh_ble_api.h"
 #include "esp_ble_mesh_common_api.h"
 #include "esp_ble_mesh_config_model_api.h"
@@ -57,6 +59,8 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 static void lock(void) { xSemaphoreTake(s_lock, portMAX_DELAY); }
 static void unlock(void) { xSemaphoreGive(s_lock); }
 static void kick(void) { if (s_task) xTaskNotifyGive(s_task); }
+
+static bool s_save_soon; /* the list changed on the stack's task; mesh_task saves it */
 
 static void save(void)
 {
@@ -187,6 +191,21 @@ static void finish_op(uint16_t addr, uint32_t opcode, bool timeout)
 static void prov_cb(esp_ble_mesh_prov_cb_event_t ev, esp_ble_mesh_prov_cb_param_t *p)
 {
     switch (ev) {
+    case ESP_BLE_MESH_PROXY_CLIENT_RECV_ADV_PKT_EVT: {
+        /* a bulb of ours saying "I'm here" (proxy advert with our network's id): its signal,
+         * heard without asking it anything. At most one per bulb every few seconds (the
+         * controller drops repeats). */
+        const struct ble_mesh_proxy_client_recv_adv_pkt_param *a = &p->proxy_client_recv_adv_pkt;
+        bool learnt;
+        lock();
+        ml_bulb_t *b = ml_heard_adv(&s_list, a->addr, a->rssi, (int64_t)time(NULL), &learnt);
+        if (b && learnt) {
+            ESP_LOGI(TAG, "%s: learnt its Bluetooth address from its adverts", b->id);
+            s_save_soon = true; /* saved on the mesh task, not on the stack's */
+        }
+        unlock();
+        break;
+    }
     case ESP_BLE_MESH_PROVISIONER_PROV_ENABLE_COMP_EVT:
         if (p->provisioner_prov_enable_comp.err_code) ESP_LOGW(TAG, "provisioning enable: %d", p->provisioner_prov_enable_comp.err_code);
         if (s_enabled) xSemaphoreGive(s_enabled);
@@ -304,7 +323,10 @@ static void heard_rssi(uint16_t addr, int8_t rssi)
     if (!rssi) return;
     lock();
     ml_bulb_t *b = ml_by_addr(&s_list, addr);
-    if (b) b->rssi = rssi;
+    if (b) {
+        b->rssi = rssi;
+        b->rssi_at = (int64_t)time(NULL);
+    }
     unlock();
 }
 
@@ -795,6 +817,10 @@ static void mesh_task(void *arg)
             continue;
         }
         lock();
+        if (s_save_soon) {
+            s_save_soon = false;
+            save();
+        }
         bool active = s_op.active, done = s_op.done, late = now_ms() > s_op.deadline;
         if (active && !done && late) s_op.done = s_op.timeout = true;
         unlock();

@@ -432,6 +432,12 @@ static cJSON *node_json(const zw_ctrl_t *c, const zw_node_t *n, bool detail)
         if (n->route_speed && n->route_speed < 5) cJSON_AddStringToObject(r, "speed", SPEED[n->route_speed]);
         cJSON_AddNumberToObject(r, "attempts", n->route_attempts);
     }
+    if (n->nbrs_valid) {
+        cJSON *nb = cJSON_AddArrayToObject(rs, "neighbours");
+        for (int i = 0; i < 232; i++)
+            if (n->nbrs[i / 8] & (1u << (i % 8))) cJSON_AddItemToArray(nb, cJSON_CreateNumber(i + 1));
+        if (n->nbrs_at) cJSON_AddNumberToObject(rs, "neighbours_at", (double)n->nbrs_at);
+    }
     cJSON_AddNumberToObject(o, "queued", n->q_count);
 
     cJSON *vals = cJSON_AddArrayToObject(o, "values");

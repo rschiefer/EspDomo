@@ -618,3 +618,24 @@ char *hubscan_json(void)
     cJSON_Delete(o);
     return s;
 }
+
+bool hubscan_running(void)
+{
+    if (!s_lock || !s_res) return false;
+    LOCK();
+    bool r = s_res->running;
+    UNLOCK();
+    return r;
+}
+
+void hubscan_addresses(void (*cb)(const uint8_t mac[6], uint32_t ip, void *ctx), void *ctx)
+{
+    if (!s_lock || !s_res) return;
+    LOCK();
+    for (int i = 0; i < s_res->n_hosts; i++) {
+        const netscan_host_t *h = &s_res->hosts[i];
+        if (!h->has_mac) continue;
+        cb(h->mac, (uint32_t)h->ip[0] << 24 | (uint32_t)h->ip[1] << 16 | (uint32_t)h->ip[2] << 8 | h->ip[3], ctx);
+    }
+    UNLOCK();
+}

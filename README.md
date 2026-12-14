@@ -820,11 +820,26 @@ its settings. It refreshes every 20 s while open.
   higher: 20 dB or more is strong, 10–20 OK, under 10 weak. From the
   stick's report after each message the hub sends: the route (direct or through which
   devices), speed and attempts. When 1 in 5 messages to a device fail, it's rated a step lower.
-  A battery device appears once it has sent something since the hub started.
+  Readings are kept across restarts (saved a minute after the first, then every 6 hours) and
+  shown dimmed with their age once they're older than 15 minutes. A sleeping device gets a
+  fresh reading each time it wakes up (the hub's "go back to sleep" message is reported too).
+  Every hour the hub also asks the stick which devices each one hears directly (its
+  neighbours, `GetRoutingInfo`, one device every 20 s), shown as "hears …".
 - **Wi-Fi**: Kasa plugs report their signal (−65 dBm or better strong, to −75 OK), and so
-  does the hub's own link to the router.
-- **Bluetooth**: the bulb's last reply as the hub heard it (−75 dBm or better strong, to −88 OK).
-- Cameras and Tuya devices don't report a signal; they're named under the list.
+  does the hub's own link to the router. Cameras report theirs in percent
+  (`/adm/wireless_status.cgi`, every 5 minutes; 60 % or better strong, to 35 OK).
+- **Wi-Fi, as the hub hears it**: devices that don't tell their signal (Tuya, Tasmota / Shelly,
+  cameras that don't support it, Tuya devices not added yet) are measured by listening: every
+  5 minutes the hub's Wi-Fi takes 6 s to note how strongly it hears each device sending to the
+  same router (promiscuous mode, data frames to the router only; nothing is sent and the hub
+  stays connected). That's the hub's view, not the router's. A device is matched by its address
+  (from the last network scan or the hub's ARP table). `GET /api/wifi/heard` lists them.
+  Skipped while a scan runs or a hotspot of the hub's own is up.
+- **Bluetooth**: the bulb's last reply as the hub heard it, or its own "I'm here" broadcasts
+  (mesh proxy adverts for the hub's network, heard without asking it anything), whichever is
+  newer (−75 dBm or better strong, to −88 OK). The bulb's Bluetooth address is learnt from
+  them when only one bulb could be sending.
+- Devices still without a reading are named under the list, with why.
 
 ### Scan (Devices › Nearby)
 
@@ -1018,7 +1033,8 @@ Everything the UI does goes through JSON endpoints:
 GET  /api/status                      controller + system
 GET  /api/nodes                       all nodes with values; radio: {tx_ok, tx_failed, rx,
                                        rssi_dbm, rssi_avg_dbm, rssi_min_dbm, rssi_max_dbm,
-                                       ack_rssi_dbm, noise_dbm, route:{via:[ids], speed, attempts}}
+                                       ack_rssi_dbm, noise_dbm, route:{via:[ids], speed, attempts},
+                                       rx_at, tx_at, restored, neighbours:[ids], neighbours_at}
                                        (status: controller.noise_dbm = background noise per channel)
 GET  /api/nodes/{id}                  details
 POST /api/nodes/{id}/set              {"cc":37,"value":1,"ep":0,"prop":0}

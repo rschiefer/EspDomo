@@ -115,6 +115,31 @@ TEST(api_signal)
     h_deinit(h);
 }
 
+/* neighbours: the stick is asked, one node at a time, which nodes each one hears */
+TEST(api_neighbours)
+{
+    harness_t *h = setup();
+    sim_add_switch(&h->sim, 2);
+    sim_add_switch(&h->sim, 3);
+    CHECK(h_start_ready(h));
+    h_run(h, 30000);
+    int st;
+    cJSON *j = call(h, "GET", "/api/nodes", NULL, &st);
+    CHECK(!cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetArrayItem(j, 0), "radio"), "neighbours"));
+    cJSON_Delete(j);
+    h_run(h, 3 * 60000);
+    j = call(h, "GET", "/api/nodes", NULL, &st);
+    cJSON *nb2 = cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetArrayItem(j, 0), "radio"), "neighbours");
+    cJSON *nb3 = cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetArrayItem(j, 1), "radio"), "neighbours");
+    CHECK(cJSON_IsArray(nb2) && cJSON_GetArraySize(nb2) == 2);
+    CHECK_EQ(cJSON_GetArrayItem(nb2, 0)->valueint, 1);
+    CHECK_EQ(cJSON_GetArrayItem(nb2, 1)->valueint, 3);
+    CHECK(cJSON_IsArray(nb3) && cJSON_GetArraySize(nb3) == 2);
+    CHECK_EQ(cJSON_GetArrayItem(nb3, 1)->valueint, 2);
+    cJSON_Delete(j);
+    h_deinit(h);
+}
+
 TEST(api_node_detail_and_set)
 {
     harness_t *h = setup();

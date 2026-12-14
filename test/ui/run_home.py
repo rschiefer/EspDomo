@@ -1435,6 +1435,27 @@ def main():
     ctx.eval('__api["/api/mesh"] = window.__meshOff; loadSignal()')
     settle()
     check("is it switched on?" in ctx.eval('document.getElementById("sigNone").textContent'), "a bulb that doesn't answer says so")
+    # what the hub learns without asking: Z-Wave neighbours, the bulb's own broadcasts, Wi-Fi listening
+    ctx.eval('''(() => {
+      const now = Math.floor(Date.now() / 1000), ns = __api["/api/nodes"];
+      ns[0].radio = Object.assign({}, ns[0].radio, {neighbours: [1, ns[1].id]});
+      __api["/api/mesh"] = {running: true, found: [], lights: [{id: "mesh_1", name: "Bulb", online: false, rssi: -80, rssi_at: now - 3600,
+                                                                 adv_rssi: -66, adv_at: now}]};
+      __api["/api/cams"].cameras[1].mac = "AA:BB:CC:00:00:02";
+      __api["/api/wifi/heard"] = {channel: 6, windows: 3, last_window: now, devices: [
+        {mac: "aa:bb:cc:00:00:02", rssi: -77, min: -80, max: -75, frames: 4, at: now},
+        {mac: "aa:bb:cc:00:00:09", ip: "192.168.1.75", rssi: -84, min: -84, max: -84, frames: 1, at: now}]};
+      __api["/api/tuya"] = {devices: [], heard: [{dev_id: "abc", ip: "192.168.1.75", product: "p", version: "3.3", heard_s: 4}]};
+      loadSignal();
+    })()''')
+    settle()
+    rows = json.loads(ctx.eval('JSON.stringify(Array.from(document.getElementById("sigList").children).map((r) => r.textContent))'))
+    check(any(weakname in r and "hears the hub, " in r for r in rows), f"a Z-Wave device's neighbours ({[r[:90] for r in rows][:2]})")
+    check(any("bulb" in r.lower() and "from its own broadcasts" in r and "-66" in r for r in rows), f"the bulb's own broadcasts, newer than its last reply ({[r for r in rows if "Bulb" in r or "bulb" in r]})")
+    check(any("Garage cam" in r and "heard by the hub, not the router" in r and "-80 to -75 dBm" in r for r in rows),
+          "a camera that doesn't report its signal, as the hub hears it")
+    check(any("Tuya (.75)" in r and "not added to the hub" in r and "192.168.1.75" in r and "Weak" in r for r in rows), "a Tuya device not added yet, heard")
+    check("Garage cam" not in ctx.eval('document.getElementById("sigNone").textContent'), "a heard device isn't in the no-reading list")
     check(posts() == [], "the signal page changes nothing")
     check(errors() == [], "no errors on the signal page")
     sys.exit(1 if failures else 0)

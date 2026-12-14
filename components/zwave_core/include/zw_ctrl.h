@@ -203,6 +203,11 @@ struct zw_node {
     bool radio_restored;           /* readings loaded from flash, none new since the restart */
     bool radio_dirty, radio_saved; /* to persist; saved at least once since start */
     uint32_t radio_save_at;
+    /* which nodes this one can hear directly, as the stick last learned (GetRoutingInfo);
+     * bit n-1 = node n, node 1 = the hub's stick */
+    bool nbrs_valid;
+    uint8_t nbrs[29];
+    int64_t nbrs_at;
     uint8_t interview_stage;
     uint8_t interview_index;
     uint8_t interview_attempts;
@@ -390,6 +395,12 @@ struct zw_ctrl {
     uint8_t noise_channels;
     uint32_t noise_at;
     bool noise_asked;
+
+    /* neighbour lists: one node asked at a time, the whole round every hour */
+    uint32_t nbrs_at;
+    uint8_t nbrs_idx;
+    uint16_t nbrs_node;
+    bool nbrs_asked;
 
     /* controller NVM backup */
     struct {

@@ -3459,8 +3459,8 @@ const SIG_WORSE = { good: "fair", fair: "weak", weak: "weak" };
 /* every device with a reading: {id, name, radio, dbm, margin, pos, level, sub, tip, via, dev} */
 async function loadSignal() {
   const get = (path) => api("GET", path).catch(() => null);
-  const [nodes, status, kasa, mesh, cams] = await Promise.all([get("/api/nodes"), get("/api/status"), get("/api/kasa"),
-    get("/api/mesh"), get("/api/cams")]);
+  const [nodes, status, kasa, mesh, cams, heard, tuya, plugs] = await Promise.all([get("/api/nodes"), get("/api/status"),
+    get("/api/kasa"), get("/api/mesh"), get("/api/cams"), get("/api/wifi/heard"), get("/api/tuya"), get("/api/plugs")]);
   const rows = [], why = {};
   const nowS = Date.now() / 1000;
   const devById = (id) => devices.find((d) => d.id === id);
@@ -3469,10 +3469,29 @@ async function loadSignal() {
   const noise = (ct.noise_dbm || []).slice(0, 3).filter((x) => typeof x === "number");
   const hubNoise = noise.length ? Math.round(noise.reduce((a, b) => a + b, 0) / noise.length) : null;
   const zname = (id) => { const d = home && devById(`zwave_${home}_${id}`); return d ? d.name : `Z-Wave device ${id}`; };
+  /* Wi-Fi devices as the hub's own listening hears them: by address */
+  const hd = (heard && heard.devices) || [];
+  const heardOf = (ip, mac) => hd.find((h) => (ip && h.ip === ip) || (mac && h.mac === String(mac).toLowerCase())) || null;
+  const heardRow = (id, name, h, dev, extra) => {
+    const t = SIG_RADIO.wifi, old = nowS - h.at > 15 * 60;
+    const notes = ["heard by the hub, not the router"];
+    if (h.min < h.max) notes.push(`${h.min} to ${h.max} dBm`);
+    if (extra) notes.push(extra);
+    if (old) notes.unshift(`as of ${ago(h.at)}`);
+    rows.push({ id, name, radio: "wifi", dbm: h.rssi, pos: sigPos(h.rssi, t), level: sigLevel(h.rssi, t), sub: notes.join(" · "),
+      via: [], dev, old, heard: true });
+  };
+  const listenNote = heard && heard.windows ? "" : "the hub listens to Wi-Fi every 5 minutes";
   for (const n of Array.isArray(nodes) ? nodes : []) {
     const id = home ? `zwave_${home}_${n.id}` : null, r = n.radio || {}, dev = id && devById(id);
     const dbm = r.rssi_avg_dbm ?? r.rssi_dbm ?? r.ack_rssi_dbm;
-    if (typeof dbm !== "number") { if (id) why[id] = "hasn't sent anything since the hub started"; continue; }
+    /* who it can hear directly, as the stick last learnt (1 = the hub's stick) */
+    const nb = (r.neighbours || []).filter((x) => x !== n.id);
+    const hears = nb.length ? `hears ${nb.map((x) => (x === 1 ? "the hub" : zname(x))).join(", ")}` : "";
+    if (typeof dbm !== "number") {
+      if (id) why[id] = "hasn't sent anything since the hub started" + (hears ? `; ${hears}` : r.neighbours ? "; hears no one directly" : "");
+      continue;
+    }
     const at = Math.max(r.rx_at || 0, r.tx_at || 0);
     const nf = typeof r.noise_dbm === "number" ? r.noise_dbm : hubNoise;
     /* room to spare: above the noise, and above the weakest the stick hears at all (about -100 dBm) */
@@ -3487,6 +3506,7 @@ async function loadSignal() {
     if (margin !== null) notes.push(`${margin} dB to spare`);
     if (r.route && r.route.speed) notes.push(r.route.speed === "long range" ? "Long Range" : `${r.route.speed}bit/s`);
     if (typeof r.rssi_min_dbm === "number" && r.rssi_min_dbm < r.rssi_max_dbm) notes.push(`${r.rssi_min_dbm} to ${r.rssi_max_dbm} dBm`);
+    if (hears) notes.push(hears);
     if (sent >= 3 && lost / sent >= 0.2) { level = SIG_WORSE[level]; notes.push(`${lost} of ${sent} messages to it failed`); }
     /* kept from before a restart, or simply not heard for a while: say how old */
     const old = r.restored || (at && nowS - at > 15 * 60);
@@ -3495,25 +3515,55 @@ async function loadSignal() {
       dbm: Math.round(dbm), pos: sigPos(v, t), level, sub: notes.join(" · "), via, dev, old });
   }
   for (const k of (kasa && kasa.plugs) || []) {
-    if (typeof k.rssi !== "number") { why[k.id] = k.online ? "no reading yet" : "not answering"; continue; }
+    if (typeof k.rssi !== "number") {
+      const h = heardOf(k.host, k.mac), dev = devById(k.id);
+      if (h) heardRow(k.id, dev ? dev.name : (k.name || k.alias || k.id), h, dev, "Wi-Fi plug");
+      else why[k.id] = k.online ? "no reading yet" : "not answering";
+      continue;
+    }
     const dev = devById(k.id), t = SIG_RADIO.wifi;
     rows.push({ id: k.id, name: dev ? dev.name : (k.name || k.alias || k.id), radio: "wifi", dbm: k.rssi, pos: sigPos(k.rssi, t),
       level: sigLevel(k.rssi, t), sub: "Wi-Fi plug", via: [], dev });
   }
   for (const b of (mesh && mesh.lights) || []) {
-    if (typeof b.rssi !== "number") { why[b.id] = b.online ? "no reply heard yet" : "not answering: is it switched on?"; continue; }
-    const dev = devById(b.id), t = SIG_RADIO.ble;
-    rows.push({ id: b.id, name: dev ? dev.name : (b.name || b.id), radio: "ble", dbm: b.rssi, pos: sigPos(b.rssi, t),
-      level: sigLevel(b.rssi, t), sub: "Bluetooth, as of its last reply", via: [], dev });
+    /* its last reply, or its own "I'm here" broadcasts: whichever is newer */
+    const adv = typeof b.adv_rssi === "number" && (typeof b.rssi !== "number" || (b.adv_at || 0) >= (b.rssi_at || 0));
+    const dbm = adv ? b.adv_rssi : b.rssi, at = adv ? b.adv_at : b.rssi_at;
+    if (typeof dbm !== "number") { why[b.id] = b.online ? "no reply heard yet" : "not answering: is it switched on?"; continue; }
+    const dev = devById(b.id), t = SIG_RADIO.ble, old = at && nowS - at > 15 * 60;
+    const notes = [adv ? "from its own broadcasts" : "as of its last reply"];
+    if (old) notes.unshift(`as of ${ago(at)}`);
+    rows.push({ id: b.id, name: dev ? dev.name : (b.name || b.id), radio: "ble", dbm, pos: sigPos(dbm, t),
+      level: sigLevel(dbm, t), sub: notes.join(" · "), via: [], dev, old });
   }
   for (const c of (cams && cams.cameras) || []) {
     if (!(c.signal > 0)) {
-      why[c.id] = c.signal_unsupported ? "doesn't report its signal" : !c.online ? "not answering" : "asked every 5 minutes";
+      const h = heardOf(c.host, c.mac), dev = devById(c.id);
+      if (h) heardRow(c.id, dev ? dev.name : (c.name || c.id), h, dev, "camera");
+      else why[c.id] = c.signal_unsupported ? "doesn't report its signal" : !c.online ? "not answering" : "asked every 5 minutes";
       continue;
     }
     const dev = devById(c.id), t = SIG_RADIO.wifipct;
     rows.push({ id: c.id, name: dev ? dev.name : (c.name || c.id), radio: "wifi", dbm: c.signal, unit: "%", pos: sigPos(c.signal, t),
       level: sigLevel(c.signal, t), sub: `its own report of its link to the router${c.channel ? ", channel " + c.channel : ""}`, via: [], dev });
+  }
+  /* Tasmota / Shelly and Tuya devices don't tell their signal: the hub's listening may hear them */
+  for (const x of (plugs && plugs.plugs) || []) {
+    const h = heardOf(x.host, x.mac), dev = devById(x.id);
+    if (h) heardRow(x.id, dev ? dev.name : (x.name || x.id), h, dev, "Wi-Fi plug");
+    else why[x.id] = listenNote || "not heard by the hub's Wi-Fi listening yet";
+  }
+  const tuyaIps = new Set();
+  for (const x of (tuya && tuya.devices) || []) {
+    const h = x.ip && heardOf(x.ip), dev = devById(x.id);
+    if (x.ip) tuyaIps.add(x.ip);
+    if (h) heardRow(x.id, dev ? dev.name : (x.name || x.id), h, dev, "Tuya device");
+    else why[x.id] = listenNote || "not heard by the hub's Wi-Fi listening yet";
+  }
+  /* Tuya devices on the network that aren't added yet (their broadcasts give their address) */
+  for (const x of (tuya && tuya.heard) || []) {
+    const h = x.ip && !tuyaIps.has(x.ip) && heardOf(x.ip);
+    if (h) heardRow(`tuya_heard_${x.dev_id}`, `Tuya (${x.ip.slice(x.ip.lastIndexOf("."))})`, h, null, `not added to the hub · ${x.ip}`);
   }
   const sys = (status && status.system) || {};
   if (sys.wifi && typeof sys.wifi.rssi === "number") {
@@ -3591,6 +3641,7 @@ function signalMap(rows, count, host) {
   /* a label only where it has room: the rest show their name on hover and in the list */
   const fits = (b) => b.x0 >= 0 && b.x1 <= W && !boxes.some((o) => b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0);
   boxes.push({ x0: cx - 30, x1: cx + 30, y0: cy - 30, y1: cy + 30 }); /* the hub */
+  for (const p of at.values()) boxes.push({ x0: p.x - 10, x1: p.x + 10, y0: p.y - 10, y1: p.y + 10 }); /* every mark */
   for (const [r, p] of [...at].sort((a, b) => a[0].pos - b[0].pos)) { /* weakest first: they get the labels */
     /* through its repeater when that one is on the map too */
     const hop = r.via.length && byNode.get(r.via[r.via.length - 1].id);
@@ -3612,7 +3663,7 @@ function signalMap(rows, count, host) {
     const right = Math.cos(p.ang) >= -0.01, dx = right ? 14 : -14, anchor = right ? "start" : "end";
     const name = r.name.length > cut ? r.name.slice(0, cut - 1) + "…" : r.name;
     marks.push(shape);
-    const w = Math.max(name.length, 8) * (narrow ? 7.2 : 6.6), x0 = right ? p.x + dx : p.x + dx - w;
+    const w = Math.max(name.length, 8) * (narrow ? 7.6 : 7.4), x0 = right ? p.x + dx : p.x + dx - w;
     const box = { x0, x1: x0 + w, y0: p.y - 13, y1: p.y + 17 };
     if (fits(box)) {
       boxes.push(box);
