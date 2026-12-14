@@ -1393,6 +1393,37 @@ def main():
     bs = ctx.eval('__find(document.getElementById("scResults"), (e) => e.tagName === "BUTTON").map((b) => b.textContent + ":" + b.className).join("|")')
     check("Add:primary" in bs and "Track" not in bs, f"Nearby: Add on a Tuya row, no Track ({bs})")
     check(errors() == [], "no errors in round 5")
+
+    # signal strength: a map and a list, weakest first, with what to try
+    posts()
+    ctx.eval('''(() => {
+      const ns = __api["/api/nodes"];
+      ns[0].radio = Object.assign({}, ns[0].radio, {rssi_avg_dbm: -98, rssi_dbm: -97, rssi_min_dbm: -99, rssi_max_dbm: -95,
+                                                    noise_dbm: -101, route: {via: [ns[1].id], speed: "40k", attempts: 2}});
+      ns[1].radio = Object.assign({}, ns[1].radio, {rssi_avg_dbm: -70, noise_dbm: -101, route: {via: [], speed: "100k", attempts: 1}});
+      __api["/api/kasa"] = {plugs: [{id: "kasa_1", name: "", alias: "Lamp", host: "h", online: true, rssi: -72}]};
+      __api["/api/mesh"] = {running: true, lights: [{id: "mesh_1", name: "Bulb", online: true, rssi: -60}], found: []};
+    })()''')
+    ctx.eval('go("devices/signal")')
+    settle()
+    check(ctx.eval('document.getElementById("signalDlg").classList.contains("show")'), "Devices › Signal strength opens")
+    rows = json.loads(ctx.eval('JSON.stringify(Array.from(document.getElementById("sigList").children).map((r) => r.textContent))'))
+    weakname = ctx.eval('(() => { const n = __api["/api/nodes"][0]; const d = devices.find((x) => x.id === `zwave_1a2b3c4d_${n.id}`); return d ? d.name : n.name; })()')
+    check(rows and weakname in rows[0] and "Weak" in rows[0] and "plugged-in Z-Wave device" in rows[0],
+          f"the weakest first, with what to try ({rows[0][:120] if rows else rows})")
+    check("reaches the hub through" in rows[0] and "2 dB to spare" in rows[0] and "40kbit/s" in rows[0], "route and noise margin shown")
+    check(any("Lamp" in r and "Wi-Fi" in r and "OK" in r for r in rows), f"a Wi-Fi plug with its signal ({[r[:40] for r in rows]})")
+    check(any("Bluetooth ·" in r and "Strong" in r for r in rows), "a Bluetooth bulb with its signal")
+    check(any("This hub" in r for r in rows[-1:]), "the hub's own Wi-Fi last")
+    links = json.loads(ctx.eval('JSON.stringify(__find(document.getElementById("sigMap"), (e) => e.tagName === "PATH" && (e.attrs.class || "").includes("link")).map((e) => e.attrs.class))'))
+    check(len(links) == len(rows) - 1 and any("weak" in c for c in links), f"a line per device on the map, weak ones marked ({links})")
+    check("No reading from:" in ctx.eval('document.getElementById("sigNone").textContent'), "devices without a reading are named")
+    ctx.eval('document.getElementById("sigList").children[0].click()')
+    settle()
+    check(ctx.eval('document.getElementById("entityDlg").classList.contains("show")'), "tapping a device opens its settings")
+    ctx.eval('document.getElementById("edCancel").click()')
+    check(posts() == [], "the signal page changes nothing")
+    check(errors() == [], "no errors on the signal page")
     sys.exit(1 if failures else 0)
 
 

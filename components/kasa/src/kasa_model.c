@@ -124,6 +124,7 @@ cJSON *kasa_list_json(const kasa_list_t *l, bool stored)
             add_opt(o, "mac", k->mac);
             if (k->checked && k->online) cJSON_AddBoolToObject(o, "on", k->on);
             cJSON_AddBoolToObject(o, "energy", k->emeter);
+            if (k->rssi) cJSON_AddNumberToObject(o, "rssi", k->rssi);
             add_opt(o, "error", k->error);
         }
         cJSON_AddItemToArray(arr, o);
@@ -259,6 +260,8 @@ int kasa_set_reply(kasa_t *k, const char *json)
     bool em = feat && strstr(feat, "ENE");
     if (em != k->emeter) ch |= KASA_CHANGED_DEVICE;
     k->emeter = em;
+    const cJSON *rs = cJSON_GetObjectItemCaseSensitive(s, "rssi");
+    k->rssi = cJSON_IsNumber(rs) && rs->valueint < 0 && rs->valueint > -128 ? (int8_t)rs->valueint : 0;
     const cJSON *rt = path2(o, "emeter", "get_realtime");
     if (cJSON_IsObject(rt)) {
         double p, e;

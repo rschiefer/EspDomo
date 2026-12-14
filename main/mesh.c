@@ -298,6 +298,16 @@ static void cfg_cb(esp_ble_mesh_cfg_client_cb_event_t ev, esp_ble_mesh_cfg_clien
     unlock();
 }
 
+/* the signal of a message heard from a bulb (a reply or its own report) */
+static void heard_rssi(uint16_t addr, int8_t rssi)
+{
+    if (!rssi) return;
+    lock();
+    ml_bulb_t *b = ml_by_addr(&s_list, addr);
+    if (b) b->rssi = rssi;
+    unlock();
+}
+
 static void got(uint16_t addr, bool (*apply)(ml_bulb_t *, void *), void *arg)
 {
     char id[16] = "";
@@ -331,6 +341,7 @@ static void gen_cb(esp_ble_mesh_generic_client_cb_event_t ev, esp_ble_mesh_gener
     uint32_t op = p->params->opcode;
     uint16_t addr = p->params->ctx.addr;
     bool timeout = ev == ESP_BLE_MESH_GENERIC_CLIENT_TIMEOUT_EVT || p->error_code;
+    if (!timeout) heard_rssi(addr, p->params->ctx.recv_rssi);
     if (!timeout && (op == ESP_BLE_MESH_MODEL_OP_GEN_ONOFF_GET || op == ESP_BLE_MESH_MODEL_OP_GEN_ONOFF_SET ||
                      op == ESP_BLE_MESH_MODEL_OP_GEN_ONOFF_STATUS))
         got(addr, apply_onoff, &p->status_cb.onoff_status);
@@ -345,6 +356,7 @@ static void light_cb(esp_ble_mesh_light_client_cb_event_t ev, esp_ble_mesh_light
     uint32_t op = p->params->opcode;
     uint16_t addr = p->params->ctx.addr;
     bool timeout = ev == ESP_BLE_MESH_LIGHT_CLIENT_TIMEOUT_EVT || p->error_code;
+    if (!timeout) heard_rssi(addr, p->params->ctx.recv_rssi);
     if (!timeout) {
         if (op == ESP_BLE_MESH_MODEL_OP_LIGHT_LIGHTNESS_GET || op == ESP_BLE_MESH_MODEL_OP_LIGHT_LIGHTNESS_SET ||
             op == ESP_BLE_MESH_MODEL_OP_LIGHT_LIGHTNESS_STATUS)

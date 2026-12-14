@@ -84,6 +84,37 @@ TEST(api_status_and_nodes)
     h_deinit(h);
 }
 
+/* signal: the stick's transmit report (route, ACK RSSI, noise) and its background noise */
+TEST(api_signal)
+{
+    harness_t *h = setup();
+    sim_add_switch(&h->sim, 2);
+    sim_add_switch(&h->sim, 4);
+    CHECK(h_start_ready(h));
+    h_run(h, 8000);
+    int st;
+    cJSON *j = call(h, "GET", "/api/status", NULL, &st);
+    cJSON *nz = cJSON_GetObjectItem(cJSON_GetObjectItem(j, "controller"), "noise_dbm");
+    CHECK(cJSON_IsArray(nz) && cJSON_GetArraySize(nz) == 3);
+    CHECK_EQ(cJSON_GetArrayItem(nz, 0)->valueint, -102);
+    CHECK(cJSON_IsNull(cJSON_GetArrayItem(nz, 2)));
+    cJSON_Delete(j);
+
+    j = call(h, "GET", "/api/nodes", NULL, &st);
+    CHECK_EQ(st, 200);
+    cJSON *r2 = cJSON_GetObjectItem(cJSON_GetArrayItem(j, 0), "radio");
+    CHECK_EQ(cJSON_GetObjectItem(r2, "ack_rssi_dbm")->valueint, -71);
+    CHECK_EQ(cJSON_GetObjectItem(r2, "noise_dbm")->valueint, -101);
+    cJSON *rt = cJSON_GetObjectItem(r2, "route");
+    CHECK_EQ(cJSON_GetArraySize(cJSON_GetObjectItem(rt, "via")), 0);
+    CHECK_STR(cJSON_GetObjectItem(rt, "speed")->valuestring, "100k");
+    cJSON *rt4 = cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetArrayItem(j, 1), "radio"), "route");
+    CHECK_EQ(cJSON_GetArraySize(cJSON_GetObjectItem(rt4, "via")), 1);
+    CHECK_EQ(cJSON_GetArrayItem(cJSON_GetObjectItem(rt4, "via"), 0)->valueint, 3);
+    cJSON_Delete(j);
+    h_deinit(h);
+}
+
 TEST(api_node_detail_and_set)
 {
     harness_t *h = setup();

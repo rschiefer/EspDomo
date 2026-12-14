@@ -307,7 +307,7 @@ and motion sensors as Open / Closed, Detected / Clear. It follows changes live.
 
 The pages: **Home**, **Cameras** (pictures, live view, settings), **Automations**
 (automations, scenes, helpers, the alarm), **Activity** (logbook,
-notifications), **Devices** (all devices, rooms, groups, find nearby) and **Settings**.
+notifications), **Devices** (all devices, rooms, groups, signal strength, find nearby) and **Settings**.
 
 **Devices** lists every device. Tap one for its settings (name, room, Remove); pick its room
 right in the list. Chips show only the ones that need attention, battery devices (lowest
@@ -800,6 +800,26 @@ POST /api/mesh/{id}            {"name"} renames
 POST /api/mesh/{id}/delete     resets the bulb and forgets it
 ```
 
+### Signal strength (Devices › Signal)
+
+How well the hub hears each device, to find the ones with a weak link. A map puts the hub
+in the middle and each device as far out as its signal is weak (rings: Strong, OK, Weak);
+a Z-Wave device that reaches the hub through another one is drawn through it. Below it, a
+list puts the weakest first, each with a bar, its reading and what to try. Tap a device for
+its settings. It refreshes every 20 s while open.
+
+- **Z-Wave**: the signal of its messages (a running average, with the lowest and highest
+  since the hub started), judged by the room it has to spare above the background noise the stick measures (asked
+  every 5 minutes) or above about −100 dBm, the weakest the stick hears at all, whichever is
+  higher: 20 dB or more is strong, 10–20 OK, under 10 weak. From the
+  stick's report after each message the hub sends: the route (direct or through which
+  devices), speed and attempts. When 1 in 5 messages to a device fail, it's rated a step lower.
+  A battery device appears once it has sent something since the hub started.
+- **Wi-Fi**: Kasa plugs report their signal (−65 dBm or better strong, to −75 OK), and so
+  does the hub's own link to the router.
+- **Bluetooth**: the bulb's last reply as the hub heard it (−75 dBm or better strong, to −88 OK).
+- Cameras and Tuya devices don't report a signal; they're named under the list.
+
 ### Scan (Devices › Nearby)
 
 Finds what is around the hub and guesses what each thing is and how it talks:
@@ -985,7 +1005,10 @@ Everything the UI does goes through JSON endpoints:
 
 ```
 GET  /api/status                      controller + system
-GET  /api/nodes                       all nodes with values
+GET  /api/nodes                       all nodes with values; radio: {tx_ok, tx_failed, rx,
+                                       rssi_dbm, rssi_avg_dbm, rssi_min_dbm, rssi_max_dbm,
+                                       ack_rssi_dbm, noise_dbm, route:{via:[ids], speed, attempts}}
+                                       (status: controller.noise_dbm = background noise per channel)
 GET  /api/nodes/{id}                  details
 POST /api/nodes/{id}/set              {"cc":37,"value":1,"ep":0,"prop":0}
 POST /api/nodes/{id}/refresh|interview|ping|remove-failed|heal|identify

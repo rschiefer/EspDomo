@@ -63,6 +63,7 @@ typedef struct {
     uint16_t temp;           /* K, 0 = not known */
     char mode;               /* 'h' colour, 't' white (temperature), 0 = brightness only */
     uint8_t fails;           /* replies missed in a row */
+    int8_t rssi;             /* dBm of its last message heard by the hub, 0 = none yet */
     /* asked for, not yet sent: -1 = nothing */
     int8_t want_on;
     int32_t want_lightness;

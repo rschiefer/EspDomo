@@ -174,6 +174,17 @@ struct zw_node {
     uint32_t last_tx_ms;           /* transmit time of the last delivered frame */
     int8_t rssi;                   /* dBm of the last received frame */
     bool rssi_valid;
+    int8_t rssi_min, rssi_max;     /* of the frames received since boot */
+    int16_t rssi_avg4;             /* running average of them, dBm x 4 */
+    /* the stick's transmit report for the last frame the node acknowledged (700/800 series) */
+    bool route_valid;
+    uint8_t route_hops;            /* repeaters on the way: 0 = direct */
+    uint8_t route[4];              /* their node ids */
+    uint8_t route_speed;           /* 1 = 9.6 kbit/s, 2 = 40k, 3 = 100k, 4 = Long Range */
+    uint8_t route_attempts;
+    bool ack_rssi_valid, noise_valid;
+    int8_t ack_rssi;               /* dBm of the acknowledgement heard back (from the last hop) */
+    int8_t noise;                  /* background noise the stick measured on that channel */
     uint8_t interview_stage;
     uint8_t interview_index;
     uint8_t interview_attempts;
@@ -352,6 +363,12 @@ struct zw_ctrl {
     uint8_t recover_level;
     bool soft_reset_wait;
     uint32_t soft_reset_at;
+
+    /* radio background noise per channel, dBm (127 = not known), asked every few minutes */
+    int8_t noise[4];
+    uint8_t noise_channels;
+    uint32_t noise_at;
+    bool noise_asked;
 
     /* controller NVM backup */
     struct {

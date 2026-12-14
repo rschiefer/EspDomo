@@ -159,6 +159,7 @@ cJSON *ml_list_json(const ml_list_t *l, bool stored)
         if (!stored) {
             cJSON_AddBoolToObject(o, "online", b->online);
             cJSON_AddStringToObject(o, "state", state_of(b));
+            if (b->rssi) cJSON_AddNumberToObject(o, "rssi", b->rssi);
         }
         cJSON_AddItemToArray(arr, o);
     }

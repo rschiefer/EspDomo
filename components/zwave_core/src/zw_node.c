@@ -157,6 +157,28 @@ static size_t build_send_data(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint
     return k;
 }
 
+/* The transmit report after [callback id, status, time x2] (sticks that give one):
+ * [4] repeaters, [5] ACK RSSI, [6..9] repeaters' ACK RSSI, [10] ACK channel, [11] TX channel,
+ * [12] route scheme, [13..16] repeater ids, [17] speed, [18] attempts, [19..20] failed link,
+ * [21] TX power, [22] noise floor. RSSI 125..127 are codes, not readings. */
+static void tx_report(zw_node_t *n, const uint8_t *p, size_t len)
+{
+    if (len < 19) return;
+    n->route_valid = true;
+    n->route_hops = p[4] > 4 ? 4 : p[4];
+    for (int i = 0; i < 4; i++) n->route[i] = i < n->route_hops ? p[13 + i] : 0;
+    n->route_speed = p[17] & 0x07;
+    n->route_attempts = p[18];
+    int a = (int8_t)p[5];
+    n->ack_rssi_valid = a < 125;
+    if (n->ack_rssi_valid) n->ack_rssi = (int8_t)a;
+    if (len >= 23) {
+        int nf = (int8_t)p[22];
+        n->noise_valid = nf < 125;
+        if (n->noise_valid) n->noise = (int8_t)nf;
+    }
+}
+
 static void send_done(void *ctx, zw_status_t st, const zw_frame_t *res, const zw_frame_t *cb)
 {
     zw_send_slot_t *slot = ctx;
@@ -169,6 +191,7 @@ static void send_done(void *ctx, zw_status_t st, const zw_frame_t *res, const zw
     if (tx_status == TX_STATUS_OK) {
         n->tx_ok++;
         if (cb->len >= 4) n->last_tx_ms = (uint32_t)(cb->payload[2] << 8 | cb->payload[3]) * 10u;
+        tx_report(n, cb->payload, cb->len);
     } else {
         n->tx_failed++;
     }

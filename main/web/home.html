@@ -20,6 +20,44 @@
           --bad: #ff7b72; --warn: #f0a03c; --ok: #4ade80; --on-accent: #14284B; }
 }
 * { box-sizing: border-box; }
+/* signal strength: status colours carry level, always with bars and a word beside them */
+.sigsum { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; }
+.sigsum span { border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+.sigmap svg { width: 100%; height: auto; display: block; max-height: 520px; }
+.sigmap .ring { fill: none; stroke: var(--line); stroke-width: 1; }
+.sigmap .zone { fill: var(--muted); font-size: 11px; }
+.sigmap .link { fill: none; stroke-width: 2; stroke-linecap: round; }
+.sigmap .link.weak { stroke-dasharray: 5 4; }
+.sigmap .node { stroke: var(--card); stroke-width: 2; cursor: pointer; }
+.sigmap .node:focus { outline: none; stroke: var(--text); }
+.sigmap .lbl { fill: var(--text); font-size: 12px; pointer-events: none; }
+.sigmap .sub { fill: var(--muted); font-size: 11px; pointer-events: none; }
+.sigmap .hub { fill: var(--accent); }
+.sigmap svg.narrow .lbl { font-size: 13px; } .sigmap svg.narrow .sub, .sigmap svg.narrow .zone { font-size: 12px; }
+.sigmap .hubt { fill: var(--on-accent); font-size: 12px; font-weight: 600; pointer-events: none; }
+.s-good { fill: var(--ok); stroke: var(--ok); } .s-fair { fill: var(--warn); stroke: var(--warn); } .s-weak { fill: var(--bad); stroke: var(--bad); }
+.sigmap .node.s-good, .sigmap .node.s-fair, .sigmap .node.s-weak { stroke: var(--card); }
+.siglegend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin: 6px 0 12px; }
+.siglegend span { display: inline-flex; align-items: center; gap: 6px; }
+.siglist { display: flex; flex-direction: column; gap: 2px; }
+.sigrow { display: grid; grid-template-columns: 22px minmax(0, 1fr) 160px 74px; gap: 10px; align-items: center;
+          padding: 8px 6px; border-radius: 8px; cursor: pointer; }
+.sigrow:hover { background: var(--bg); }
+.sigrow .nm { overflow-wrap: anywhere; } .sigrow .nm small { display: block; color: var(--muted); font-size: 12.5px; }
+.sigrow .tip { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+.sigrow .val { text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
+.sigrow .val b { display: block; font-weight: 600; }
+.meter { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: 4px; }
+.meter i.s-good { background: var(--ok); } .meter i.s-fair { background: var(--warn); } .meter i.s-weak { background: var(--bad); }
+.bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; }
+.bars i { width: 4px; border-radius: 1px; background: var(--line); }
+.bars i:nth-child(1) { height: 5px; } .bars i:nth-child(2) { height: 9px; } .bars i:nth-child(3) { height: 14px; }
+.bars.s-good i { background: var(--ok); } .bars.s-fair i:nth-child(-n+2) { background: var(--warn); } .bars.s-weak i:nth-child(1) { background: var(--bad); }
+@media (max-width: 640px) {
+  .sigrow { grid-template-columns: 22px minmax(0, 1fr) 70px; }
+  .sigrow .meter { grid-column: 2 / 4; grid-row: 2; }
+}
 body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
        background: var(--bg); color: var(--text); }
 header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: var(--card);
@@ -513,7 +551,7 @@ header :focus-visible, .sidenav :focus-visible { outline-color: #8FA9C4; }
 <!-- what the pages are made of: each page's sections open through these (and tests drive them) -->
 <div id="legacyNav" style="display:none">
   <button id="btnScenes">Scenes</button><button id="btnAlarm">Alarm</button><button id="btnHelpers">Helpers</button>
-  <button id="btnGroups">Groups</button><button id="btnRooms">Rooms</button>
+  <button id="btnGroups">Groups</button><button id="btnSignal">Signal</button><button id="btnRooms">Rooms</button>
   <button id="btnCams">Cameras</button><button id="btnScan">Find nearby devices</button><button id="btnSystem">System</button>
   <button id="btnAutos">Automations</button><button id="btnLog">Logbook</button>
   <button id="btnNotes">Notifications</button><button id="btnDevs">Devices</button>
@@ -626,6 +664,20 @@ header :focus-visible, .sidenav :focus-visible { outline-color: #8FA9C4; }
       "Downstairs lights" turns them all on or off.</div>
     <div class="autolist" id="groupList"></div>
     <div class="actions"><button id="groupsClose" class="pgclose">Close</button></div>
+  </div>
+</div>
+<div class="overlay" id="signalDlg">
+  <div class="panel wide">
+    <h3 style="display:flex;align-items:center;gap:8px"><span class="pt" style="flex:1">Signal strength</span>
+      <button id="sigRefresh">Refresh</button></h3>
+    <div class="dev">How well the hub hears each device. The closer to the middle, the stronger.
+      Weak ones come first in the list, with what to try. Tap a device for its settings.</div>
+    <div class="sigsum" id="sigSum"></div>
+    <div class="sigmap" id="sigMap"></div>
+    <div class="siglegend" id="sigLegend"></div>
+    <div class="siglist" id="sigList" role="list"></div>
+    <div class="dev" id="sigNone"></div>
+    <div class="actions"><button id="signalClose" class="pgclose">Close</button></div>
   </div>
 </div>
 <div class="overlay" id="scanDlg">
@@ -3347,6 +3399,193 @@ $("btnGroups").addEventListener("click", async () => { await loadGroups(); $("gr
 $("groupsClose").addEventListener("click", () => $("groupsDlg").classList.remove("show"));
 $("btnNewGroup").addEventListener("click", () => openGroup(null));
 
+/* ---- signal strength: how well the hub hears each device ---- */
+
+/* Where a radio's readings turn strong / OK / weak, in dBm (Z-Wave with the noise known: dB above it).
+ * Positions use one scale for all radios: strong from 0.5 up, OK 0.25..0.5, weak below. */
+const SIG_RADIO = {
+  zwave: { label: "Z-Wave", good: -80, fair: -90 },
+  zmargin: { label: "Z-Wave", good: 20, fair: 10 },
+  wifi: { label: "Wi-Fi", good: -65, fair: -75 },
+  ble: { label: "Bluetooth", good: -75, fair: -88 },
+};
+const SIG_WORD = { good: "Strong", fair: "OK", weak: "Weak" };
+const SIG_FLOOR = -100;
+const SIG_TIP = {
+  zwave: "Move it closer to the hub, or put a plugged-in Z-Wave device (a smart plug or wall switch) between them: those pass messages on. Battery devices don't.",
+  wifi: "Move it closer to the Wi-Fi router, or add a Wi-Fi extender or mesh point near it.",
+  ble: "Bluetooth reaches about 10 m indoors through a wall or two: move the bulb or the hub closer.",
+};
+let sigTimer = null;
+function sigPos(v, t) {
+  if (v >= t.good) return Math.min(1, 0.5 + 0.5 * (v - t.good) / 25);
+  if (v >= t.fair) return 0.25 + 0.25 * (v - t.fair) / (t.good - t.fair);
+  return Math.max(0, 0.25 * (1 - (t.fair - v) / 15));
+}
+function sigLevel(v, t) { return v >= t.good ? "good" : v >= t.fair ? "fair" : "weak"; }
+function sigBars(level) { return el("span", { class: `bars s-${level}`, "aria-hidden": "true" }, el("i"), el("i"), el("i")); }
+const SIG_WORSE = { good: "fair", fair: "weak", weak: "weak" };
+
+/* every device with a reading: {id, name, radio, dbm, margin, pos, level, sub, tip, via, dev} */
+async function loadSignal() {
+  const get = (path) => api("GET", path).catch(() => null);
+  const [nodes, status, kasa, mesh] = await Promise.all([get("/api/nodes"), get("/api/status"), get("/api/kasa"), get("/api/mesh")]);
+  const rows = [], seen = new Set();
+  const devById = (id) => devices.find((d) => d.id === id);
+  const ct = (status && status.controller) || {};
+  const home = ct.home_id;
+  const noise = (ct.noise_dbm || []).slice(0, 3).filter((x) => typeof x === "number");
+  const hubNoise = noise.length ? Math.round(noise.reduce((a, b) => a + b, 0) / noise.length) : null;
+  const zname = (id) => { const d = home && devById(`zwave_${home}_${id}`); return d ? d.name : `Z-Wave device ${id}`; };
+  for (const n of Array.isArray(nodes) ? nodes : []) {
+    const id = home ? `zwave_${home}_${n.id}` : null, r = n.radio || {}, dev = id && devById(id);
+    const dbm = r.rssi_avg_dbm ?? r.rssi_dbm ?? r.ack_rssi_dbm;
+    if (id) seen.add(id);
+    if (typeof dbm !== "number") continue;
+    const nf = typeof r.noise_dbm === "number" ? r.noise_dbm : hubNoise;
+    /* room to spare: above the noise, and above the weakest the stick hears at all (about -100 dBm) */
+    const margin = typeof nf === "number" ? Math.round(dbm - Math.max(nf, SIG_FLOOR)) : null;
+    const t = margin !== null ? SIG_RADIO.zmargin : SIG_RADIO.zwave, v = margin !== null ? margin : dbm;
+    let level = sigLevel(v, t);
+    const via = ((r.route && r.route.via) || []).map((x) => ({ id: x, name: zname(x) }));
+    const sent = (r.tx_ok || 0) + (r.tx_failed || 0), lost = r.tx_failed || 0;
+    const notes = [];
+    if (via.length) notes.push(`reaches the hub through ${via.map((x) => x.name).join(" and ")}`);
+    else if (r.route) notes.push("talks to the hub directly");
+    if (margin !== null) notes.push(`${margin} dB to spare`);
+    if (r.route && r.route.speed) notes.push(r.route.speed === "long range" ? "Long Range" : `${r.route.speed}bit/s`);
+    if (typeof r.rssi_min_dbm === "number" && r.rssi_min_dbm < r.rssi_max_dbm) notes.push(`${r.rssi_min_dbm} to ${r.rssi_max_dbm} dBm`);
+    if (sent >= 3 && lost / sent >= 0.2) { level = SIG_WORSE[level]; notes.push(`${lost} of ${sent} messages to it failed`); }
+    rows.push({ id: id || `node_${n.id}`, node: n.id, name: dev ? dev.name : (n.name || `Z-Wave device ${n.id}`), radio: "zwave",
+      dbm: Math.round(dbm), pos: sigPos(v, t), level, sub: notes.join(" · "), via, dev });
+  }
+  for (const k of (kasa && kasa.plugs) || []) {
+    seen.add(k.id);
+    if (typeof k.rssi !== "number") continue;
+    const dev = devById(k.id), t = SIG_RADIO.wifi;
+    rows.push({ id: k.id, name: dev ? dev.name : (k.name || k.alias || k.id), radio: "wifi", dbm: k.rssi, pos: sigPos(k.rssi, t),
+      level: sigLevel(k.rssi, t), sub: "Wi-Fi plug", via: [], dev });
+  }
+  for (const b of (mesh && mesh.lights) || []) {
+    seen.add(b.id);
+    if (typeof b.rssi !== "number") continue;
+    const dev = devById(b.id), t = SIG_RADIO.ble;
+    rows.push({ id: b.id, name: dev ? dev.name : (b.name || b.id), radio: "ble", dbm: b.rssi, pos: sigPos(b.rssi, t),
+      level: sigLevel(b.rssi, t), sub: "Bluetooth, as of its last reply", via: [], dev });
+  }
+  const sys = (status && status.system) || {};
+  if (sys.wifi && typeof sys.wifi.rssi === "number") {
+    const t = SIG_RADIO.wifi;
+    rows.push({ id: "hub_wifi", name: "This hub's Wi-Fi", radio: "wifi", dbm: sys.wifi.rssi, pos: sigPos(sys.wifi.rssi, t),
+      level: sigLevel(sys.wifi.rssi, t), sub: "the hub's own link to your router", via: [], dev: null, self: true });
+  }
+  /* the rest: devices that don't tell their signal (cameras, Tuya), or not heard from since the hub started */
+  const skip = /^(group_|helper_|scene_|alarm_|presence_)/;
+  const none = devices.filter((d) => !skip.test(d.id) && !rows.some((r) => r.id === d.id) && !(home && d.id === `zwave_${home}`))
+    .map((d) => d.name);
+  renderSignal(rows, none);
+}
+
+function renderSignal(rows, none) {
+  const order = { weak: 0, fair: 1, good: 2 };
+  const count = { weak: 0, fair: 0, good: 0 };
+  for (const r of rows) count[r.level]++;
+  $("sigSum").replaceChildren(...["weak", "fair", "good"].filter((l) => count[l]).map((l) =>
+    el("span", {}, sigBars(l), `${count[l]} ${SIG_WORD[l].toLowerCase()}`)));
+  $("sigMap").replaceChildren(rows.length ? signalMap(rows, count) : el("div", { class: "dev", text: "No signal readings yet: they come as devices talk to the hub." }));
+  $("sigLegend").replaceChildren(
+    ...["good", "fair", "weak"].map((l) => el("span", {}, sigBars(l), SIG_WORD[l])),
+    el("span", { text: "● Z-Wave  ■ Wi-Fi  ◆ Bluetooth" }),
+    el("span", { text: "- - - weak link" }));
+  const list = rows.filter((r) => !r.self).sort((a, b) => order[a.level] - order[b.level] || a.pos - b.pos);
+  const hub = rows.find((r) => r.self);
+  if (hub) list.push(hub);
+  $("sigList").replaceChildren(...list.map((r) => {
+    const row = el("div", { class: "sigrow", role: "listitem", tabindex: r.dev ? "0" : "-1",
+      title: r.dev ? "Open its settings" : "", onclick: () => { if (r.dev) openDevice(r.dev); },
+      onkeydown: (ev) => { if (ev.key === "Enter" && r.dev) openDevice(r.dev); } },
+      sigBars(r.level),
+      el("div", { class: "nm" }, r.name, el("small", { text: `${SIG_RADIO[r.radio].label}${r.sub ? " · " + r.sub : ""}` }),
+        r.level === "weak" && !r.self ? el("div", { class: "tip", text: SIG_TIP[r.radio] }) : null),
+      el("div", { class: "meter", role: "img", "aria-label": `${SIG_WORD[r.level]}: ${Math.round(r.pos * 100)}%` },
+        el("i", { class: `s-${r.level}`, style: `width:${Math.max(4, Math.round(r.pos * 100))}%` })),
+      el("div", { class: "val" }, el("b", { text: SIG_WORD[r.level] }), `${r.dbm} dBm`));
+    return row;
+  }));
+  $("sigNone").textContent = none.length ? `No reading from: ${none.join(", ")}. Cameras and Tuya devices don't report their signal; ` +
+    "a Z-Wave device shows up once it has sent the hub something since it started." : "";
+}
+
+/* the hub in the middle; each device as far out as its signal is weak, Z-Wave ones drawn through the
+ * device that passes their messages on; radios in their own part of the circle */
+function signalMap(rows, count) {
+  /* a phone: a tighter drawing, so its words aren't shrunk to nothing */
+  const narrow = ($("sigMap").clientWidth || 800) < 600;
+  const W = narrow ? 400 : 760, H = narrow ? 400 : 470, cx = W / 2, cy = H / 2, R = narrow ? 118 : 195, r0 = narrow ? 30 : 44;
+  const cut = narrow ? 13 : 22;
+  const rad = (pos) => r0 + (R - r0) * (1 - pos);
+  const g = [];
+  for (const [pos, word] of [[0.5, "Strong"], [0.25, "OK"], [0, "Weak"]]) {
+    g.push(svg("circle", { class: "ring", cx, cy, r: rad(pos) }));
+    g.push(svg("text", { class: "zone", x: cx + 4, y: cy - rad(pos) + 14, text: word }));
+  }
+  /* angles: the radios share the circle by how many devices each has, a gap between them */
+  const byRadio = ["zwave", "wifi", "ble"].map((k) => rows.filter((r) => r.radio === k && !r.self)).filter((a) => a.length);
+  const total = byRadio.reduce((n, a) => n + a.length, 0) || 1;
+  const gap = byRadio.length > 1 ? 0.35 : 0;
+  let a0 = -Math.PI / 2 + gap / 2;
+  const at = new Map();
+  for (const group of byRadio) {
+    const span = (2 * Math.PI - gap * byRadio.length) * group.length / total;
+    group.sort((a, b) => (a.via.length - b.via.length) || a.name.localeCompare(b.name));
+    group.forEach((r, i) => {
+      const ang = a0 + span * (i + 0.5) / group.length;
+      at.set(r, { x: cx + Math.cos(ang) * rad(r.pos), y: cy + Math.sin(ang) * rad(r.pos), ang });
+    });
+    a0 += span + gap;
+  }
+  const byNode = new Map(rows.filter((r) => r.node).map((r) => [r.node, r]));
+  const links = [], marks = [];
+  for (const [r, p] of at) {
+    /* through its repeater when that one is on the map too */
+    const hop = r.via.length && byNode.get(r.via[r.via.length - 1].id);
+    const from = hop && at.get(hop) ? at.get(hop) : { x: cx, y: cy };
+    links.push(svg("path", { class: `link s-${r.level} ${r.level}`, d: `M${from.x.toFixed(1)},${from.y.toFixed(1)} L${p.x.toFixed(1)},${p.y.toFixed(1)}` }));
+    const tip = `${r.name}: ${SIG_WORD[r.level]}, ${r.dbm} dBm${r.sub ? "\n" + r.sub : ""}`;
+    const shape = r.radio === "wifi" ? svg("rect", { x: p.x - 8, y: p.y - 8, width: 16, height: 16, rx: 3 })
+      : r.radio === "ble" ? svg("path", { d: `M${p.x},${p.y - 10} L${p.x + 10},${p.y} L${p.x},${p.y + 10} L${p.x - 10},${p.y} Z` })
+      : svg("circle", { cx: p.x, cy: p.y, r: 9 });
+    shape.setAttribute("class", `node s-${r.level}`);
+    shape.setAttribute("tabindex", r.dev ? "0" : "-1");
+    shape.setAttribute("role", r.dev ? "button" : "img");
+    shape.setAttribute("aria-label", tip.replace("\n", ". "));
+    shape.append(svg("title", { text: tip }));
+    if (r.dev) {
+      shape.addEventListener("click", () => openDevice(r.dev));
+      shape.addEventListener("keydown", (ev) => { if (ev.key === "Enter") openDevice(r.dev); });
+    }
+    const right = Math.cos(p.ang) >= -0.01, dx = right ? 14 : -14, anchor = right ? "start" : "end";
+    const name = r.name.length > cut ? r.name.slice(0, cut - 1) + "…" : r.name;
+    marks.push(shape,
+      svg("text", { class: "lbl", x: p.x + dx, y: p.y - 1, "text-anchor": anchor, text: name }),
+      svg("text", { class: "sub", x: p.x + dx, y: p.y + 13, "text-anchor": anchor, text: `${r.dbm} dBm` }));
+  }
+  const hub = rows.find((r) => r.self);
+  const centre = [svg("circle", { class: "hub", cx, cy, r: narrow ? 20 : 26 }, svg("title", { text: hub ? `This hub: Wi-Fi ${hub.dbm} dBm` : "This hub" })),
+    svg("text", { class: "hubt", x: cx, y: cy + 4, "text-anchor": "middle", text: "Hub" })];
+  const summary = ["weak", "fair", "good"].filter((l) => count[l]).map((l) => `${count[l]} ${SIG_WORD[l].toLowerCase()}`).join(", ");
+  return svg("svg", { viewBox: `0 0 ${W} ${H}`, class: narrow ? "narrow" : "", role: "group", "aria-label": `Signal map: ${summary}` }, ...g, ...links, ...centre, ...marks);
+}
+
+$("btnSignal").addEventListener("click", async () => {
+  $("signalDlg").classList.add("show");
+  await loadSignal();
+  clearInterval(sigTimer);
+  sigTimer = setInterval(() => { if ($("signalDlg").classList.contains("show") && !document.hidden) loadSignal(); else if (!$("signalDlg").classList.contains("show")) clearInterval(sigTimer); }, 20000);
+});
+$("signalClose").addEventListener("click", () => { clearInterval(sigTimer); $("signalDlg").classList.remove("show"); });
+$("sigRefresh").addEventListener("click", () => loadSignal());
+
 /* ---- helpers ---- */
 
 let helpers = [], helperEditing = null;
@@ -4329,6 +4568,7 @@ const PAGES = [
     { id: "", label: "All devices", short: "All", btn: "btnDevs", dlg: "devsDlg", close: "devsClose" },
     { id: "rooms", label: "Rooms", btn: "btnRooms", dlg: "roomsDlg", close: "roomsClose" },
     { id: "groups", label: "Groups", btn: "btnGroups", dlg: "groupsDlg", close: "groupsClose" },
+    { id: "signal", label: "Signal strength", short: "Signal", btn: "btnSignal", dlg: "signalDlg", close: "signalClose" },
     { id: "network", label: "Find nearby devices", short: "Nearby", btn: "btnScan", dlg: "scanDlg", close: "scClose" }] },
   { id: "settings", label: "Settings", tabs: [
     { id: "general", label: "General", set: "General", dlg: "settingsDlg", close: "settingsClose" },

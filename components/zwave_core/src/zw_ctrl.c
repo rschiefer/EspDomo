@@ -784,6 +784,14 @@ static void rx_stats(zw_ctrl_t *c, uint16_t src, int rssi)
     if (!n) return;
     n->rx++;
     if (rssi < 125) {
+        if (!n->rssi_valid) {
+            n->rssi_min = n->rssi_max = (int8_t)rssi;
+            n->rssi_avg4 = (int16_t)(rssi * 4);
+        } else {
+            if (rssi < n->rssi_min) n->rssi_min = (int8_t)rssi;
+            if (rssi > n->rssi_max) n->rssi_max = (int8_t)rssi;
+            n->rssi_avg4 = (int16_t)((n->rssi_avg4 * 3 + rssi * 4) / 4); /* the last few frames weigh most */
+        }
         n->rssi = (int8_t)rssi;
         n->rssi_valid = true;
     }
@@ -1007,6 +1015,37 @@ static void check_recovery(zw_ctrl_t *c)
     }
 }
 
+/* GetBackgroundRSSI: [ch0, ch1, ch2, (ch3 = Long Range)] dBm; 125..127 are codes, not readings */
+static void noise_done(void *ctx, zw_status_t st, const zw_frame_t *res, const zw_frame_t *cb)
+{
+    (void)cb;
+    zw_ctrl_t *c = ctx;
+    c->noise_asked = false;
+    if (st != ZW_OK || !res || res->len < 2) return;
+    c->noise_channels = (uint8_t)(res->len > 4 ? 4 : res->len);
+    for (int i = 0; i < 4; i++) {
+        int v = i < c->noise_channels ? (int)(int8_t)res->payload[i] : 127;
+        c->noise[i] = (int8_t)(v >= 125 ? 127 : v);
+    }
+}
+
+#define NOISE_EVERY_MS (5u * 60u * 1000u)
+
+static void noise_poll(zw_ctrl_t *c, uint32_t now)
+{
+    if (c->state != ZW_CTRL_READY || c->noise_asked || c->incl_state != ZW_INCL_IDLE || zw_ctrl_nvm_busy(c)) return;
+    if (!ctrl_func_supported(c, FUNC_GET_BACKGROUND_RSSI)) return;
+    if (c->noise_at && !time_reached(now, c->noise_at)) return;
+    c->noise_at = now + NOISE_EVERY_MS;
+    if (!c->noise_at) c->noise_at = 1;
+    zw_request_t req;
+    zw_request_init(&req, FUNC_GET_BACKGROUND_RSSI);
+    req.len = 0;
+    req.done = noise_done;
+    req.ctx = c;
+    if (ctrl_submit(c, &req) == ZW_OK) c->noise_asked = true;
+}
+
 void zw_ctrl_poll(zw_ctrl_t *c, uint32_t now)
 {
     c->now = now;
@@ -1030,6 +1069,7 @@ void zw_ctrl_poll(zw_ctrl_t *c, uint32_t now)
 
     for (int i = 0; i < c->node_count; i++) node_poll(c, c->nodes[i]);
     if (c->state == ZW_CTRL_READY) rules_poll(c);
+    noise_poll(c, now);
     for (int i = 0; i < c->node_count; i++) node_kick(c, c->nodes[i]);
     check_recovery(c);
     zw_engine_poll(&c->engine, now);

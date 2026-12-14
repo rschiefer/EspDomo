@@ -736,11 +736,25 @@ static void handle_host_frame(sim_t *s, const zw_frame_t *f)
             pl[0] = cb;
             pl[1] = reachable ? TX_STATUS_OK : TX_STATUS_NO_ACK;
             pl[2] = 0; pl[3] = 2;
-            push_frame(s, ZW_TYPE_REQ, f->func_id, pl, 4, 20);
+            /* the transmit report a 700/800 stick adds: direct for node 2, else via node 3 */
+            memset(pl + 4, 0, 20);
+            bool via = id != 2 && id != 3;
+            pl[4] = via ? 1 : 0;                      /* repeaters */
+            pl[5] = (uint8_t)(int8_t)(via ? -88 : -71); /* ACK RSSI */
+            pl[6] = pl[7] = pl[8] = pl[9] = 127;
+            pl[13] = via ? 3 : 0;                     /* first repeater */
+            pl[17] = 3;                               /* 100 kbit/s */
+            pl[18] = 1;                               /* attempts */
+            pl[22] = (uint8_t)(int8_t)-101;           /* noise floor */
+            push_frame(s, ZW_TYPE_REQ, f->func_id, pl, 24, 20);
         }
         if (reachable) node_handle(s, n, 0, data, dl, 30);
         break;
     }
+    case FUNC_GET_BACKGROUND_RSSI:
+        pl[0] = (uint8_t)(int8_t)-102; pl[1] = (uint8_t)(int8_t)-99; pl[2] = 127;
+        push_frame(s, ZW_TYPE_RES, f->func_id, pl, 3, 3);
+        break;
     case FUNC_ADD_NODE:
         if (p[0] == ADD_NODE_STOP || (p[0] & 0x0F) == ADD_NODE_STOP) {
             s->adding = false;

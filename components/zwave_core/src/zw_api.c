@@ -413,7 +413,22 @@ static cJSON *node_json(const zw_ctrl_t *c, const zw_node_t *n, bool detail)
     cJSON_AddNumberToObject(rs, "tx_failed", n->tx_failed);
     cJSON_AddNumberToObject(rs, "rx", n->rx);
     if (n->tx_ok) cJSON_AddNumberToObject(rs, "last_tx_ms", n->last_tx_ms);
-    if (n->rssi_valid) cJSON_AddNumberToObject(rs, "rssi_dbm", n->rssi);
+    if (n->rssi_valid) {
+        cJSON_AddNumberToObject(rs, "rssi_dbm", n->rssi);
+        cJSON_AddNumberToObject(rs, "rssi_avg_dbm", (double)n->rssi_avg4 / 4.0);
+        cJSON_AddNumberToObject(rs, "rssi_min_dbm", n->rssi_min);
+        cJSON_AddNumberToObject(rs, "rssi_max_dbm", n->rssi_max);
+    }
+    if (n->ack_rssi_valid) cJSON_AddNumberToObject(rs, "ack_rssi_dbm", n->ack_rssi);
+    if (n->noise_valid) cJSON_AddNumberToObject(rs, "noise_dbm", n->noise);
+    if (n->route_valid) {
+        cJSON *r = cJSON_AddObjectToObject(rs, "route");
+        cJSON *via = cJSON_AddArrayToObject(r, "via");
+        for (int i = 0; i < n->route_hops; i++) cJSON_AddItemToArray(via, cJSON_CreateNumber(n->route[i]));
+        static const char *const SPEED[] = {"", "9.6k", "40k", "100k", "long range"};
+        if (n->route_speed && n->route_speed < 5) cJSON_AddStringToObject(r, "speed", SPEED[n->route_speed]);
+        cJSON_AddNumberToObject(r, "attempts", n->route_attempts);
+    }
     cJSON_AddNumberToObject(o, "queued", n->q_count);
 
     cJSON *vals = cJSON_AddArrayToObject(o, "values");
@@ -483,6 +498,12 @@ static cJSON *status_json(zw_ctrl_t *c, const zw_api_t *api)
     cJSON_AddNumberToObject(ct, "chip_type", in->chip_type);
     cJSON_AddBoolToObject(ct, "is_suc", (in->ctrl_caps & CTRL_CAPS_SUC) != 0);
     cJSON_AddNumberToObject(ct, "nodes", c->node_count);
+    if (c->noise_channels) {
+        /* background radio noise per channel, dBm (null = not measured) */
+        cJSON *nz = cJSON_AddArrayToObject(ct, "noise_dbm");
+        for (int i = 0; i < c->noise_channels; i++)
+            cJSON_AddItemToArray(nz, c->noise[i] == 127 ? cJSON_CreateNull() : cJSON_CreateNumber(c->noise[i]));
+    }
     cJSON *hl = cJSON_AddObjectToObject(ct, "heal");
     cJSON_AddBoolToObject(hl, "running", c->heal_node != 0);
     cJSON_AddBoolToObject(hl, "paused", c->heal_wait);

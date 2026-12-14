@@ -45,6 +45,7 @@ typedef struct {
     char mac[18];
     bool on;
     bool emeter;             /* has energy monitoring */
+    int8_t rssi;             /* its Wi-Fi signal, dBm; 0 = not reported */
     double power_w, energy_kwh;
     bool have_power, have_energy;
     char error[48];
