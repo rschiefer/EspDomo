@@ -1,0 +1,1316 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="ESPDomo is a self-contained smart home hub on an ESP32-S3. Z-Wave, Wi-Fi, Bluetooth Mesh, and cameras today. Local only, no cloud, no subscription.">
+<link rel="canonical" href="https://espdomo.com/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ESPDomo: A self-contained smart home hub on an ESP32-S3">
+<meta property="og:description" content="ESPDomo is a self-contained smart home hub on an ESP32-S3. Z-Wave, Wi-Fi, Bluetooth Mesh, and cameras today. Local only, no cloud, no subscription.">
+<meta property="og:url" content="https://espdomo.com/">
+<meta property="og:image" content="https://espdomo.com/og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="ESPDomo: A self-contained smart home hub on an ESP32-S3">
+<meta name="twitter:description" content="ESPDomo is a self-contained smart home hub on an ESP32-S3. Z-Wave, Wi-Fi, Bluetooth Mesh, and cameras today. Local only, no cloud, no subscription.">
+<meta name="twitter:image" content="https://espdomo.com/og-image.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2313201c'/%3E%3Ctext x='32' y='44' font-family='system-ui,sans-serif' font-size='36' font-weight='700' fill='white' text-anchor='middle'%3EE%3C/text%3E%3C/svg%3E">
+<title>ESPDomo: A self-contained smart home hub on an ESP32-S3</title>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"ESPDomo","applicationCategory":"HomeApplication","operatingSystem":"ESP-IDF (ESP32-S3)","description":"ESPDomo is a self-contained smart home hub on an ESP32-S3. Z-Wave, Wi-Fi, Bluetooth Mesh, and cameras today. Local only, no cloud, no subscription.","license":"https://opensource.org/licenses/MIT","codeRepository":"https://github.com/rschiefer/EspDomo"}</script>
+<style>
+:root{
+  --bg:#fafbfc; --bg2:#edf1f6; --panel:#ffffff; --ink:#14284b; --muted:#51637a; --line:#d8e0ea;
+  --accent:#2563a8; --accent-ink:#ffffff; --accent-soft:#e4edf8; --amber:#b45309;
+  --sim-bg:#0a1424; --sim-panel:#101f3a; --sim-panel2:#182a4a; --sim-line:#2a4066; --sim-ink:#f3f5f7; --sim-muted:#93a8c4; --sim-accent:#6ea8e8; --sim-amber:#fbbf24; --sim-red:#f87171; --sim-green:#4ade80;
+  --radius:18px;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#081120; --bg2:#0d1a30; --panel:#14284b; --ink:#f3f5f7; --muted:#9db1c9; --line:#2a4066; --accent:#7fb0e6; --accent-ink:#081426; --accent-soft:#1d355f; }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.6;padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px))}
+a{color:var(--accent)}
+button,[role="button"]{min-height:44px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
+/* top bar */
+.topbar{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.topbar-in{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.02em;font-size:18px;color:var(--ink);text-decoration:none}
+.brand-mark{width:34px;height:34px;border-radius:9px;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-family:ui-monospace,monospace;font-size:13px;font-weight:600}
+.nav{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.nav a{color:var(--muted);text-decoration:none;font-size:14px;font-weight:500;padding:10px 10px;border-radius:8px}
+.nav a:hover{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:999px;padding:11px 18px;font-weight:600;font-size:15px;text-decoration:none;border:1px solid transparent;cursor:pointer;min-height:44px}
+.btn-primary{background:var(--ink);color:var(--bg)}
+.btn-primary:hover{opacity:.88}
+.btn-ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.btn-teal{background:var(--accent);color:var(--accent-ink)}
+@media(max-width:700px){.nav a:not(.btn){display:none}}
+/* hero */
+.hero{padding:52px 0 28px}
+.hero-grid{display:grid;grid-template-columns:1fr;gap:36px;align-items:start;max-width:820px}
+@media(max-width:860px){.hero-grid{grid-template-columns:1fr}}
+.hero h1{font-size:clamp(36px,5.2vw,58px);line-height:.98;letter-spacing:-.04em;margin:14px 0 16px;font-weight:700}
+.hero h1 em{font-style:normal;color:var(--accent)}
+.lede{font-size:19px;line-height:1.55;color:var(--muted);max-width:58ch;margin:0 0 22px}
+.fact-row{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0}
+.fact{font-family:ui-monospace,monospace;font-size:12.5px;padding:7px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--muted)}
+.fact b{color:var(--ink);font-weight:600}
+.hero-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
+.hero-note{font-size:13.5px;color:var(--muted);margin-top:14px}
+.spec-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:20px}
+.spec-card h3{margin:0 0 12px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-family:ui-monospace,monospace;font-weight:600}
+.spec-list{list-style:none;margin:0;padding:0;display:grid;gap:0}
+.spec-list li{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-top:1px solid var(--line);font-size:14.5px}
+.spec-list li:first-child{border-top:none}
+.spec-list span:first-child{color:var(--muted)}
+.spec-list span:last-child{font-weight:600;text-align:right}
+/* topology */
+.topo{background:var(--bg2);border:1px solid var(--line);border-radius:20px;padding:22px;margin:8px 0 0}
+.topo svg{width:100%;height:auto;display:block}
+.topo-caption{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:14px;font-size:13.5px;color:var(--muted)}
+.topo-caption b{color:var(--ink)}
+/* sections */
+section{padding:44px 0}
+.section-head{max-width:720px;margin-bottom:22px}
+.section-head h2{font-size:clamp(26px,3.4vw,36px);line-height:1.1;letter-spacing:-.03em;margin:0 0 10px}
+.section-head p{color:var(--muted);font-size:17px;margin:0}
+/* simulator */
+.sim-outer{background:#060d1a;border-radius:24px;padding:10px;box-shadow:0 20px 50px rgba(0,0,0,.22)}
+.sim-label{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:8px 8px 14px;color:#d7e3f2}
+.sim-label strong{font-size:14px;letter-spacing:.02em}
+.sim-badge{font-family:ui-monospace,monospace;font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;background:#fbbf24;color:#1a1200;padding:6px 9px;border-radius:999px;font-weight:700}
+.sim-hint{font-size:13px;color:#93a8c4}
+.sim{background:var(--sim-bg);border:1px solid #22365a;border-radius:16px;overflow:hidden;color:var(--sim-ink)}
+.sim-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;background:#0e1a30;border-bottom:1px solid var(--sim-line);flex-wrap:wrap}
+.sim-url{font-family:ui-monospace,monospace;font-size:13px;background:#081120;border:1px solid var(--sim-line);border-radius:999px;padding:7px 12px;color:#a9bedd;display:flex;gap:8px;align-items:center}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--sim-green);display:inline-block;flex:none}
+.sim-status{font-size:13px;color:var(--sim-muted);display:flex;gap:14px;flex-wrap:wrap}
+.sim-status b{color:var(--sim-ink)}
+.sim-tabs{display:flex;gap:6px;padding:10px 12px 0;flex-wrap:wrap}
+.sim-tab{appearance:none;border:1px solid transparent;background:transparent;color:var(--sim-muted);font:inherit;font-weight:600;font-size:14px;padding:10px 14px;border-radius:10px 10px 0 0;cursor:pointer;min-height:44px}
+.sim-tab[aria-selected="true"]{background:var(--sim-panel);color:var(--sim-ink);border-color:var(--sim-line);border-bottom-color:var(--sim-panel)}
+.sim-body{background:var(--sim-panel);border-top:1px solid var(--sim-line);padding:18px;min-height:520px}
+.sim-pane{display:none}
+.sim-pane.active{display:block}
+.sim-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:16px}
+.sim-toolbar h3{margin:0;font-size:16px}
+.sim-actions{display:flex;gap:8px;flex-wrap:wrap}
+.sbtn{appearance:none;border:1px solid var(--sim-line);background:var(--sim-panel2);color:var(--sim-ink);font:inherit;font-size:13.5px;font-weight:600;padding:9px 13px;border-radius:999px;cursor:pointer;min-height:44px}
+.explain-btn{border-style:dashed}
+.demo-tag{font-size:11px;font-family:ui-monospace,monospace;color:var(--sim-muted);display:block;margin-top:6px}
+.phone-feedback{display:none;background:#fef3c7;color:#1a1200;font-size:14px;font-weight:600;padding:10px 14px;line-height:1.45}
+.phone-feedback.show{display:block}
+.alarm-banner{display:none;background:#dc2626;color:#fff;padding:10px 14px;align-items:center;justify-content:space-between;gap:10px;font-weight:700;font-size:14px}
+.alarm-banner.show{display:flex}
+.alarm-banner button{background:#fff;color:#991b1b;border:none;border-radius:999px;padding:8px 12px;font-weight:700;cursor:pointer;min-height:44px}
+.hint-bar{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;background:#12294d;border:1px solid #2f5b8f;color:#cfe2fb;border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:14px}
+.hint-bar button{background:transparent;border:1px solid #2f5b8f;color:#cfe2fb;border-radius:999px;min-width:44px;min-height:44px;cursor:pointer;font-size:16px;line-height:1}
+@keyframes pulseOutline{0%,100%{box-shadow:0 0 0 0 rgba(110,168,232,0);outline:2px solid var(--sim-accent)}50%{box-shadow:0 0 0 5px rgba(110,168,232,.25);outline:2px solid var(--sim-amber)}}
+.pulse-first{animation:pulseOutline 1.6s ease-in-out infinite}
+.unread-dot{display:none;width:9px;height:9px;border-radius:50%;background:#f87171;margin-left:6px;vertical-align:middle}
+.unread-dot.show{display:inline-block}
+.sim-caption{font-size:12.5px;color:var(--sim-muted);margin:-8px 0 14px}
+.reset-btn{appearance:none;border:1px solid #2a4066;background:#101f3a;color:#d7e3f2;font:inherit;font-size:13px;font-weight:600;padding:9px 13px;border-radius:999px;cursor:pointer;min-height:44px}
+.sbtn:hover{border-color:var(--sim-accent)}
+.sbtn.primary{background:var(--sim-accent);color:#081426;border-color:transparent}
+.sbtn.danger{border-color:#5b2b2b;color:#fca5a5}
+.sbtn:disabled{opacity:.45;cursor:not-allowed}
+.room{margin-bottom:20px}
+.room h4{margin:0 0 10px;font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--sim-muted);font-family:ui-monospace,monospace;font-weight:600;display:flex;align-items:center;gap:8px}
+.room h4::after{content:"";flex:1;height:1px;background:var(--sim-line)}
+.device-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+@media(max-width:820px){.device-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:520px){.device-grid{grid-template-columns:1fr}}
+.device{background:var(--sim-panel2);border:1px solid var(--sim-line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.device.is-open{border-color:#7c5a12}
+.device.is-on{border-color:#14532d}
+.device.is-alarm{border-color:#7f1d1d;background:#2a1515}
+.device-top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.device-name{font-weight:600;font-size:15px;line-height:1.3}
+.device-sub{font-size:12.5px;color:var(--sim-muted);margin-top:2px}
+.state-pill{font-family:ui-monospace,monospace;font-size:11.5px;font-weight:600;padding:5px 8px;border-radius:999px;background:#0a1526;border:1px solid var(--sim-line);white-space:nowrap}
+.state-pill.open{color:var(--sim-amber);border-color:#7c5a12}
+.state-pill.on{color:var(--sim-green)}
+.state-pill.alarm{color:#fff;background:#dc2626;border-color:#dc2626}
+.device-visual{height:54px;border-radius:10px;background:#0a1526;border:1px solid var(--sim-line);display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative}
+.door-visual{width:34px;height:42px;border:2px solid #5b7a9e;border-bottom:none;border-radius:4px 4px 0 0;position:relative;transition:.25s;background:#1b2f4d}
+.door-visual::after{content:"";position:absolute;right:5px;top:50%;width:5px;height:5px;border-radius:50%;background:#a9bedd}
+.device.is-open .door-visual{transform:perspective(120px) rotateY(-38deg);transform-origin:left;background:#3a2f12;border-color:var(--sim-amber)}
+.bulb{width:30px;height:30px;border-radius:50%;background:#22334f;border:1px solid var(--sim-line);transition:.2s}
+.device.is-on .bulb{background:#fef08a;box-shadow:0 0 28px 8px rgba(253,224,71,.45);border-color:#fde047}
+.siren{font-family:ui-monospace,monospace;font-size:12px;color:var(--sim-muted)}
+.device.is-alarm .siren{color:#fca5a5;font-weight:700}
+.device-controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto}
+.device-controls .sbtn{flex:1}
+input[type="range"]{width:100%;accent-color:var(--sim-accent);min-height:36px}
+.dim-row{display:flex;justify-content:space-between;font-size:13px;color:var(--sim-muted)}
+/* pairing banner */
+.pair-banner{display:none;border:1px solid #2f5b8f;background:#12294d;border-radius:14px;padding:16px;margin-bottom:16px}
+.pair-banner.show{display:block}
+.pair-banner h4{margin:0 0 6px;font-size:15px}
+.pair-banner p{margin:0 0 12px;color:#a9bedd;font-size:14px}
+.progress{height:8px;background:#081120;border-radius:999px;overflow:hidden;border:1px solid var(--sim-line)}
+.progress i{display:block;height:100%;background:var(--sim-accent);width:0%;transition:width .4s}
+.pair-steps{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.pair-steps span{font-size:12px;font-family:ui-monospace,monospace;padding:5px 8px;border-radius:999px;border:1px solid var(--sim-line);color:var(--sim-muted)}
+.pair-steps span.done{color:#081426;background:var(--sim-accent);border-color:transparent;font-weight:700}
+.pair-steps span.current{color:var(--sim-ink);border-color:var(--sim-accent)}
+/* automations */
+.auto-card{background:var(--sim-panel2);border:1px solid var(--sim-line);border-radius:14px;padding:16px;margin-bottom:12px}
+.auto-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.auto-title{font-weight:600}
+.auto-rule{font-size:14.5px;line-height:1.55;color:#d7e3f2;background:#0a1526;border:1px solid var(--sim-line);border-radius:10px;padding:12px;margin-top:10px}
+.auto-rule b{color:#fff}
+.auto-meta{font-size:13px;color:var(--sim-muted);margin-top:8px}
+.switch-btn{appearance:none;width:60px;height:44px;border-radius:999px;background:transparent;border:none;position:relative;cursor:pointer;flex:none;min-height:44px;padding:0}
+.switch-btn::before{content:"";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:52px;height:32px;border-radius:999px;background:#0a1526;border:1px solid var(--sim-line);box-sizing:border-box}
+.switch-btn::after{content:"";position:absolute;top:50%;left:7px;transform:translateY(-50%);width:24px;height:24px;border-radius:50%;background:#64748b;transition:.2s;z-index:1}
+.switch-btn[aria-checked="true"]::before{background:#2563a8;border-color:#2563a8}
+.switch-btn[aria-checked="true"]::after{left:29px;background:#fff}
+.switch-label{font-size:12px;color:var(--sim-muted);text-align:right;margin-top:4px}
+/* log */
+.log-list{list-style:none;margin:0;padding:0;display:grid;gap:0;font-family:ui-monospace,monospace;font-size:13px}
+.log-list li{display:flex;gap:12px;padding:9px 0;border-top:1px solid var(--sim-line)}
+.log-list li:first-child{border-top:none}
+.log-time{color:var(--sim-muted);white-space:nowrap}
+.log-tag{font-size:11px;padding:2px 6px;border-radius:999px;border:1px solid var(--sim-line);height:fit-content;white-space:nowrap}
+.log-tag.auto{color:var(--sim-amber);border-color:#7c5a12}
+.log-tag.sys{color:var(--sim-accent)}
+/* settings */
+.settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:700px){.settings-grid{grid-template-columns:1fr}}
+.setting-card{background:var(--sim-panel2);border:1px solid var(--sim-line);border-radius:14px;padding:16px}
+.setting-card h4{margin:0 0 6px;font-size:15px}
+.setting-card p{margin:0 0 12px;font-size:13.5px;color:var(--sim-muted)}
+.field{display:flex;gap:8px;flex-wrap:wrap}
+.field input{background:#0a1526;border:1px solid var(--sim-line);border-radius:10px;color:var(--sim-ink);padding:10px 12px;font:inherit;font-size:14px;flex:1;min-width:160px;min-height:44px}
+.toast{display:none;margin-top:14px;background:#12294d;border:1px solid #2f5b8f;color:#cfe2fb;border-radius:10px;padding:11px 13px;font-size:14px}
+.toast.show{display:block}
+/* content layouts */
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+@media(max-width:820px){.two-col{grid-template-columns:1fr}}
+.panel-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:22px}
+.panel-card h3{margin:0 0 8px;font-size:19px;letter-spacing:-.02em}
+.panel-card p,.panel-card li{color:var(--muted);font-size:15.5px}
+.panel-card ul{margin:10px 0 0;padding-left:18px}
+.panel-card li{margin:6px 0}
+.feature-list{display:grid;grid-template-columns:1fr 1fr;gap:0 28px}
+@media(max-width:700px){.feature-list{grid-template-columns:1fr}}
+.feature{padding:16px 0;border-top:1px solid var(--line)}
+.feature strong{display:block;font-size:16px;margin-bottom:4px}
+.feature p{margin:0;color:var(--muted);font-size:15px}
+.code-block{background:#0a1526;color:#d1fae5;border-radius:14px;padding:18px;overflow:auto;font-family:ui-monospace,monospace;font-size:13px;line-height:1.7;white-space:pre}
+.honest{background:var(--ink);color:var(--bg);border-radius:20px;padding:26px}
+.honest h3{margin:0 0 10px;font-size:22px;letter-spacing:-.02em}
+.honest p,.honest li{color:color-mix(in srgb,var(--bg) 78%,transparent)}
+.honest ul{padding-left:18px}
+.roadmap{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}
+@media(max-width:700px){.roadmap{grid-template-columns:1fr}}
+.roadmap div{border:1px solid color-mix(in srgb,var(--bg) 22%,transparent);border-radius:12px;padding:14px}
+.roadmap strong{display:block;margin-bottom:4px}
+.roadmap span{font-size:14px;color:color-mix(in srgb,var(--bg) 75%,transparent)}
+footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);font-size:14px}
+.try-box{background:var(--accent-soft);border:1px solid var(--line);border-radius:16px;padding:18px}
+.try-box ol{margin:10px 0 0;padding-left:20px;color:var(--muted)}
+.try-box li{margin:6px 0}
+.try-box li b{color:var(--ink)}
+/* key benefits */
+.benefits{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+@media(max-width:860px){.benefits{grid-template-columns:1fr}}
+.benefit{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:22px}
+.benefit h3{margin:0 0 8px;font-size:19px;letter-spacing:-.02em}
+.benefit p{margin:0;color:var(--muted);font-size:15.5px}
+.proto-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.chip{font-family:ui-monospace,monospace;font-size:12px;font-weight:600;padding:6px 10px;border-radius:999px;border:1px solid var(--line);background:var(--bg2);color:var(--muted)}
+.chip b{color:var(--accent);font-weight:700}
+.chip.road b{color:var(--amber)}
+
+/* simple steps */
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+@media(max-width:860px){.steps{grid-template-columns:1fr}}
+.step{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px;font-size:15.5px;color:var(--muted)}
+.step strong{color:var(--ink);display:block;font-size:16px;margin-bottom:4px}
+.check-list{list-style:none;margin:0;padding:0;display:grid;gap:12px;max-width:820px}
+.check-list li{display:flex;gap:12px;align-items:flex-start;font-size:16px;color:var(--muted);line-height:1.55}
+.check-list li::before{content:"✓";flex:none;width:26px;height:26px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font-weight:700;font-size:14px;margin-top:2px}
+.simple-body{max-width:720px;color:var(--muted);font-size:17px;line-height:1.6}
+.simple-body p{margin:0 0 14px}
+.rule-examples{list-style:none;margin:14px 0;padding:0;display:grid;gap:10px;max-width:720px}
+.rule-examples li{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-size:16px}
+
+/* stay in the loop */
+.loop-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+@media(max-width:860px){.loop-grid{grid-template-columns:1fr}}
+.loop-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:20px;display:flex;flex-direction:column;gap:10px}
+.loop-card h3{margin:0;font-size:17px;letter-spacing:-.01em}
+.loop-card p{margin:0;color:var(--muted);font-size:15px;line-height:1.5}
+.loop-form{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+.loop-form input{flex:1;min-width:150px;padding:10px 14px;border:1px solid var(--line);border-radius:999px;background:var(--bg);color:var(--ink);font:inherit;font-size:14px;min-height:44px}
+.loop-note{font-size:13px;color:var(--muted)}
+.loop-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.loop-actions .btn{padding:9px 14px;font-size:14px;min-height:44px}
+/* provider tags, alarm panel, bell, devices tab */
+.prov-tag{display:inline-block;font-family:ui-monospace,monospace;font-size:10.5px;font-weight:700;letter-spacing:.04em;padding:2px 7px;border-radius:999px;border:1px solid var(--sim-line);background:#0a1526;color:var(--sim-accent);vertical-align:1px;margin-left:4px;white-space:nowrap}
+.bell-btn{position:relative;appearance:none;background:#0a1526;border:1px solid var(--sim-line);color:var(--sim-ink);border-radius:999px;width:44px;height:44px;display:grid;place-items:center;cursor:pointer;flex:none}
+.bell-badge{position:absolute;top:-5px;right:-5px;background:#dc2626;color:#fff;font-size:11px;font-weight:700;border-radius:999px;min-width:20px;height:20px;display:none;place-items:center;padding:0 5px}
+.bell-badge.show{display:grid}
+.notif-panel{display:none;background:#0e1a30;border-bottom:1px solid var(--sim-line);padding:12px 16px}
+.notif-panel.show{display:block}
+.notif-panel strong{font-size:13px;letter-spacing:.05em;text-transform:uppercase;color:var(--sim-muted)}
+.notif-panel ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px;font-size:14px}
+.notif-panel li{background:var(--sim-panel2);border:1px solid var(--sim-line);border-radius:10px;padding:9px 11px}
+.notif-panel li span{display:block;font-size:12.5px;color:var(--sim-muted)}
+.panel-note{font-size:12.5px;color:var(--sim-muted);margin:0;line-height:1.45}
+.arm-row{display:flex;gap:8px;flex-wrap:wrap}
+.arm-row .sbtn{flex:1;padding:9px 6px}
+.pin-area{border:1px solid var(--sim-line);border-radius:12px;padding:12px;background:#0a1526}
+.pin-display{font-family:ui-monospace,monospace;font-size:15px;letter-spacing:.35em;text-align:center;color:var(--sim-ink);min-height:22px}
+.pin-pad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0}
+.pin-pad button{appearance:none;border:1px solid var(--sim-line);background:var(--sim-panel2);color:var(--sim-ink);font:inherit;font-size:16px;font-weight:600;border-radius:10px;min-height:44px;cursor:pointer}
+.pin-pad button:disabled{opacity:.4;cursor:not-allowed}
+.device.not-added{opacity:.55}
+.dev-h{margin:18px 0 10px;font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--sim-muted);font-family:ui-monospace,monospace;font-weight:600;display:flex;align-items:center;gap:8px}
+.dev-h:first-of-type{margin-top:0}
+.dev-h::after{content:"";flex:1;height:1px;background:var(--sim-line)}
+.scan-row{display:flex;justify-content:space-between;gap:10px;align-items:center;background:var(--sim-panel2);border:1px solid var(--sim-line);border-radius:12px;padding:12px 14px;margin-bottom:10px;font-size:14.5px}
+.scan-row span{display:block;font-size:12.5px;color:var(--sim-muted);margin-top:2px}
+.signal-row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--sim-line);font-size:13.5px}
+.signal-row:first-of-type{border-top:none}
+.signal-name{flex:0 0 104px}
+.signal-bar{flex:1;height:8px;background:#0a1526;border:1px solid var(--sim-line);border-radius:999px;overflow:hidden}
+.signal-bar i{display:block;height:100%;background:var(--sim-accent)}
+.signal-val{font-family:ui-monospace,monospace;font-size:12px;color:var(--sim-muted);white-space:nowrap}
+.attention-banner{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;background:#3a2f12;border:1px solid #7c5a12;color:#fde68a;border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:14px;line-height:1.45}
+.attention-banner button{flex:none}
+.home-search{margin:0 0 14px}
+.home-search label{display:block;font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:var(--sim-muted);font-family:ui-monospace,monospace;font-weight:600;margin-bottom:6px}
+.home-search input{width:100%;background:#0a1526;border:1px solid var(--sim-line);border-radius:999px;color:var(--sim-ink);padding:11px 16px;font:inherit;font-size:14.5px;min-height:44px}
+.home-search input::placeholder{color:var(--sim-muted)}
+.search-empty{display:none;background:var(--sim-panel2);border:1px dashed var(--sim-line);border-radius:12px;padding:14px;font-size:14px;color:var(--sim-muted);margin-bottom:14px}
+.search-empty.show{display:block}
+.top-actions{display:flex;gap:6px;align-items:flex-start;flex:none}
+.star-btn{appearance:none;background:transparent;border:1px solid var(--sim-line);color:var(--sim-muted);width:36px;height:36px;min-height:36px;border-radius:999px;display:grid;place-items:center;cursor:pointer;font-size:17px;line-height:1;padding:0}
+.star-btn[aria-pressed="true"]{color:var(--sim-amber);border-color:var(--sim-amber);background:#2a230f}
+.changed-line{font-size:12px;color:var(--sim-muted);font-family:ui-monospace,monospace}
+.batt-val{font-family:ui-monospace,monospace;font-size:12px;color:var(--sim-muted);white-space:nowrap}
+.batt-val.low{color:var(--sim-amber);font-weight:700}
+.fav-card .device-visual{display:none}
+/* smartphone frame around the simulator */
+.phone{position:relative;width:min(400px,100%);margin:10px auto 6px;background:#04070d;border:1px solid #2c425f;border-radius:52px;padding:11px;box-shadow:0 24px 60px rgba(0,0,0,.45),inset 0 0 0 2px #16283f}
+.phone::before{content:"";position:absolute;right:-3px;top:170px;width:3px;height:84px;border-radius:0 3px 3px 0;background:#243a57}
+.phone::after{content:"";position:absolute;left:-3px;top:140px;width:3px;height:120px;border-radius:3px 0 0 3px;background:#243a57}
+.phone-notch{position:absolute;top:23px;left:50%;transform:translateX(-50%);width:13px;height:13px;border-radius:50%;background:#0a0f0d;border:2px solid #1d3350;z-index:6}
+.phone-screen{border-radius:42px;overflow:hidden;background:var(--sim-bg);display:flex;flex-direction:column}
+.phone-statusbar{display:flex;justify-content:space-between;align-items:center;padding:12px 24px 6px;background:#0e1a30;color:#f3f5f7;font-size:12.5px;font-weight:600}
+.phone-status-icons{display:inline-flex;align-items:center;gap:6px;color:#d7e3f2}
+.phone-homebar{background:var(--sim-panel);display:flex;justify-content:center;padding:8px 0 10px}
+.phone-homebar span{display:block;width:120px;height:5px;border-radius:999px;background:#33507a}
+.phone .sim{border:none;border-radius:0}
+.phone .sim-top{padding:10px 12px;gap:8px}
+.phone .sim-url{font-size:12px;padding:6px 10px}
+.phone .sim-status{font-size:12px;gap:6px 12px}
+.phone .sim-tabs{flex-wrap:nowrap;padding:8px 8px 0;gap:4px}
+.phone .sim-tab{flex:1 1 0;text-align:center;font-size:11px;letter-spacing:-.02em;padding:10px 1px;white-space:nowrap}
+.phone .sim-body{padding:14px;min-height:600px}
+.phone .device-grid{grid-template-columns:1fr}
+.phone .settings-grid{grid-template-columns:1fr}
+.phone .sim-toolbar h3{font-size:15px}
+@media(max-width:480px){.phone{border:none;border-radius:0;padding:0;box-shadow:none;background:transparent;width:100%}.phone::before,.phone::after,.phone-notch,.phone-statusbar,.phone-homebar{display:none!important}.phone-screen{border-radius:16px}.sim-outer{padding:6px;border-radius:16px}.phone .sim-body{min-height:540px}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <a class="brand" href="#top"><span class="brand-mark" style="font-size:11px">ESP</span> ESPDomo</a>
+    <nav class="nav" aria-label="Page">
+      <a href="#benefits">Benefits</a>
+      <a href="#simulator">Simulator</a>
+      <a href="#automations">Automations</a>
+      <a href="#home-assistant">Home Assistant</a>
+      <a href="#status">Status</a>
+      <a class="btn btn-primary" href="https://github.com/rschiefer/EspDomo" target="_blank" rel="noopener" style="min-height:40px;padding:9px 14px;font-size:14px">GitHub: rschiefer/EspDomo</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <div class="wrap">
+    <div class="hero">
+      <div class="hero-grid">
+        <div>
+          <div class="mono" style="font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:600">ESP32-S3 hub, open source (MIT)</div>
+          <h1>A whole smart home hub, <em>on one small board.</em></h1>
+          <p class="lede">A Home Assistant style hub, with devices, entities, rooms and automations, that runs entirely on one small board and controls your Z-Wave, Wi-Fi, and Bluetooth Mesh devices locally. No cloud, no account, no subscription.</p>
+          <div class="hero-actions">
+            <a class="btn btn-teal" href="#simulator">Try the simulator below</a>
+            <a class="btn btn-ghost" href="https://github.com/rschiefer/EspDomo" target="_blank" rel="noopener">Follow development on GitHub</a>
+          </div>
+          <p class="hero-note">Not for sale yet. GitHub is the only place to follow it.</p>
+          <div class="fact-row" aria-label="Key facts">
+            <span class="fact"><b>Hardware</b> ESP32-S3 + Zooz ZST39</span>
+            <span class="fact"><b>UI</b> espdomo.local</span>
+            <span class="fact"><b>Devices today</b> Z-Wave, Wi-Fi, Bluetooth Mesh, cameras</span>
+            <span class="fact"><b>Runs</b> 100% local</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+        <!-- KEY BENEFITS -->
+    <section id="benefits" style="padding-bottom:6px">
+      <div class="section-head">
+        <h2>Key benefits</h2>
+        <p>Three reasons to run a hub on a microcontroller instead of a server.</p>
+      </div>
+      <div class="benefits">
+        <div class="benefit">
+          <h3>Boot time and speed</h3>
+          <p>There is nothing to boot but the hub. No server process to start and no cloud sign-in to wait for: power it on and it is running your automations on the device itself. Power cut at 2 a.m.? It comes back on its own, no login, no dashboard to reopen.</p>
+        </div>
+        <div class="benefit">
+          <h3>Many kinds of devices today</h3>
+          <p>Z-Wave, Wi-Fi plugs and switches, Bluetooth Mesh lights, and IP cameras all work today, each as its own provider in one hub. Zigbee, Matter, and Thread are next on the roadmap.</p>
+          <div class="proto-chips" aria-label="Protocol support status">
+            <span class="chip"><b>Today</b> Z-Wave</span>
+            <span class="chip"><b>Today</b> Sercomm/VistaCam IP cameras</span>
+            <span class="chip"><b>Today</b> Wi-Fi plugs and switches (Kasa, Tasmota, Shelly, Tuya)</span>
+            <span class="chip"><b>Today</b> Bluetooth Mesh lights</span>
+            <span class="chip road"><b>Roadmap</b> Zigbee</span>
+            <span class="chip road"><b>Roadmap</b> Matter</span>
+            <span class="chip road"><b>Roadmap</b> Thread</span>
+          </div>
+        </div>
+        <div class="benefit">
+          <h3>Easy to use</h3>
+          <p>Open espdomo.local in any browser, no app to install and no account to create. Add device walks you through pairing step by step. Devices shown grouped by room, and automations read as plain sentences: When the front door opens, Then set the alarm to on. If you can read the rule, you already know what it does.</p>
+        </div>
+      </div>
+    </section>
+
+    
+    <!-- STEPS -->
+    <section aria-label="Getting started in three steps" style="padding:28px 0 6px">
+      <div class="steps">
+        <div class="step"><strong>1. Plug in</strong>An ESP32-S3 and a Z-Wave USB stick.</div>
+        <div class="step"><strong>2. Add devices</strong>Pair them from the web UI.</div>
+        <div class="step"><strong>3. Automate</strong>Write a rule in plain words and it runs on the hub.</div>
+      </div>
+    </section>
+
+    <!-- SIMULATOR -->
+    <section id="simulator" style="padding-top:18px">
+      <div class="section-head">
+        <h2>See what it feels like to use</h2>
+        <p>This demo follows ESPDomo's current dashboard: Home, Devices, Automations, Activity, and Settings in phone tabs. The door sensors, alarm, Kasa plug, and mesh bulb flows mirror real features tested on real hardware; battery and signal values are illustrative.</p>
+      </div>
+
+      <div class="try-box" style="margin-bottom:16px">
+          <strong>Try this in 60 seconds</strong>
+          <ol>
+            <li>Open the Front door. The alarm sounds and the Activity log records it.</li>
+            <li>Turn the alarm off, switch the automation off, and open the door again.</li>
+            <li>Toggle the light and drag the bulb brightness.</li>
+            <li>Arm the alarm Away, open the Front door, and disarm with the demo PIN before the siren sounds.</li>
+          </ol>
+        </div>
+
+      <div class="sim-outer">
+        <div class="sim-label">
+          <div><strong>ESPDomo Simulator</strong> <span class="sim-hint"> &nbsp;Demo only, not a live device. State resets when you reload.</span></div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="reset-btn" id="resetDemoBtn" type="button">Reset demo</button><span class="sim-badge">Simulator / Demo</span></div>
+        </div>
+        <div class="phone">
+          <div class="phone-notch" aria-hidden="true"></div>
+          <div class="phone-screen">
+            <div class="phone-statusbar" aria-hidden="true">
+              <span class="mono" id="phoneClock">9:41</span>
+              <span class="phone-status-icons">
+                <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor" aria-hidden="true"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></svg>
+                <svg width="25" height="12" viewBox="0 0 25 12" fill="none" aria-hidden="true"><rect x="0.5" y="0.5" width="21" height="11" rx="3.5" stroke="currentColor" opacity=".5"/><rect x="2" y="2" width="15" height="8" rx="2" fill="currentColor"/><path d="M23.5 4v4a2.2 2.2 0 0 0 0-4z" fill="currentColor" opacity=".5"/></svg>
+              </span>
+            </div>
+        <div class="sim" aria-label="ESPDomo web UI simulator">
+          <div id="phoneFeedback" class="phone-feedback" role="status" aria-live="polite"></div>
+          <div class="sim-top">
+            <span class="sim-url"><span class="dot" aria-hidden="true"></span> http://espdomo.local/home</span>
+            <div class="sim-status"><span>Controller: <b>Ready</b></span><span>Region: <b>USA</b></span><span>Devices: <b id="nodeCount">6</b></span><span>WiFi: <b>-58 dBm</b></span><span id="simClock" class="mono"></span></div>
+            <button class="bell-btn" id="bellBtn" type="button" aria-label="Notifications">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+              <span class="bell-badge" id="bellBadge">0</span>
+            </button>
+          </div>
+          <div class="notif-panel" id="notifPanel">
+            <strong>Notifications</strong>
+            <ul id="notifList"><li>No notifications yet.<span>They appear here, and as a phone push when that is set up.</span></li></ul>
+          </div>
+          <div id="alarmBanner" class="alarm-banner" role="alert"><span>Alarm sounding</span><button type="button" id="alarmBannerBtn">Turn off siren</button></div>
+          <div class="sim-tabs" role="tablist" aria-label="Simulator views">
+            <button class="sim-tab" role="tab" aria-selected="true" data-tab="home" id="tab-home">Home</button>
+            <button class="sim-tab" role="tab" aria-selected="false" data-tab="devices" id="tab-devices">Devices</button>
+            <button class="sim-tab" role="tab" aria-selected="false" data-tab="automations" id="tab-automations">Automations</button>
+            <button class="sim-tab" role="tab" aria-selected="false" data-tab="activity" id="tab-activity">Activity<span class="unread-dot" id="activityDot" aria-label="New activity"></span></button>
+            <button class="sim-tab" role="tab" aria-selected="false" data-tab="settings" id="tab-settings">Settings</button>
+          </div>
+          <div class="sim-body">
+            <!-- HOME -->
+            <div class="sim-pane active" id="pane-home" role="tabpanel" aria-labelledby="tab-home">
+              <div id="hintBar" class="hint-bar"><span><strong>Start here:</strong> tap Open door on the Front door card</span><button type="button" id="hintDismiss" aria-label="Dismiss hint">&times;</button></div>
+              <div id="attentionBanner" class="attention-banner" role="alert"><span><strong>Needs attention:</strong> Back door battery is low at 15%. Replace it soon so the sensor keeps reporting.</span><button class="sbtn" type="button" id="attentionBtn">View batteries</button></div>
+              <div id="pairBanner" class="pair-banner" aria-live="polite"></div>
+              <div class="sim-toolbar">
+                <h3>Home</h3>
+                <div class="sim-actions">
+                  <button class="sbtn primary" id="addDeviceBtnHome" type="button">+ Add device</button>
+                  <button class="sbtn" id="healBtnHome" type="button">Heal network</button>
+                </div>
+              </div>
+              <p class="sim-caption">Heal network: Rebuilds the mesh routing table</p>
+              <div class="home-search">
+                <label for="homeSearch">Search devices</label>
+                <input type="search" id="homeSearch" placeholder="Search by device name, for example light or door" autocomplete="off">
+              </div>
+              <div class="search-empty" id="searchEmpty">No devices match your search. Try a shorter word, or clear the search to see everything again.</div>
+              <div class="room" id="favRoom"><h4>Favourites</h4>
+                <div class="device-grid" id="favGrid"></div>
+              </div>
+
+              <div class="room"><h4>Entry</h4>
+                <div class="device-grid">
+                  <article class="device" id="dev-front">
+                    <div class="device-top"><div><div class="device-name">Front door</div><div class="device-sub">Door sensor, Node 2, Battery 92%<span class="prov-tag">Z-Wave</span></div></div><span class="top-actions"><span class="state-pill" id="pill-front">Closed</span><button class="star-btn" type="button" data-star="front" aria-pressed="false" aria-label="Star this device as a favourite" title="Add to Favourites">☆</button></span></div>
+                    <div class="device-visual"><div class="door-visual" aria-hidden="true"></div></div>
+                    <div class="changed-line" id="changed-front">changed 6 min ago</div>
+                    <div class="device-controls"><button class="sbtn pulse-first" id="frontDoorBtn" type="button" data-door="front">Open door</button></div>
+                  </article>
+                  <article class="device" id="dev-alarm">
+                    <div class="device-top"><div><div class="device-name">Alarm panel</div><div class="device-sub">Alarm panel, siren Node 5<span class="prov-tag">Z-Wave</span></div></div><span class="top-actions"><span class="state-pill" id="pill-alarm">Disarmed</span><button class="star-btn" type="button" data-star="alarm" aria-pressed="false" aria-label="Star this device as a favourite" title="Add to Favourites">☆</button></span></div>
+                    <div class="device-visual"><span class="siren" id="sirenText">SIREN READY, SILENT</span></div>
+                    <p class="panel-note" id="panelNote">Closing the door will not stop the siren; turn it off here, or disarm the panel with the PIN.</p>
+                    <div class="arm-row" role="group" aria-label="Arm the alarm panel">
+                      <button class="sbtn" type="button" data-arm="away">Arm Away</button>
+                      <button class="sbtn" type="button" data-arm="home">Arm Home</button>
+                      <button class="sbtn" type="button" data-arm="night">Arm Night</button>
+                    </div>
+                    <div class="pin-area" id="pinArea" style="display:none">
+                      <div class="pin-display" id="pinDots" aria-live="polite">Enter PIN</div>
+                      <div class="pin-pad" role="group" aria-label="PIN pad">
+                        <button type="button" data-pin="1">1</button><button type="button" data-pin="2">2</button><button type="button" data-pin="3">3</button>
+                        <button type="button" data-pin="4">4</button><button type="button" data-pin="5">5</button><button type="button" data-pin="6">6</button>
+                        <button type="button" data-pin="7">7</button><button type="button" data-pin="8">8</button><button type="button" data-pin="9">9</button>
+                        <button type="button" data-pin="clear">Clear</button><button type="button" data-pin="0">0</button><button type="button" data-pin="del">Del</button>
+                      </div>
+                      <p class="panel-note">Demo PIN: 1234, shown for the demo only. Five wrong PINs lock the real keypad for a minute.</p>
+                      <button class="sbtn primary" type="button" id="pinDisarmBtn" style="width:100%;margin-top:10px">Disarm</button>
+                    </div>
+                    <div class="changed-line" id="changed-alarm">changed 18 min ago</div>
+                    <div class="device-controls"><button class="sbtn" type="button" id="alarmToggleBtn">Turn on siren</button></div>
+                  </article>
+                  <article class="device not-added" id="dev-porch">
+                    <div class="device-top"><div><div class="device-name">Porch plug</div><div class="device-sub">TP-Link Kasa plug, with energy monitoring<span class="prov-tag">Wi-Fi</span></div></div><span class="top-actions"><span class="state-pill" id="pill-porch">Not added</span><button class="star-btn" type="button" data-star="porch" aria-pressed="false" aria-label="Star this device as a favourite" title="Add to Favourites">☆</button></span></div>
+                    <div class="device-visual"><span class="siren" id="porchPower">POWER 0 W</span></div>
+                    <p class="panel-note" id="porchNote">Found by the Nearby scan. Add it from the Devices tab.</p>
+                    <div class="changed-line" id="changed-porch">changed 4 min ago</div>
+                    <div class="device-controls"><button class="sbtn" type="button" id="porchToggleBtn" disabled>Turn on</button></div>
+                  </article>
+                  <article class="device" id="dev-back">
+                    <div class="device-top"><div><div class="device-name">Back door</div><div class="device-sub">Door sensor, Node 3, Battery 15%<span class="prov-tag">Z-Wave</span></div></div><span class="top-actions"><span class="state-pill" id="pill-back">Closed</span><button class="star-btn" type="button" data-star="back" aria-pressed="false" aria-label="Star this device as a favourite" title="Add to Favourites">☆</button></span></div>
+                    <div class="device-visual"><div class="door-visual" aria-hidden="true"></div></div>
+                    <div class="changed-line" id="changed-back">changed 11 min ago</div>
+                    <div class="device-controls"><button class="sbtn" type="button" data-door="back">Open door</button></div>
+                  </article>
+                </div>
+              </div>
+
+              <div class="room"><h4>Garage</h4>
+                <div class="device-grid">
+                  <article class="device" id="dev-garage">
+                    <div class="device-top"><div><div class="device-name">Garage door</div><div class="device-sub">Door sensor, Node 4, Battery 81%<span class="prov-tag">Z-Wave</span></div></div><span class="top-actions"><span class="state-pill" id="pill-garage">Closed</span><button class="star-btn" type="button" data-star="garage" aria-pressed="false" aria-label="Star this device as a favourite" title="Add to Favourites">☆</button></span></div>
+                    <div class="device-visual"><div class="door-visual" aria-hidden="true"></div></div>
+                    <div class="changed-line" id="changed-garage">changed 27 min ago</div>
+                    <div class="device-controls"><button class="sbtn" type="button" data-door="garage">Open door</button></div>
+                  </article>
+                </div>
+              </div>
+
+              <div class="room"><h4>Living Room</h4>
+                <div class="device-grid">
+                  <article class="device" id="dev-light">
+                    <div class="device-top"><div><div class="device-name">Ceiling light</div><div class="device-sub">Binary switch, Node 6<span class="prov-tag">Z-Wave</span></div></div><span class="top-actions"><span class="state-pill" id="pill-light">Off</span><button class="star-btn" type="button" data-star="light" aria-pressed="true" aria-label="Star this device as a favourite" title="Add to Favourites">★</button></span></div>
+                    <div class="device-visual"><div class="bulb" aria-hidden="true"></div></div>
+                    <div class="changed-line" id="changed-light">changed 9 min ago</div>
+                    <div class="device-controls"><button class="sbtn" type="button" id="lightToggleBtn">Turn on</button></div>
+                  </article>
+                  <article class="device not-added" id="dev-dimmer">
+                    <div class="device-top"><div><div class="device-name">Ceiling bulb</div><div class="device-sub">Sengled-style mesh bulb<span class="prov-tag">Bluetooth Mesh</span></div></div><span class="top-actions"><span class="state-pill" id="pill-dimmer">Not added</span><button class="star-btn" type="button" data-star="dimmer" aria-pressed="false" aria-label="Star this device as a favourite" title="Add to Favourites">☆</button></span></div>
+                    <div class="device-visual"><div class="bulb" id="dimmerBulb" aria-hidden="true"></div></div>
+                    <p class="panel-note" id="bulbNote">Found by the Nearby scan. Add it from the Devices tab.</p>
+                    <div>
+                      <div class="dim-row"><span>Brightness</span><span id="dimmerVal">0%</span></div>
+                      <input type="range" id="dimmerRange" min="0" max="99" value="0" aria-label="Ceiling bulb brightness" disabled>
+                    </div>
+                    <div class="changed-line" id="changed-dimmer">changed 15 min ago</div>
+                    <div class="device-controls"><button class="sbtn" type="button" id="dimmerToggleBtn" disabled>Turn on</button></div>
+                  </article>
+                  <article class="device" id="dev-new" style="display:none">
+                    <div class="device-top"><div><div class="device-name">Hall motion sensor</div><div class="device-sub">Motion sensor, Node 8, Battery, just added<span class="prov-tag">Z-Wave</span></div></div><span class="top-actions"><span class="state-pill" id="pill-new">Clear</span><button class="star-btn" type="button" data-star="new" aria-pressed="false" aria-label="Star this device as a favourite" title="Add to Favourites">☆</button></span></div>
+                    <div class="device-visual"><span class="siren" id="newSensorText">NO MOTION</span></div>
+                    <div class="changed-line" id="changed-new">changed 1 min ago</div>
+                    <div class="device-controls"><button class="sbtn" type="button" id="newSensorBtn">Simulate motion</button></div>
+                  </article>
+                </div>
+              </div>
+              <div id="homeToast" class="toast" role="status"></div>
+            </div>
+
+            <!-- DEVICES -->
+            <div class="sim-pane" id="pane-devices" role="tabpanel" aria-labelledby="tab-devices">
+              <div class="sim-toolbar"><h3>Devices</h3></div>
+              <h4 class="dev-h">Nearby scan</h4>
+              <p class="sim-caption" style="margin-top:0">The hub scans the home network, nearby Wi-Fi, and Bluetooth, and lists what it can add. One tap adds a device; it then asks for a name and a room. It also scans by itself and tells you when it finds something new.</p>
+              <div class="scan-row"><div><strong>TP-Link Kasa plug</strong><span>Wi-Fi plug found on the home network. Local control, no cloud account.</span></div><button class="sbtn" type="button" id="addPorchBtn">Add</button></div>
+              <div class="scan-row"><div><strong>Bluetooth Mesh bulb</strong><span>Sengled-style bulb, not joined to any mesh yet. The hub joins it itself.</span></div><button class="sbtn" type="button" id="addBulbBtn">Add</button></div>
+              <h4 class="dev-h">Signal strength, weakest first</h4>
+              <p class="sim-caption" style="margin-top:0">How well the hub hears each device, on a map and in this list on the real hub. Readings are kept across restarts.</p>
+              <div>
+                <div class="signal-row"><span class="signal-name">Garage door</span><span class="signal-bar"><i style="width:22%;background:var(--sim-amber)"></i></span><span class="signal-val">-78 dBm, Weak</span></div>
+                <div class="signal-row"><span class="signal-name">Back door</span><span class="signal-bar"><i style="width:38%"></i></span><span class="signal-val">-71 dBm, OK</span></div>
+                <div class="signal-row"><span class="signal-name">Front door</span><span class="signal-bar"><i style="width:55%"></i></span><span class="signal-val">-64 dBm, OK</span></div>
+                <div class="signal-row"><span class="signal-name">Alarm siren</span><span class="signal-bar"><i style="width:76%;background:var(--sim-green)"></i></span><span class="signal-val">-52 dBm, Strong</span></div>
+              </div>
+              <h4 class="dev-h">Batteries</h4>
+              <p class="sim-caption" style="margin-top:0">Battery levels, lowest first. A device at 20% or less flags Needs attention on Home.</p>
+              <div>
+                <div class="signal-row"><span class="signal-name">Back door</span><span class="signal-bar"><i style="width:15%;background:var(--sim-amber)"></i></span><span class="batt-val low">15%, Low, needs attention</span></div>
+                <div class="signal-row"><span class="signal-name">Garage door</span><span class="signal-bar"><i style="width:81%"></i></span><span class="batt-val">81%</span></div>
+                <div class="signal-row"><span class="signal-name">Front door</span><span class="signal-bar"><i style="width:92%;background:var(--sim-green)"></i></span><span class="batt-val">92%</span></div>
+              </div>
+              <div id="devicesToast" class="toast" role="status"></div>
+            </div>
+
+            <!-- AUTOMATIONS -->
+            <div class="sim-pane" id="pane-automations" role="tabpanel" aria-labelledby="tab-automations">
+              <div class="sim-toolbar"><h3>Automations</h3><div class="sim-actions"><span><button class="sbtn explain-btn" type="button" id="addAutoBtn">+ Add</button><span class="demo-tag">About this in the real hub</span></span></div></div>
+              <p style="color:var(--sim-muted);font-size:14px;margin-top:0">Rules run on the ESP32 itself, so they keep working without a browser, a phone, or the internet. A condition fires once when it becomes true, and fires again only after it has been false.</p>
+
+              <article class="auto-card" id="auto1">
+                <div class="auto-head"><div><div class="auto-title">Front door opens, sound the alarm</div><div class="auto-meta" id="auto1Meta">Last triggered: never, in this demo session</div></div><div><button class="switch-btn" type="button" role="switch" aria-checked="true" aria-label="Enable front door alarm automation" id="auto1Switch"></button><div class="switch-label" id="auto1Label">Enabled</div></div></div>
+                <div class="auto-rule">When <b>Front door, Door</b> is <b>Open</b>, Then set <b>Alarm, Siren</b> to <b>On</b></div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="sbtn" type="button" id="runAuto1Btn">Run now</button><button class="sbtn" type="button" id="testAutoHintBtn">Test it: open Front door</button></div>
+              </article>
+
+              <article class="auto-card">
+                <div class="auto-head"><div><div class="auto-title">Night lights off</div><div class="auto-meta">Time rule, runs even if you never open this page</div></div><div><button class="switch-btn" type="button" role="switch" aria-checked="true" aria-label="Enable night lights automation" data-demo-switch></button><div class="switch-label">Enabled</div></div></div>
+                <div class="auto-rule">At <b>23:00</b> on <b>Mon, Tue, Wed, Thu, Fri, Sat, Sun</b>, Then set <b>Ceiling light</b> to <b>Off</b> and set <b>Ceiling bulb</b> to <b>Off</b></div>
+              </article>
+
+              <article class="auto-card">
+                <div class="auto-head"><div><div class="auto-title">Garage left open</div><div class="auto-meta">Uses a hold time, so a quick in and out does not fire it</div></div><div><button class="switch-btn" type="button" role="switch" aria-checked="false" aria-label="Enable garage automation" data-demo-switch></button><div class="switch-label">Disabled</div></div></div>
+                <div class="auto-rule">When <b>Garage door, Door</b> is <b>Open</b> for <b>300 s</b>, Only between <b>22:00 and 06:00</b>, Then set <b>Alarm, Siren</b> to <b>On</b></div>
+                <p style="font-size:13px;color:var(--sim-muted);margin:10px 0 0">Rule shape in the real UI: When a device value is, above, below, or changes (optionally for N seconds), Then set a device value, on up to 4 devices. Time rules use “at hh:mm on days” with an optional “Only between” window that can cross midnight.</p>
+              </article>
+              <div id="autoToast" class="toast" role="status"></div>
+            </div>
+
+            <!-- ACTIVITY -->
+            <div class="sim-pane" id="pane-activity" role="tabpanel" aria-labelledby="tab-activity">
+              <div class="sim-toolbar"><h3>Activity log</h3><div class="sim-actions"><button class="sbtn" type="button" id="clearLogBtn">Clear demo log</button></div></div>
+              <ul class="log-list" id="logList"></ul>
+            </div>
+
+            <!-- SETTINGS -->
+            <div class="sim-pane" id="pane-settings" role="tabpanel" aria-labelledby="tab-settings">
+              <div class="sim-toolbar"><h3>Settings</h3><span style="font-size:13px;color:var(--sim-muted)">Firmware v0.3.0, ESP32-S3, uptime in demo resets on reload</span></div>
+              <div id="pairBanner2" class="pair-banner" aria-live="polite"></div>
+              <div class="settings-grid">
+                <div class="setting-card">
+                  <h4>Z-Wave controller</h4>
+                  <p>Home ID and node registry live on the stick and are reconciled on startup. Add and Remove are greyed out while a backup has the radio off.</p>
+                  <div class="field">
+                    <button class="sbtn" type="button" id="addDeviceBtnSettings">Add device</button>
+                    <span><button class="sbtn explain-btn" type="button" id="removeDeviceBtn">Remove device</button><span class="demo-tag">About this in the real hub</span></span>
+                    <button class="sbtn" type="button" id="healBtnSettings">Heal network</button>
+                    <button class="sbtn" type="button" id="backupBtn">Back up controller</button>
+                  </div>
+                  <p style="margin-top:12px" id="controllerStatus">Controller ready. Region USA, 6 devices, no inclusion in progress.</p>
+                </div>
+                <div class="setting-card">
+                  <h4>MQTT and Home Assistant</h4>
+                  <p>Devices appear in Home Assistant automatically through MQTT discovery, with per-device availability and a controller device for pairing, heal, and backup buttons.</p>
+                  <div class="field"><input id="mqttBroker" value="mqtt://192.168.1.10:1883" aria-label="MQTT broker address"><button class="sbtn" type="button" id="mqttToggleBtn" role="switch" aria-checked="false" style="min-width:110px">MQTT: Off</button></div>
+                </div>
+                <div class="setting-card">
+                  <h4>Remote access</h4>
+                  <p>Remote access: Tailscale, via MicroLink. Reach the hub from anywhere at its tailnet address, with no ports opened on your router. The web password still applies.</p>
+                  <div class="field"><span><button class="sbtn explain-btn" type="button" id="tailscaleBtn">Join my tailnet</button><span class="demo-tag">About this in the real hub</span></span></div>
+                </div>
+                <div class="setting-card">
+                  <h4>Backup</h4>
+                  <p>Controller backup plus a one-file full backup. Download verified on the board.</p>
+                  <div class="field"><button class="sbtn primary" type="button" id="fullBackupBtn">Download full backup</button><span><button class="sbtn explain-btn" type="button" id="listBackupsBtn">List saved backups</button><span class="demo-tag">About this in the real hub</span></span></div>
+                  <p style="margin-top:10px" id="backupStatus">Last backup in this demo: none yet.</p>
+                </div>
+                <div class="setting-card">
+                  <h4>Firmware update, WiFi, and access</h4>
+                  <p>OTA firmware upload with rollback, WiFi setup, and optional password protection.</p>
+                  <div class="field"><span><button class="sbtn explain-btn" type="button" id="otaBtn">Upload firmware (.bin)</button><span class="demo-tag">About this in the real hub</span></span><button class="sbtn" type="button" id="rebootBtn">Reboot</button></div>
+                </div>
+              </div>
+              <div id="settingsToast" class="toast" role="status"></div>
+            </div>
+
+          </div>
+        </div>
+            <div class="phone-homebar" aria-hidden="true"><span></span></div>
+          </div>
+        </div>
+      </div>
+      <p style="margin-top:16px;font-size:16px"><strong>Like what you just tried?</strong> Star the repo on GitHub to follow the next release. <a href="https://github.com/rschiefer/EspDomo" target="_blank" rel="noopener">github.com/rschiefer/EspDomo</a></p>
+    </section>
+
+    <section id="automations">
+      <div class="section-head"><h2>Automations that live on the hub</h2></div>
+      <div class="simple-body">
+        <p>Rules run on the ESP32 itself, with no server and no app. They read as plain sentences:</p>
+      </div>
+      <ul class="rule-examples">
+        <li>When Front door opens, Then set Alarm to on.</li>
+        <li>When Back door is open for 5 minutes, Then set Alarm to on.</li>
+        <li>At 07:00 on weekdays, Then set Ceiling light to on.</li>
+      </ul>
+      <div class="simple-body"><p>Scenes and helpers (a toggle, a choice, a timer) join plain rules, with sunrise and sunset triggers.</p></div>
+      <div class="simple-body"><p>Commands for sleeping battery devices are queued and delivered when the device wakes up.</p></div>
+    </section>
+
+    <section style="padding-top:6px">
+      <div class="section-head"><h2>What works today</h2><p>Verified on the real ZST39 stick, unless noted:</p></div>
+      <ul class="check-list">
+        <li>Full Z-Wave host stack written for ESPDomo, with self-recovery if the stick locks up</li>
+        <li>Alarm panel with Away, Home, and Night modes, a PIN, and entry and exit delays</li>
+        <li>Wi-Fi plugs and switches from Kasa, Tasmota, Shelly, and Tuya, controlled locally with no cloud accounts</li>
+        <li>Bluetooth Mesh lights: the hub joins Sengled-style bulbs itself, no Echo needed</li>
+        <li>Sercomm and VistaCam IP cameras, with snapshots and motion</li>
+        <li>Scenes, helpers, and sunrise and sunset rules</li>
+        <li>Notifications, history, and a logbook that survive restarts</li>
+        <li>A signal strength map that shows which devices the hub hears weakly</li>
+        <li>Remote access over Tailscale, and controller backup in one file</li>
+      </ul>
+      <p style="margin-top:16px;color:var(--muted)">The full command class list lives in the README.</p>
+    </section>
+
+    <section id="home-assistant" style="padding-top:6px">
+      <div class="section-head"><h2>Works alongside Home Assistant</h2></div>
+      <div class="simple-body">
+        <p>Use ESPDomo on its own, or alongside Home Assistant. Turn on MQTT and its devices appear in Home Assistant automatically through discovery: switches, dimmers, sensors, meters, and scene buttons, each with availability and diagnostics. Remove a device from ESPDomo and it disappears from Home Assistant too.</p>
+      </div>
+    </section>
+
+    <section id="status" style="padding-top:6px">
+      <div class="honest">
+        <h3>Honest status: what is not in v0.3.0 yet</h3>
+        <p>S2 security is not done, so devices pair without encryption and locks are not supported yet. SmartStart and Z-Wave Long Range pairing are on the roadmap. MQTT discovery is host-tested and passed a loopback self-test on the board, but it has not yet run against a real broker over Wi-Fi. Zigbee, Matter, and Thread are future providers, not features you can use today. Tuya devices on protocol 3.4 or 3.5 are discovered but not controlled yet.</p>
+      </div>
+    </section>
+
+    <section style="padding-top:6px">
+      <div class="simple-body">
+        <p>Ready to build it? Setup lives in the <a href="https://github.com/rschiefer/EspDomo" target="_blank" rel="noopener">README on GitHub</a>.</p>
+      </div>
+    </section>
+
+    <section id="stay-in-the-loop" style="padding-top:6px">
+      <div class="section-head"><h2>Stay in the loop</h2></div>
+      <div class="loop-grid">
+        <div class="loop-card">
+          <h3>Get update emails</h3>
+          <p>Occasional emails when a new release lands. No spam, unsubscribe any time.</p>
+          <form class="loop-form" id="notifyForm">
+            <label class="sr-only" for="notifyEmail" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">Email address</label>
+            <input type="email" id="notifyEmail" name="email" placeholder="you@example.com" required autocomplete="email">
+            <button class="btn btn-teal" type="submit" style="padding:10px 16px;font-size:14px">Notify me</button>
+          </form>
+          <p class="loop-note">Or email <a href="mailto:updates@espdomo.com">updates@espdomo.com</a> yourself.</p>
+        </div>
+        <div class="loop-card">
+          <h3>Request a feature or hardware</h3>
+          <p>Want a feature, or support for a device you own? Open a request on GitHub.</p>
+          <div class="loop-actions">
+            <a class="btn btn-ghost" href="https://github.com/rschiefer/EspDomo/issues/new?title=%5BFeature%20request%5D%20" target="_blank" rel="noopener">Request a feature</a>
+            <a class="btn btn-ghost" href="https://github.com/rschiefer/EspDomo/issues/new?title=%5BHardware%20request%5D%20" target="_blank" rel="noopener">Request hardware support</a>
+          </div>
+        </div>
+        <div class="loop-card">
+          <h3>Tip jar</h3>
+          <p>ESPDomo is free and open source. Tips are optional and go toward test hardware for the bench.</p>
+          <div class="loop-actions">
+            <a class="btn btn-primary" href="https://labscout.gumroad.com/coffee" target="_blank" rel="noopener">Leave a tip</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section style="padding-top:6px">
+      <div class="section-head"><h2>Follow along, or build it yourself</h2></div>
+      <div class="simple-body">
+        <p>ESPDomo is open source under the MIT License and not for sale yet. Star or watch the repo on GitHub and you will see every release as it lands.</p>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
+        <a class="btn btn-primary" href="https://github.com/rschiefer/EspDomo" target="_blank" rel="noopener">github.com/rschiefer/EspDomo</a>
+        <a class="btn btn-ghost" href="#simulator">Back to the simulator</a>
+      </div>
+      <p style="font-size:13px;color:var(--muted);margin-top:18px">Z-Wave, Zooz, Sercomm, VistaCam, and Home Assistant are trademarks of their owners. ESPDomo is not affiliated with them.</p>
+    </section>
+
+  </div>
+</main>
+
+<footer>
+  <div class="wrap" style="display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap">
+    <span>ESPDomo, a small, self-contained smart-home hub on an ESP32-S3. MIT License.</span>
+    <span><a href="https://github.com/rschiefer/EspDomo" target="_blank" rel="noopener">GitHub: rschiefer/EspDomo</a> &nbsp;·&nbsp; <a href="#simulator">Simulator</a></span>
+  </div>
+</footer>
+
+<script>
+(function(){
+  var state={front:false,back:false,garage:false,light:false,dimmer:0,dimmerOn:false,alarm:false,auto1:true,mqtt:false,nodeCount:6,paired:false,pairing:false,porch:false,porchAdded:false,bulbAdded:false,panel:'disarmed',pin:'',pinWrong:0,pinLocked:false,notifCount:0,panelLeft:0,favs:{light:true},changed:{front:Date.now()-6*60000,alarm:Date.now()-18*60000,porch:Date.now()-4*60000,back:Date.now()-11*60000,garage:Date.now()-27*60000,light:Date.now()-9*60000,dimmer:Date.now()-15*60000,new:Date.now()-1*60000}};
+  var defaultChanged={front:6,alarm:18,porch:4,back:11,garage:27,light:9,dimmer:15,new:1};
+  function nowTime(){var d=new Date();return d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});}
+  function clockTick(){var el=document.getElementById('simClock'); if(el) el.textContent=nowTime(); var pc=document.getElementById('phoneClock'); if(pc){var d=new Date(); pc.textContent=d.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}).replace(/\s?[AP]M/i,'');}}
+  clockTick(); setInterval(clockTick,1000);
+  var logList=document.getElementById('logList');
+  function addLog(msg,tag){
+    if(!logList) return;
+    var activityPane=document.getElementById('pane-activity'); var dot=document.getElementById('activityDot'); if(dot && activityPane && !activityPane.classList.contains('active')) dot.classList.add('show');
+    var li=document.createElement('li');
+    var t=document.createElement('span'); t.className='log-time'; t.textContent=nowTime();
+    var m=document.createElement('span'); m.textContent=msg;
+    li.appendChild(t);
+    if(tag){var tg=document.createElement('span'); tg.className='log-tag '+tag; tg.textContent=tag==='auto'?'AUTOMATION':(tag==='sys'?'SYSTEM':'DEVICE'); li.appendChild(tg);}
+    li.appendChild(m);
+    logList.prepend(li);
+    while(logList.children.length>40) logList.removeChild(logList.lastChild);
+  }
+  var feedbackTimer=null;
+  function toast(id,msg){var el=document.getElementById('phoneFeedback'); if(!el) return; el.textContent=msg; el.classList.add('show'); if(feedbackTimer) clearTimeout(feedbackTimer); feedbackTimer=setTimeout(function(){el.classList.remove('show')},6000);}
+
+  // Home search, favourites, last changed, attention
+  function fmtChanged(ts){
+    var diff=Date.now()-ts;
+    if(diff<45000) return 'changed just now';
+    var mins=Math.max(1,Math.round(diff/60000));
+    return 'changed '+mins+' min ago';
+  }
+  function renderChanged(id){
+    var el=document.getElementById('changed-'+id);
+    if(el && state.changed[id]) el.textContent=fmtChanged(state.changed[id]);
+  }
+  function renderAllChanged(){ Object.keys(defaultChanged).forEach(renderChanged); syncFavs(); }
+  function touchChanged(id){ state.changed[id]=Date.now(); renderChanged(id); syncFavs(); }
+  var lastPillText={};
+  document.querySelectorAll('.state-pill[id^="pill-"]').forEach(function(pill){
+    var id=pill.id.replace('pill-',''); lastPillText[id]=pill.textContent;
+    var obs=new MutationObserver(function(){
+      if(pill.textContent!==lastPillText[id]){ lastPillText[id]=pill.textContent; touchChanged(id); }
+    });
+    obs.observe(pill,{childList:true,characterData:true,subtree:true});
+  });
+  setInterval(renderAllChanged,20000);
+  function syncFavs(){
+    document.querySelectorAll('.fav-card').forEach(function(card){
+      var id=card.getAttribute('data-fav-id'); if(!id) return;
+      var orig=document.getElementById('dev-'+id); var pill=document.getElementById('pill-'+id);
+      var fp=card.querySelector('.fav-pill');
+      if(fp && pill){ fp.textContent=pill.textContent; fp.className='state-pill fav-pill'+(pill.className.replace('state-pill','')); }
+      var fc=card.querySelector('.fav-changed'); if(fc && state.changed[id]) fc.textContent=fmtChanged(state.changed[id]);
+      var fb=card.querySelector('.fav-action');
+      if(fb && orig){ var ob=orig.querySelector('.device-controls button'); if(ob){ fb.textContent=ob.textContent; fb.disabled=!!ob.disabled; } }
+      if(orig){ card.classList.toggle('is-on',orig.classList.contains('is-on')); card.classList.toggle('is-open',orig.classList.contains('is-open')); card.classList.toggle('is-alarm',orig.classList.contains('is-alarm')); }
+    });
+  }
+  function buildFavourites(){
+    var grid=document.getElementById('favGrid'); var room=document.getElementById('favRoom');
+    if(!grid||!room) return;
+    grid.innerHTML='';
+    var ids=Object.keys(state.favs).filter(function(k){return state.favs[k];});
+    room.style.display=ids.length?'':'none';
+    ids.forEach(function(id){
+      var orig=document.getElementById('dev-'+id); if(!orig) return;
+      var nameEl=orig.querySelector('.device-name'); if(!nameEl) return;
+      var art=document.createElement('article'); art.className='device fav-card'; art.setAttribute('data-fav-id',id);
+      var top=document.createElement('div'); top.className='device-top';
+      var nameWrap=document.createElement('div'); var nm=document.createElement('div'); nm.className='device-name'; nm.textContent=nameEl.textContent; nameWrap.appendChild(nm);
+      var sub=document.createElement('div'); sub.className='device-sub'; sub.textContent='Favourite, also shown in its room below'; nameWrap.appendChild(sub);
+      top.appendChild(nameWrap);
+      var fp=document.createElement('span'); fp.className='state-pill fav-pill'; fp.textContent=''; top.appendChild(fp);
+      art.appendChild(top);
+      var ch=document.createElement('div'); ch.className='changed-line fav-changed'; art.appendChild(ch);
+      var controls=document.createElement('div'); controls.className='device-controls';
+      var btn=document.createElement('button'); btn.className='sbtn fav-action'; btn.type='button'; btn.textContent='Toggle';
+      btn.addEventListener('click',function(){ var ob=orig.querySelector('.device-controls button'); if(ob && !ob.disabled) ob.click(); });
+      controls.appendChild(btn); art.appendChild(controls);
+      grid.appendChild(art);
+    });
+    syncFavs();
+    applySearch();
+  }
+  document.querySelectorAll('[data-star]').forEach(function(btn){
+    btn.addEventListener('click',function(){
+      var id=btn.getAttribute('data-star'); var on=!state.favs[id]; state.favs[id]=on;
+      btn.setAttribute('aria-pressed',on?'true':'false'); btn.textContent=on?'\u2605':'\u2606';
+      buildFavourites();
+      addLog((on?'Added to':'Removed from')+' Favourites in the simulator.','sys');
+    });
+  });
+  function applySearch(){
+    var input=document.getElementById('homeSearch'); var q=input?input.value.trim().toLowerCase():'';
+    var any=false;
+    document.querySelectorAll('#pane-home .room').forEach(function(room){
+      var visibleInRoom=0;
+      room.querySelectorAll('.device').forEach(function(card){
+        if(card.id==='dev-new' && !state.paired){ card.style.display='none'; return; }
+        var nm=card.querySelector('.device-name'); var name=nm?nm.textContent.toLowerCase():'';
+        var match=!q||name.indexOf(q)!==-1;
+        card.style.display=match?'':'none';
+        if(match){ visibleInRoom++; any=true; }
+      });
+      if(room.id==='favRoom'){
+        var hasFavs=Object.keys(state.favs).some(function(k){return state.favs[k];});
+        room.style.display=(hasFavs && visibleInRoom>0)?'':'none';
+      } else {
+        room.style.display=visibleInRoom>0?'':'none';
+      }
+    });
+    var empty=document.getElementById('searchEmpty'); if(empty) empty.classList.toggle('show', !!q && !any);
+  }
+  var searchInput=document.getElementById('homeSearch');
+  if(searchInput) searchInput.addEventListener('input',applySearch);
+  var attBtn=document.getElementById('attentionBtn');
+  if(attBtn) attBtn.addEventListener('click',function(){ goTabEarly('devices'); });
+  function goTabEarly(name){ var t=document.querySelector('[data-tab="'+name+'"]'); if(t) t.click(); }
+  buildFavourites();
+
+  // tabs
+  var tabs=document.querySelectorAll('.sim-tab');
+  tabs.forEach(function(tab){
+    tab.addEventListener('click',function(){
+      tabs.forEach(function(t){t.setAttribute('aria-selected','false')});
+      tab.setAttribute('aria-selected','true');
+      document.querySelectorAll('.sim-pane').forEach(function(p){p.classList.remove('active')});
+      document.getElementById('pane-'+tab.dataset.tab).classList.add('active');
+      if(tab.dataset.tab==='activity'){var d=document.getElementById('activityDot'); if(d) d.classList.remove('show');}
+    });
+  });
+  function goTab(name){document.querySelector('[data-tab="'+name+'"]').click();}
+  // doors
+  function renderDoor(id){
+    var open=state[id];
+    var card=document.getElementById('dev-'+id);
+    var pill=document.getElementById('pill-'+id);
+    var btn=document.querySelector('[data-door="'+id+'"]');
+    if(card) card.classList.toggle('is-open',open);
+    if(pill){pill.textContent=open?'Open':'Closed'; pill.className='state-pill'+(open?' open':'');}
+    if(btn) btn.textContent=open?'Close door':'Open door';
+  }
+  function setDoor(id,open,source){
+    var was=state[id]; state[id]=open; renderDoor(id);
+    var label=id==='front'?'Front door':(id==='back'?'Back door':'Garage door');
+    if(was!==open) addLog(label+' '+(open?'opened':'closed')+'.', 'dev');
+    if(id==='front' && !was && open && source!=='automation'){
+      if(state.panel==='armed-away'||state.panel==='armed-home'||state.panel==='armed-night'){
+        startEntryDelay();
+      } else if(state.panel==='disarmed' && state.auto1){
+        setTimeout(function(){
+          if(state.front && state.auto1 && !state.alarm && state.panel==='disarmed'){
+            setAlarm(true,'automation');
+            var meta=document.getElementById('auto1Meta'); if(meta) meta.textContent='Last triggered: '+nowTime()+', in this demo session';
+            addLog('Automation "Front door opens, sound the alarm" fired: set Alarm, Siren to On.','auto');
+            toast('homeToast','Automation fired: Front door opened, so the alarm was set to On. Turn the alarm off from its card, or check the Activity log.');
+            goTab('home');
+          }
+        },450);
+      }
+    }
+  }
+  document.querySelectorAll('[data-door]').forEach(function(btn){
+    btn.addEventListener('click',function(){var id=btn.dataset.door; if(id==='front'){var fb=document.getElementById('frontDoorBtn'); if(fb) fb.classList.remove('pulse-first'); var hb=document.getElementById('hintBar'); if(hb) hb.style.display='none';} setDoor(id,!state[id]);});
+  });
+  var hintBtn=document.getElementById('hintDismiss'); if(hintBtn) hintBtn.addEventListener('click',function(){var hb=document.getElementById('hintBar'); if(hb) hb.style.display='none';});
+  var bannerBtn=document.getElementById('alarmBannerBtn'); if(bannerBtn) bannerBtn.addEventListener('click',function(){ setAlarm(false,'user'); if(state.panel==='triggered'){ clearPanelTimer(); state.panel='disarmed'; state.pin=''; renderPanel(); addLog('Alarm panel disarmed from the alarm banner.','sys'); } });
+  // alarm (siren)
+  var alarmBtn=document.getElementById('alarmToggleBtn');
+  function setAlarm(on,source){
+    state.alarm=on;
+    var card=document.getElementById('dev-alarm'); var txt=document.getElementById('sirenText');
+    if(card) card.classList.toggle('is-alarm',on);
+    if(txt) txt.textContent=on?'SIREN SOUNDING':'SIREN READY, SILENT';
+    if(alarmBtn) alarmBtn.textContent=on?'Turn off siren':'Turn on siren';
+    var ab=document.getElementById('alarmBanner'); if(ab) ab.classList.toggle('show',on);
+    if(on && source==='automation'){var ac=document.getElementById('dev-alarm'); if(ac && ac.scrollIntoView) ac.scrollIntoView({behavior:'smooth',block:'center'});}
+    addLog('Alarm, Siren '+(on?'turned on':'turned off')+(source==='automation'?' by automation.':(source==='panel'?' by the alarm panel.':' by you in the simulator.')), source==='automation'?'auto':'dev');
+  }
+  if(alarmBtn) alarmBtn.addEventListener('click',function(){setAlarm(!state.alarm,'user');});
+  // notifications bell
+  var bellBtn=document.getElementById('bellBtn'); var bellBadge=document.getElementById('bellBadge'); var notifPanel=document.getElementById('notifPanel'); var notifList=document.getElementById('notifList');
+  function addNotification(title,msg){
+    state.notifCount++;
+    if(bellBadge){bellBadge.textContent=state.notifCount; bellBadge.classList.add('show');}
+    if(notifList){
+      if(notifList.querySelector('li') && notifList.children.length===1 && notifList.textContent.indexOf('No notifications')===0) notifList.innerHTML='';
+      var li=document.createElement('li'); li.textContent=title; var sp=document.createElement('span'); sp.textContent=msg+' '+nowTime(); li.appendChild(sp); notifList.prepend(li);
+    }
+  }
+  if(bellBtn) bellBtn.addEventListener('click',function(){
+    if(notifPanel) notifPanel.classList.toggle('show');
+    state.notifCount=0; if(bellBadge){bellBadge.textContent='0'; bellBadge.classList.remove('show');}
+  });
+  // alarm panel
+  var panelTimer=null;
+  function clearPanelTimer(){ if(panelTimer){clearInterval(panelTimer); panelTimer=null;} }
+  function renderPanel(){
+    var pill=document.getElementById('pill-alarm'); var note=document.getElementById('panelNote'); var area=document.getElementById('pinArea');
+    var labels={'disarmed':'Disarmed','arming':'Arming','armed-away':'Armed Away','armed-home':'Armed Home','armed-night':'Armed Night','entry':'Entry delay','triggered':'Triggered'};
+    if(pill){ pill.textContent=labels[state.panel]||'Disarmed'; pill.className='state-pill'+(state.panel==='triggered'?' alarm':(state.panel==='arming'||state.panel==='entry'?' open':(state.panel.indexOf('armed')===0?' on':''))); }
+    if(area) area.style.display=state.panel==='disarmed'?'none':'';
+    var dots=document.getElementById('pinDots'); if(dots) dots.textContent=state.pinLocked?'Keypad locked':(state.pin? new Array(state.pin.length+1).join('•') : 'Enter PIN');
+    if(note){
+      if(state.panel==='arming') note.textContent='Exit delay: '+state.panelLeft+' s left to get out (shortened for the demo; the real default is 60 s).';
+      else if(state.panel==='entry') note.textContent='Entry delay: '+state.panelLeft+' s left. Disarm with the PIN before it ends (shortened for the demo; the real default is 30 s).';
+      else if(state.panel==='triggered') note.textContent='The alarm triggered and a notification was sent. Disarm with the PIN to silence the siren.';
+      else if(state.panel.indexOf('armed')===0) note.textContent='Armed. Opening the Front door starts the entry delay.';
+      else note.textContent='Closing the door will not stop the siren; turn it off here, or disarm the panel with the PIN.';
+    }
+  }
+  function startPanelCountdown(seconds,done){
+    clearPanelTimer(); state.panelLeft=seconds; renderPanel();
+    panelTimer=setInterval(function(){ state.panelLeft--; if(state.panelLeft<=0){ clearPanelTimer(); done(); } else renderPanel(); },1000);
+  }
+  function armPanel(mode){
+    if(state.panel!=='disarmed'){ toast('homeToast','The panel is already '+state.panel.replace('-',' ')+'. Disarm it with the PIN first.'); return; }
+    state.pin='';
+    if(mode==='away'){
+      state.panel='arming'; addLog('Alarm panel arming Away: exit delay started.','sys');
+      startPanelCountdown(5,function(){ state.panel='armed-away'; renderPanel(); addLog('Alarm panel is armed Away.','sys'); toast('homeToast','Alarm panel armed Away. Open the Front door to start the entry delay.'); });
+    } else {
+      state.panel='armed-'+mode; renderPanel();
+      addLog('Alarm panel is armed '+(mode==='home'?'Home':'Night')+'.','sys');
+      toast('homeToast','Alarm panel armed '+(mode==='home'?'Home':'Night')+'. Open the Front door to start the entry delay.');
+    }
+    renderPanel();
+  }
+  function startEntryDelay(){
+    state.panel='entry'; addLog('Front door opened while the panel was armed: entry delay started.','auto');
+    toast('homeToast','Entry delay running. Disarm the alarm panel with the demo PIN (1234) before it ends.');
+    startPanelCountdown(5,function(){
+      state.panel='triggered'; renderPanel();
+      if(!state.alarm) setAlarm(true,'panel');
+      addNotification('Alarm triggered','Front door opened while the panel was armed and the entry delay ended.');
+      addLog('Alarm panel triggered: the entry delay ended with the panel still armed. Notification sent.','auto');
+      goTab('home');
+    });
+    renderPanel();
+  }
+  function disarmPanel(){
+    clearPanelTimer();
+    var was=state.panel; state.panel='disarmed'; state.pin=''; state.pinWrong=0;
+    if(state.alarm) setAlarm(false,'panel');
+    renderPanel();
+    addLog('Alarm panel disarmed with the PIN.','sys');
+    toast('homeToast', was==='entry'?'Disarmed in time: the siren never sounded.':'Panel disarmed.');
+  }
+  document.querySelectorAll('[data-arm]').forEach(function(b){ b.addEventListener('click',function(){ armPanel(b.dataset.arm); }); });
+  document.querySelectorAll('[data-pin]').forEach(function(b){
+    b.addEventListener('click',function(){
+      if(state.pinLocked) return;
+      var k=b.dataset.pin;
+      if(k==='clear') state.pin='';
+      else if(k==='del') state.pin=state.pin.slice(0,-1);
+      else if(state.pin.length<10) state.pin+=k;
+      renderPanel();
+    });
+  });
+  var pinDisarmBtn=document.getElementById('pinDisarmBtn');
+  if(pinDisarmBtn) pinDisarmBtn.addEventListener('click',function(){
+    if(state.pinLocked){ toast('homeToast','Keypad is locked after five wrong PINs. On the real hub it unlocks after a minute.'); return; }
+    if(state.panel==='disarmed'){ toast('homeToast','The panel is not armed.'); return; }
+    if(state.pin==='1234'){ disarmPanel(); return; }
+    state.pinWrong++; state.pin=''; renderPanel();
+    addLog('Wrong PIN entered on the alarm panel ('+state.pinWrong+' of 5).','sys');
+    if(state.pinWrong>=5){
+      state.pinLocked=true; renderPanel();
+      toast('homeToast','Five wrong PINs: keypad locked. The real hub locks it for a minute; this demo unlocks in 10 seconds.');
+      setTimeout(function(){ state.pinLocked=false; state.pinWrong=0; renderPanel(); },10000);
+    } else {
+      toast('homeToast','Wrong PIN ('+state.pinWrong+' of 5). The demo PIN is 1234.');
+    }
+  });
+  // porch plug (Kasa, Wi-Fi)
+  var porchBtn=document.getElementById('porchToggleBtn');
+  function setPorch(on){
+    state.porch=on; var pill=document.getElementById('pill-porch'); var pw=document.getElementById('porchPower'); var card=document.getElementById('dev-porch');
+    if(card) card.classList.toggle('is-on',on);
+    if(pill){pill.textContent=on?'On':'Off'; pill.className='state-pill'+(on?' on':'');}
+    if(pw) pw.textContent='POWER '+(on?'38':'0')+' W';
+    if(porchBtn) porchBtn.textContent=on?'Turn off':'Turn on';
+    addLog('Porch plug turned '+(on?'on, drawing 38 W':'off')+'.','dev');
+  }
+  if(porchBtn) porchBtn.addEventListener('click',function(){ setPorch(!state.porch); });
+  var addPorchBtn=document.getElementById('addPorchBtn');
+  if(addPorchBtn) addPorchBtn.addEventListener('click',function(){
+    if(state.porchAdded) return;
+    state.porchAdded=true;
+    var card=document.getElementById('dev-porch'); if(card) card.classList.remove('not-added');
+    if(porchBtn) porchBtn.disabled=false;
+    var pill=document.getElementById('pill-porch'); if(pill){pill.textContent='Off'; pill.className='state-pill';}
+    var note=document.getElementById('porchNote'); if(note) note.textContent='Added. Controlled locally over Wi-Fi, no cloud account.';
+    addPorchBtn.textContent='Added'; addPorchBtn.disabled=true;
+    addLog('Porch plug added: TP-Link Kasa plug found by the Nearby scan, controlled locally over Wi-Fi.','sys');
+    toast('devicesToast','Porch plug added. Find it in Home, in the Entry room.');
+  });
+  var addBulbBtn=document.getElementById('addBulbBtn');
+  if(addBulbBtn) addBulbBtn.addEventListener('click',function(){
+    if(state.bulbAdded) return;
+    state.bulbAdded=true;
+    var card=document.getElementById('dev-dimmer'); if(card) card.classList.remove('not-added');
+    if(range) range.disabled=false;
+    if(dimBtn) dimBtn.disabled=false;
+    var note=document.getElementById('bulbNote'); if(note) note.textContent='Added. The hub is its mesh: no Echo and no cloud needed.';
+    addBulbBtn.textContent='Added'; addBulbBtn.disabled=true;
+    renderDimmer(false);
+    addLog('Ceiling bulb added: the hub provisioned the Bluetooth Mesh bulb onto its own mesh.','sys');
+    toast('devicesToast','Ceiling bulb added. Find it in Home, in the Living Room.');
+  });
+  var tsBtn=document.getElementById('tailscaleBtn');
+  if(tsBtn) tsBtn.addEventListener('click',function(){ toast('settingsToast','About this in the real hub: tick Join my tailnet, approve the hub from the login link (or paste an auth key), and it is reachable at its 100.x tailnet address from anywhere. Log out makes the hub forget its tailnet identity.'); addLog('Remote access (Tailscale) explained in the simulator.','sys'); });
+  // light
+  var lightBtn=document.getElementById('lightToggleBtn');
+  function setLight(on){
+    state.light=on; var card=document.getElementById('dev-light'); var pill=document.getElementById('pill-light');
+    if(card) card.classList.toggle('is-on',on);
+    if(pill){pill.textContent=on?'On':'Off'; pill.className='state-pill'+(on?' on':'');}
+    if(lightBtn) lightBtn.textContent=on?'Turn off':'Turn on';
+    addLog('Ceiling light turned '+(on?'on':'off')+'.','dev');
+  }
+  if(lightBtn) lightBtn.addEventListener('click',function(){setLight(!state.light);});
+  // dimmer
+  var range=document.getElementById('dimmerRange'); var dimVal=document.getElementById('dimmerVal'); var dimPill=document.getElementById('pill-dimmer'); var dimCard=document.getElementById('dev-dimmer'); var dimBulb=document.getElementById('dimmerBulb'); var dimBtn=document.getElementById('dimmerToggleBtn');
+  function renderDimmer(logIt){
+    var v=state.dimmer; var on=v>0;
+    state.dimmerOn=on;
+    if(dimVal) dimVal.textContent=v+'%';
+    if(!state.bulbAdded){ if(dimPill){dimPill.textContent='Not added'; dimPill.className='state-pill';} if(dimBtn) dimBtn.textContent='Turn on'; return; }
+    if(dimPill){dimPill.textContent=on?('On, '+v+'%'):'Off'; dimPill.className='state-pill'+(on?' on':'');}
+    if(dimCard) dimCard.classList.toggle('is-on',on);
+    if(dimBulb){dimBulb.style.background=on?'#fef08a':'#22334f'; dimBulb.style.boxShadow=on?('0 0 '+(10+v/2)+'px '+(2+v/8)+'px rgba(253,224,71,.45)'):'none';}
+    if(dimBtn) dimBtn.textContent=on?'Turn off':'Turn on';
+    if(logIt) addLog('Ceiling bulb set to '+v+'%.','dev');
+  }
+  if(range) range.addEventListener('input',function(){state.dimmer=parseInt(range.value,10)||0; renderDimmer(false);});
+  if(range) range.addEventListener('change',function(){renderDimmer(true);});
+  if(dimBtn) dimBtn.addEventListener('click',function(){ if(state.dimmer>0){state.dimmer=0; range.value=0;} else {state.dimmer=60; range.value=60;} renderDimmer(true);});
+  // automation switch
+  var autoSwitch=document.getElementById('auto1Switch'); var autoLabel=document.getElementById('auto1Label');
+  function setAuto1(on){
+    state.auto1=on;
+    if(autoSwitch) autoSwitch.setAttribute('aria-checked', on?'true':'false');
+    if(autoLabel) autoLabel.textContent=on?'Enabled':'Disabled';
+    addLog('Automation "Front door opens, sound the alarm" '+(on?'enabled':'disabled')+'.','sys');
+    toast('autoToast', on?'Automation enabled. Open the Front door in Home to see it fire.':'Automation disabled. Opening the Front door will no longer set the alarm.');
+  }
+  if(autoSwitch) autoSwitch.addEventListener('click',function(){setAuto1(!state.auto1);});
+  document.querySelectorAll('[data-demo-switch]').forEach(function(sw){
+    sw.addEventListener('click',function(){
+      var cur=sw.getAttribute('aria-checked')==='true'; var next=!cur; sw.setAttribute('aria-checked', next?'true':'false');
+      var lab=sw.parentElement.querySelector('.switch-label'); if(lab) lab.textContent=next?'Enabled':'Disabled';
+      addLog('An automation was '+(next?'enabled':'disabled')+' in the simulator.','sys');
+    });
+  });
+  var runBtn=document.getElementById('runAuto1Btn');
+  if(runBtn) runBtn.addEventListener('click',function(){ if(!state.alarm) setAlarm(true,'automation'); toast('autoToast','Run now ignores the trigger and the time window, just like the real UI: Alarm set to On.'); });
+  var testBtn=document.getElementById('testAutoHintBtn');
+  if(testBtn) testBtn.addEventListener('click',function(){ goTab('home'); toast('homeToast', state.auto1?'Now tap "Open door" on the Front door card.':'This automation is disabled, so opening the door will not fire it. Enable it in Automations first.'); });
+  var addAuto=document.getElementById('addAutoBtn');
+  if(addAuto) addAuto.addEventListener('click',function(){ toast('autoToast','About this in the real hub: In the real UI, + Add opens the rule editor: pick a device value, a condition (is, above, below, changes, for N seconds, or a time of day), then what to set, on up to 4 devices.'); addLog('Add automation opened in the simulator (editor is described, not fully built in this demo).','sys'); });
+  // heal / backup helpers
+  function doHeal(){
+    addLog('Network heal started: neighbor rediscovery for the whole network.','sys');
+    toast('homeToast','Heal running in the demo. On the real hub it pauses if you add or remove a device, then carries on.');
+    toast('settingsToast','Heal running in the demo.');
+    setTimeout(function(){addLog('Network heal complete: all reachable nodes reported neighbors.','sys'); toast('homeToast','Heal complete in the demo: all reachable nodes responded.');},1600);
+  }
+  var hb=document.getElementById('healBtnHome'); if(hb) hb.addEventListener('click',doHeal);
+  var hs=document.getElementById('healBtnSettings'); if(hs) hs.addEventListener('click',doHeal);
+  function doBackup(){
+    addLog('Controller backup started: reading stick NVM, radio off briefly.','sys');
+    var st=document.getElementById('backupStatus'); if(st) st.textContent='Backing up controller in the demo...';
+    var cs=document.getElementById('controllerStatus'); if(cs) cs.textContent='Backing up controller... Add and Remove device are unavailable until it finishes.';
+    setTimeout(function(){addLog('Controller backup complete: 40 KB saved, also kept on ESP32 flash.','sys'); if(st) st.textContent='Last backup in this demo: just now, 40 KB, saved on flash.'; if(cs) cs.textContent='Controller ready. Region USA, '+state.nodeCount+' devices.'; toast('settingsToast','Backup complete in the demo. On the real hub this file is listed under Settings, Backup with Download, Restore, and Delete.');},1500);
+  }
+  var bb=document.getElementById('backupBtn'); if(bb) bb.addEventListener('click',doBackup);
+  var fb=document.getElementById('fullBackupBtn');
+  if(fb) fb.addEventListener('click',function(){
+    addLog('Full backup downloaded in the demo: stick backup plus device records, names, rooms, and automations.','sys');
+    var data={demo:true,note:'ESPDomo simulator full backup demo file, not a real backup',exported_at:new Date().toISOString(),firmware:'0.3.0',devices:['Front door','Back door','Garage door','Alarm panel','Ceiling light','Ceiling bulb','Porch plug'],automations:[{name:'Front door opens, sound the alarm',enabled:state.auto1}]};
+    var blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}); var url=URL.createObjectURL(blob); var a=document.createElement('a'); a.href=url; a.download='espdomo-full-backup-demo.json'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){URL.revokeObjectURL(url)},2000);
+    var st=document.getElementById('backupStatus'); if(st) st.textContent='Full backup demo file downloaded. A real full backup also restores device records so no new interview is needed.';
+  });
+  var lb=document.getElementById('listBackupsBtn'); if(lb) lb.addEventListener('click',function(){ toast('settingsToast','About this in the real hub: Saved backups (demo): this network first, newest first, up to 5 kept. Each has Download, Restore, and Delete in the real UI.'); addLog('Listed saved backups in the simulator.','sys'); });
+  var rb=document.getElementById('removeDeviceBtn'); if(rb) rb.addEventListener('click',function(){ toast('settingsToast','About this in the real hub: Remove device in the real UI: press the device button within 60 seconds to exclude it, or to reset a device paired elsewhere so it can be added here.'); addLog('Remove device (exclusion) explained in the simulator. No device was removed in this demo.','sys'); });
+  var ota=document.getElementById('otaBtn'); if(ota) ota.addEventListener('click',function(){ toast('settingsToast','About this in the real hub: OTA in the real UI takes a raw .bin upload. The new image is kept after 60 seconds of healthy running, otherwise the previous firmware returns.'); });
+  var reboot=document.getElementById('rebootBtn'); if(reboot) reboot.addEventListener('click',function(){ addLog('Reboot requested in the simulator (no real device rebooted).','sys'); toast('settingsToast','Demo only: no device rebooted.'); });
+  var mqttBtn=document.getElementById('mqttToggleBtn');
+  if(mqttBtn) mqttBtn.addEventListener('click',function(){
+    state.mqtt=!state.mqtt; mqttBtn.setAttribute('aria-checked', state.mqtt?'true':'false'); mqttBtn.textContent='MQTT: '+(state.mqtt?'On':'Off');
+    addLog('MQTT '+(state.mqtt?'enabled in the demo: Home Assistant discovery would be published for all devices.':'turned off in the demo: the old status topic would publish offline so HA marks entities unavailable.'),'sys');
+    toast('settingsToast', state.mqtt?'MQTT on in the demo. Remember: a real external broker has not been run yet in v0.3.0.':'MQTT off in the demo.');
+  });
+  var clearBtn=document.getElementById('clearLogBtn'); if(clearBtn) clearBtn.addEventListener('click',function(){logList.innerHTML=''; addLog('Demo log cleared. Actions you take will appear here.','sys');});
+  var newBtn=document.getElementById('newSensorBtn');
+  if(newBtn) newBtn.addEventListener('click',function(){
+    var pill=document.getElementById('pill-new'); var txt=document.getElementById('newSensorText'); var card=document.getElementById('dev-new');
+    var detected=pill && pill.textContent==='Clear';
+    if(pill){pill.textContent=detected?'Detected':'Clear'; pill.className='state-pill'+(detected?' open':'');}
+    if(txt) txt.textContent=detected?'MOTION DETECTED':'NO MOTION';
+    addLog('Hall motion sensor '+(detected?'detected motion.':'cleared.'),'dev');
+    if(detected) setTimeout(function(){ if(pill && pill.textContent==='Detected'){pill.textContent='Clear'; pill.className='state-pill'; if(txt) txt.textContent='NO MOTION'; addLog('Hall motion sensor cleared after demo timeout.','dev');}},3000);
+  });
+  // Pairing flow
+  var pairTimers=[];
+  function clearPairTimers(){pairTimers.forEach(clearInterval); pairTimers.forEach(clearTimeout); pairTimers=[];}
+  function renderPairBanner(html){
+    ['pairBanner','pairBanner2'].forEach(function(id){var el=document.getElementById(id); if(el){el.innerHTML=html; el.classList.add('show');}});
+  }
+  function hidePairBanner(){['pairBanner','pairBanner2'].forEach(function(id){var el=document.getElementById(id); if(el){el.classList.remove('show'); el.innerHTML='';}});}
+  function startPairing(){
+    if(state.pairing) return;
+    if(state.paired){ toast('settingsToast','Hall motion sensor is already added in this demo. Use Reset demo to run pairing again.'); toast('homeToast','Hall motion sensor is already added in this demo. Use Reset demo to pair again.'); return; }
+    state.pairing=true;
+    addLog('Inclusion started: the stick is listening for 60 seconds (demo runs faster).','sys');
+    var left=60; var stepIdx=0;
+    var steps=['Listening','Node info','Manufacturer','Versions','Endpoints','Lifeline'];
+    function bannerHTML(found){
+      var stepsHtml=steps.map(function(s,i){var cls=''; if(found && i<stepIdx) cls='done'; else if(found && i===stepIdx) cls='current'; else if(!found && i===0) cls='current'; return '<span class="'+cls+'">'+s+'</span>';}).join('');
+      return '<h4>'+(found?'Device found, interviewing...':'Add device: listening, '+left+' s left')+'</h4>'+
+      '<p>'+(found?'Interviewing the new node. Battery devices finish on their next wake-up, you can press their button to wake them now.':'Press the pairing button on the device, usually a triple press. Keep it within a few metres of the stick. If nothing answers, the device may still be paired elsewhere: use Remove device first, then try again.')+'</p>'+
+      '<div class="progress"><i style="width:'+(found? Math.min(100, stepIdx*20+10) : Math.max(0,(60-left)/60*18))+'%"></i></div>'+
+      '<div class="pair-steps">'+stepsHtml+'</div>'+
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">'+(found?'':'<button class="sbtn primary" type="button" data-pair-press>Simulate: I pressed the device button</button>')+'<button class="sbtn" type="button" data-pair-stop>Stop</button></div>';
+    }
+    renderPairBanner(bannerHTML(false));
+    bindPairButtons();
+    var intv=setInterval(function(){
+      left-=3; if(left<=0){ clearPairTimers(); state.pairing=false; renderPairBanner('<h4>No device answered</h4><p>The banner stays up in the real UI with what to try: exclude the device first if it was paired elsewhere, check the pairing sequence in its manual, and confirm it is a Z-Wave device for this region (USA).</p><div style="display:flex;gap:8px;margin-top:10px"><button class="sbtn primary" type="button" data-pair-retry>Try again</button><button class="sbtn" type="button" data-pair-close>Close</button></div>'); bindPairButtons(); addLog('Inclusion timed out with no device in the demo. Hint shown: try Remove device first.','sys'); return; }
+      var b=document.getElementById('pairBanner'); if(b && b.classList.contains('show') && !state._pairFound) renderPairBanner(bannerHTML(false)), bindPairButtons();
+      var b2=document.getElementById('pairBanner2'); if(b2 && b2.classList.contains('show') && !state._pairFound) renderPairBanner(bannerHTML(false)), bindPairButtons();
+    },900);
+    pairTimers.push(intv);
+    state._pairFound=false;
+    window._pairFoundFn=function(){
+      state._pairFound=true; clearInterval(intv);
+      addLog('Inclusion: device found. Starting interview.','sys');
+      var interview=setInterval(function(){
+        stepIdx++; renderPairBanner(bannerHTML(true)); bindPairButtons();
+        if(stepIdx>=steps.length-1){
+          clearInterval(interview); state.pairing=false; state.paired=true; state.nodeCount=7;
+          var nc=document.getElementById('nodeCount'); if(nc) nc.textContent='7';
+          var nd=document.getElementById('dev-new'); if(nd) nd.style.display='';
+          var cs=document.getElementById('controllerStatus'); if(cs) cs.textContent='Controller ready. Region USA, 7 devices. Automatic full backup is scheduled 5 minutes after this change on the real hub.';
+          hidePairBanner(); goTab('home');
+          if(nd && nd.scrollIntoView) setTimeout(function(){nd.scrollIntoView({behavior:'smooth',block:'center'});},80);
+          addLog('Node 8 added: Hall motion sensor interviewed (node info, manufacturer, versions, endpoints, lifeline).','sys');
+          toast('homeToast','Added: Hall motion sensor (Node 8) now appears in Living Room in this demo layout. Try Simulate motion on its card.');
+        }
+      },700);
+      pairTimers.push(interview);
+    };
+  }
+  function bindPairButtons(){
+    document.querySelectorAll('[data-pair-press]').forEach(function(b){ b.onclick=function(){ if(window._pairFoundFn) window._pairFoundFn(); }; });
+    document.querySelectorAll('[data-pair-stop]').forEach(function(b){ b.onclick=function(){ clearPairTimers(); state.pairing=false; state._pairFound=false; hidePairBanner(); addLog('Inclusion stopped in the simulator.','sys'); }; });
+    document.querySelectorAll('[data-pair-retry]').forEach(function(b){ b.onclick=function(){ hidePairBanner(); startPairing(); }; });
+    document.querySelectorAll('[data-pair-close]').forEach(function(b){ b.onclick=function(){ hidePairBanner(); }; });
+  }
+  ['addDeviceBtnHome','addDeviceBtnSettings'].forEach(function(id){var el=document.getElementById(id); if(el) el.addEventListener('click',function(){ if(id==='addDeviceBtnHome'){ startPairing(); } else { startPairing(); toast('settingsToast','Pairing banner is shown at the top of Settings and Home in this simulator. Use the Simulate button inside it.'); } });});
+  // Reset demo
+  var resetBtn=document.getElementById('resetDemoBtn');
+  if(resetBtn) resetBtn.addEventListener('click',function(){
+    clearPairTimers(); state.pairing=false; state._pairFound=false; state.paired=false; state.nodeCount=6; state.mqtt=false;
+    hidePairBanner();
+    state.front=false; state.back=false; state.garage=false; renderDoor('front'); renderDoor('back'); renderDoor('garage');
+    // alarm off without extra log noise: set state directly then render via setAlarm if needed
+    if(state.alarm){ state.alarm=false; var card=document.getElementById('dev-alarm'); if(card) card.classList.remove('is-alarm'); var txt=document.getElementById('sirenText'); if(txt) txt.textContent='SIREN READY, SILENT'; if(alarmBtn) alarmBtn.textContent='Turn on siren'; var ab=document.getElementById('alarmBanner'); if(ab) ab.classList.remove('show'); }
+    // alarm panel, bell, and new cards back to their starting state
+    clearPanelTimer(); state.panel='disarmed'; state.pin=''; state.pinWrong=0; state.pinLocked=false; state.panelLeft=0; renderPanel();
+    state.notifCount=0; if(bellBadge){bellBadge.textContent='0'; bellBadge.classList.remove('show');}
+    if(notifPanel) notifPanel.classList.remove('show');
+    if(notifList) notifList.innerHTML='<li>No notifications yet.<span>They appear here, and as a phone push when that is set up.</span></li>';
+    state.porch=false; state.porchAdded=false;
+    var pCard=document.getElementById('dev-porch'); if(pCard){pCard.classList.add('not-added'); pCard.classList.remove('is-on');}
+    var pPill=document.getElementById('pill-porch'); if(pPill){pPill.textContent='Not added'; pPill.className='state-pill';}
+    var pPow=document.getElementById('porchPower'); if(pPow) pPow.textContent='POWER 0 W';
+    var pNote=document.getElementById('porchNote'); if(pNote) pNote.textContent='Found by the Nearby scan. Add it from the Devices tab.';
+    if(porchBtn){porchBtn.disabled=true; porchBtn.textContent='Turn on';}
+    if(addPorchBtn){addPorchBtn.disabled=false; addPorchBtn.textContent='Add';}
+    state.bulbAdded=false; state.dimmer=0; if(range){range.value=0; range.disabled=true;}
+    var bCard=document.getElementById('dev-dimmer'); if(bCard) bCard.classList.add('not-added');
+    var bNote=document.getElementById('bulbNote'); if(bNote) bNote.textContent='Found by the Nearby scan. Add it from the Devices tab.';
+    if(dimBtn) dimBtn.disabled=true;
+    if(addBulbBtn){addBulbBtn.disabled=false; addBulbBtn.textContent='Add';}
+    if(state.light) setLight(false);
+    renderDimmer(false);
+    var nd=document.getElementById('dev-new'); if(nd) nd.style.display='none';
+    var pillNew=document.getElementById('pill-new'); if(pillNew){pillNew.textContent='Clear'; pillNew.className='state-pill';}
+    var txtNew=document.getElementById('newSensorText'); if(txtNew) txtNew.textContent='NO MOTION';
+    var nc=document.getElementById('nodeCount'); if(nc) nc.textContent='6';
+    var cs=document.getElementById('controllerStatus'); if(cs) cs.textContent='Controller ready. Region USA, 6 devices, no inclusion in progress.';
+    var bs=document.getElementById('backupStatus'); if(bs) bs.textContent='Last backup in this demo: none yet.';
+    var meta=document.getElementById('auto1Meta'); if(meta) meta.textContent='Last triggered: never, in this demo session';
+    // automation enabled without toast side effect
+    state.auto1=true; if(autoSwitch) autoSwitch.setAttribute('aria-checked','true'); if(autoLabel) autoLabel.textContent='Enabled';
+    var mqttB=document.getElementById('mqttToggleBtn'); if(mqttB){mqttB.setAttribute('aria-checked','false'); mqttB.textContent='MQTT: Off';}
+    var fb=document.getElementById('frontDoorBtn'); if(fb) fb.classList.add('pulse-first');
+    var hb2=document.getElementById('hintBar'); if(hb2) hb2.style.display='';
+    if(logList) logList.innerHTML='';
+    addLog('Controller started: registry restored from flash and reconciled with the stick.','sys');
+    addLog('Front door, Back door, Garage door, and Alarm are alive. Living Room devices are listening.','sys');
+    addLog('Simulator ready. Open the Front door to test the automation.','sys');
+    var searchEl=document.getElementById('homeSearch'); if(searchEl) searchEl.value='';
+    state.favs={light:true};
+    document.querySelectorAll('[data-star]').forEach(function(b){ var sid=b.getAttribute('data-star'); var on=!!state.favs[sid]; b.setAttribute('aria-pressed',on?'true':'false'); b.textContent=on?'\u2605':'\u2606'; });
+    Object.keys(defaultChanged).forEach(function(k){ state.changed[k]=Date.now()-defaultChanged[k]*60000; lastPillText[k]=document.getElementById('pill-'+k)?document.getElementById('pill-'+k).textContent:lastPillText[k]; });
+    renderAllChanged();
+    var att=document.getElementById('attentionBanner'); if(att) att.style.display='';
+    buildFavourites();
+    applySearch();
+    goTab('home');
+    toast('homeToast','Demo reset: doors closed, panel disarmed, siren off, automation enabled, 6 devices.');
+  });
+  // seed log
+  addLog('Controller started: registry restored from flash and reconciled with the stick.','sys');
+  addLog('Front door, Back door, Garage door, and Alarm are alive. Living Room devices are listening.','sys');
+  addLog('Simulator ready. Open the Front door to test the automation.','sys');
+  renderDoor('front'); renderDoor('back'); renderDoor('garage'); renderDimmer(false); renderPanel();
+})();
+</script>
+<script>
+(function(){
+  var form=document.getElementById('notifyForm');
+  if(!form) return;
+  form.addEventListener('submit',function(e){
+    e.preventDefault();
+    var input=document.getElementById('notifyEmail');
+    var email=input ? input.value.trim() : '';
+    if(!email) return;
+    var subject=encodeURIComponent('Subscribe to ESPDomo updates');
+    var body=encodeURIComponent('Please add '+email+' to the ESPDomo updates list.');
+    window.location.href='mailto:updates@espdomo.com?subject='+subject+'&body='+body;
+  });
+})();
+</script>
+</body>
+</html>
