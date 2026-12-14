@@ -24,7 +24,9 @@
 
 static const char *TAG = "cam";
 
-#define SNAPSHOT_PATH "/img/snapshot.cgi?size=3&quality=1" /* 640x480 */
+/* 1280x720 (size=4), the camera's largest and widest view (640x480 is a crop of its middle);
+ * quality=1 is the best JPEG (about 130 KB a frame) */
+#define SNAPSHOT_PATH "/img/snapshot.cgi?size=4&quality=1"
 #define INFO_PATH     "/util/query.cgi"
 #define MAX_JPEG      (512 * 1024)
 #define LIVE_MS       5000   /* a live view asked within this: fetch back to back */
