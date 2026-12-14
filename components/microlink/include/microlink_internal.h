@@ -74,7 +74,7 @@ extern "C" {
 #define ML_TASK_COORD_PRIO      5
 #define ML_TASK_COORD_CORE      ML_TASK_APP_CORE
 
-#define ML_TASK_WG_MGR_STACK    (8 * 1024)
+#define ML_TASK_WG_MGR_STACK    (5632) /* EspDomo: was 8 KB; uses under 3 KB, and its stack is internal RAM */
 #define ML_TASK_WG_MGR_PRIO     7
 #define ML_TASK_WG_MGR_CORE     ML_TASK_APP_CORE
 

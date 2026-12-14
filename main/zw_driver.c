@@ -10,6 +10,8 @@
 #include "hub_alarm.h"
 #include "hub_history.h"
 #include "history.h"
+#include "hub_stats.h"
+#include "stats.h"
 #include "notify.h"
 #include "hub_notify.h"
 
@@ -76,8 +78,10 @@ static EXT_RAM_BSS_ATTR hub_group_t s_group;   /* device groups */
 static EXT_RAM_BSS_ATTR hub_helper_t s_helper; /* helpers: toggles, selects, timers */
 static EXT_RAM_BSS_ATTR hub_scene_t s_scene;   /* scenes */
 static EXT_RAM_BSS_ATTR hub_alarm_t s_alarm;   /* the alarm panel */
+static hub_stats_t s_stats;                   /* long-term statistics and energy (driver task) */
+static cJSON *s_energy;                        /* {"price","currency","watts":{entity: W}} (driver task) */
 static hub_history_t s_hist;                   /* state history (records in PSRAM) */
-static const hub_provider_t *s_providers[10];  /* groups, helpers, then the app's */
+static const hub_provider_t *s_providers[14];  /* groups, helpers, then the app's */
 static zw_api_t s_api;
 static QueueHandle_t s_q;
 static StreamBufferHandle_t s_rx;
@@ -184,6 +188,9 @@ static void handle_msg(const msg_t *m)
     if (m->done) xSemaphoreGive(m->done);
 }
 
+static void stats_refresh(void);
+static int32_t utc_offset(time_t now);
+
 /* Local wall clock for time-of-day automations, once SNTP has set the time. */
 static void feed_clock(void)
 {
@@ -197,6 +204,15 @@ static void feed_clock(void)
     if (now_ms() - saved_at > 60000) { /* history to flash once a minute */
         saved_at = now_ms();
         history_flush(&s_hist);
+        if (now > 1700000000) {
+            static int refresh;
+            if (refresh-- <= 0) { /* new devices: every 5 minutes */
+                refresh = 4;
+                stats_refresh();
+            }
+            hub_stats_tick(&s_stats, (int64_t)now, utc_offset(now));
+            stats_flush(&s_stats);
+        }
     }
     if (now < 1700000000) {
         hub_auto_tick(&s_auto, now_ms(), 0, 0, -1); /* no clock yet: delays and for_s still run */
@@ -357,12 +373,173 @@ static int64_t hist_time(void)
     return t < 1700000000 ? 0 : (int64_t)t;
 }
 
+/* ---- long-term statistics and energy ---- */
+
+static double energy_watts(const char *id)
+{
+    const cJSON *w = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(s_energy, "watts"), id);
+    return cJSON_IsNumber(w) && w->valuedouble > 0 ? w->valuedouble : 0;
+}
+
+static bool is_one_of(const char *s, const char *const *list)
+{
+    for (; s && *list; list++)
+        if (!strcmp(s, *list)) return true;
+    return false;
+}
+
+/* what statistics an entity gets: HUB_STAT_* (0 = none) */
+static int stat_kind(const hub_entity_t *e, bool device_has_meter, bool *energy, double *watts)
+{
+    static const char *const ENERGY_UNITS[] = {"Wh", "kWh", "MWh", NULL}, *const POWER_UNITS[] = {"W", "kW", NULL};
+    static const char *const SWITCHED[] = {"switch", "light", "fan", "input_boolean", "siren", NULL};
+    *energy = false;
+    *watts = 0;
+    if (e->domain && !strcmp(e->domain, "sensor") && e->state_class && e->unit) {
+        const char *cls = hub_registry_entity_class(&s_reg, e);
+        if (is_one_of(cls, (const char *const[]){"energy", NULL}) && is_one_of(e->unit, ENERGY_UNITS) &&
+            strcmp(e->state_class, "measurement")) {
+            *energy = true;
+            return HUB_STAT_METER;
+        }
+        if (is_one_of(cls, (const char *const[]){"power", NULL}) && is_one_of(e->unit, POWER_UNITS)) {
+            *energy = !device_has_meter; /* a meter on the same device counts it already */
+            return HUB_STAT_POWER;
+        }
+        return !strcmp(e->state_class, "measurement") ? HUB_STAT_MEAN : HUB_STAT_NONE;
+    }
+    double w = energy_watts(e->unique_id);
+    if (w > 0 && is_one_of(e->domain, SWITCHED)) {
+        *energy = true;
+        *watts = w;
+        return HUB_STAT_ESTIMATE;
+    }
+    return HUB_STAT_NONE;
+}
+
+/* one device's entities into the statistics (new ones start from their state now) */
+static void stats_device(const hub_entity_t *list, int n)
+{
+    bool meter = false, energy;
+    double watts;
+    for (int j = 0; j < n; j++) meter |= stat_kind(&list[j], false, &energy, &watts) == HUB_STAT_METER;
+    for (int j = 0; j < n; j++) {
+        const hub_entity_t *e = &list[j];
+        int kind = stat_kind(e, meter, &energy, &watts);
+        if (!kind) continue;
+        bool fresh = !hub_stats_get(&s_stats, e->unique_id);
+        const char *unit = kind == HUB_STAT_ESTIMATE ? "W" : e->unit;
+        if (!hub_stats_track(&s_stats, e->unique_id, kind, unit, watts, energy) || !fresh) continue;
+        char st[48];
+        cJSON *attrs = cJSON_CreateObject();
+        if (auto_state(NULL, e->unique_id, st, sizeof(st), attrs)) {
+            const cJSON *br = cJSON_GetObjectItemCaseSensitive(attrs, "brightness");
+            hub_stats_state(&s_stats, e->unique_id, st, cJSON_IsNumber(br) ? br->valueint : -1, hist_time());
+        }
+        cJSON_Delete(attrs);
+    }
+}
+
+/* which entities get statistics: every few minutes (new devices) and when the energy settings
+ * change */
+static void stats_refresh(void)
+{
+    hub_entity_t *list = malloc(sizeof(hub_entity_t) * ZW_ENTITY_MAX);
+    hub_device_t *d = malloc(sizeof(*d));
+    if (list && d) {
+        for (int i = 0; i < s_ctrl.node_count; i++) stats_device(list, zw_entity_list(&s_ctrl, s_ctrl.nodes[i], list, ZW_ENTITY_MAX));
+        for (int k = 0; k < s_api.provider_count; k++) {
+            const hub_provider_t *p = s_api.providers[k];
+            for (int i = 0, nd = p->device_count(p->ctx); i < nd; i++) {
+                int n = p->device(p->ctx, i, d, list, ZW_ENTITY_MAX);
+                if (n > 0) stats_device(list, n);
+            }
+        }
+    }
+    free(list);
+    free(d);
+    /* estimates taken out of the settings */
+    for (int i = s_stats.n - 1; i >= 0; i--)
+        if (s_stats.ents[i]->kind == HUB_STAT_ESTIMATE && energy_watts(s_stats.ents[i]->id) <= 0)
+            hub_stats_untrack(&s_stats, s_stats.ents[i]->id);
+}
+
+static int32_t utc_offset(time_t now)
+{
+    struct tm l, g;
+    localtime_r(&now, &l);
+    gmtime_r(&now, &g);
+    int days = l.tm_year != g.tm_year ? (l.tm_year > g.tm_year ? 1 : -1) : l.tm_yday - g.tm_yday;
+    return days * 86400 + (l.tm_hour - g.tm_hour) * 3600 + (l.tm_min - g.tm_min) * 60;
+}
+
+static void set_item(cJSON *o, const char *key, cJSON *item)
+{
+    if (cJSON_GetObjectItemCaseSensitive(o, key)) cJSON_ReplaceItemInObjectCaseSensitive(o, key, item);
+    else cJSON_AddItemToObject(o, key, item);
+}
+
+/* GET /api/hub/energy?days=N: the settings and kWh by source and day.
+ * POST {"price":0.15,"currency":"$","watts":{"kasa_1_switch":60}}: the settings. */
+static int energy_request(void *ctx, const char *method, const char *query, const cJSON *body, char **out)
+{
+    if (!strcmp(method, "POST")) {
+        const cJSON *price = cJSON_GetObjectItemCaseSensitive(body, "price");
+        const cJSON *cur = cJSON_GetObjectItemCaseSensitive(body, "currency");
+        const cJSON *watts = cJSON_GetObjectItemCaseSensitive(body, "watts");
+        const char *bad = NULL;
+        if (price && !cJSON_IsNull(price) && (!cJSON_IsNumber(price) || price->valuedouble < 0 || price->valuedouble > 100))
+            bad = "price is a number per kWh (0 to 100)";
+        else if (cur && (!cJSON_IsString(cur) || strlen(cur->valuestring) > 4)) bad = "currency is up to 4 characters";
+        else if (watts && !cJSON_IsObject(watts)) bad = "watts is {\"entity_id\": watts}";
+        const cJSON *w;
+        cJSON_ArrayForEach(w, watts) if (!bad && (!cJSON_IsNumber(w) || w->valuedouble < 0 || w->valuedouble > 20000 ||
+                                                  strlen(w->string) >= HUB_ID_LEN)) bad = "each wattage is 0 to 20000";
+        if (bad) {
+            char m[96];
+            snprintf(m, sizeof(m), "{\"error\":\"%s\"}", bad);
+            *out = strdup(m);
+            return 400;
+        }
+        if (!s_energy) s_energy = cJSON_CreateObject();
+        if (price) set_item(s_energy, "price", cJSON_Duplicate(price, false));
+        if (cur) set_item(s_energy, "currency", cJSON_Duplicate(cur, false));
+        if (watts) {
+            cJSON *keep = cJSON_CreateObject(); /* 0 = no estimate */
+            cJSON_ArrayForEach(w, watts) if (w->valuedouble > 0) cJSON_AddNumberToObject(keep, w->string, w->valuedouble);
+            set_item(s_energy, "watts", keep);
+        }
+        char *js = cJSON_PrintUnformatted(s_energy);
+        if (js) storage_save_blob("energy", js);
+        free(js);
+        stats_refresh();
+    }
+    const char *q = query ? strstr(query, "days=") : NULL;
+    long days = q ? strtol(q + 5, NULL, 10) : 31;
+    if (days < 1 || days > HUB_STATS_DAYS) days = 31;
+    time_t now = time(NULL);
+    cJSON *o = hub_stats_energy_json(&s_stats, (int64_t)now - days * 86400, (int64_t)now);
+    const cJSON *price = cJSON_GetObjectItemCaseSensitive(s_energy, "price");
+    const cJSON *cur = cJSON_GetObjectItemCaseSensitive(s_energy, "currency");
+    if (cJSON_IsNumber(price)) cJSON_AddNumberToObject(o, "price", price->valuedouble);
+    cJSON_AddStringToObject(o, "currency", cJSON_IsString(cur) ? cur->valuestring : "$");
+    const cJSON *w = cJSON_GetObjectItemCaseSensitive(s_energy, "watts");
+    cJSON_AddItemToObject(o, "watts", w ? cJSON_Duplicate(w, true) : cJSON_CreateObject());
+    cJSON_AddBoolToObject(o, "clock", now > 1700000000);
+    *out = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    return 200;
+}
+
 static void tap_state(void *ctx, const char *id, const char *st, const cJSON *attrs)
 {
     hub_history_state(&s_hist, id, st, hist_time());
+    const cJSON *br = cJSON_GetObjectItemCaseSensitive(attrs, "brightness");
+    hub_stats_state(&s_stats, id, st, cJSON_IsNumber(br) ? br->valueint : -1, hist_time());
     hub_auto_on_state(&s_auto, id, st, attrs);
     hub_group_on_state(&s_group, id);
     hub_alarm_on_state(&s_alarm, id, st);
+    mqtt_on_hub_state(id, st, attrs);
 }
 
 /* a group's state moved: into the feed (and so to automations and the dashboard) */
@@ -690,6 +867,13 @@ esp_err_t zw_driver_start(const zw_driver_app_hooks_t *app)
     if (saved && !hub_alarm_load(&s_alarm, saved)) ESP_LOGW(TAG, "alarm settings unreadable: alarm off");
     free(saved);
     s_api.alarm = &s_alarm;
+    hub_stats_init(&s_stats);
+    stats_load(&s_stats);
+    s_api.stats = &s_stats;
+    s_api.energy_request = energy_request;
+    saved = storage_load_blob("energy");
+    s_energy = saved ? cJSON_Parse(saved) : NULL;
+    free(saved);
     if (hub_history_init(&s_hist, 30000)) {
         history_load(&s_hist);
         s_api.history = &s_hist;
@@ -726,6 +910,12 @@ esp_err_t zw_driver_start(const zw_driver_app_hooks_t *app)
 }
 
 hub_registry_t *zw_driver_registry(void) { return &s_reg; }
+
+int zw_driver_providers(const hub_provider_t *const **list)
+{
+    *list = s_api.providers;
+    return s_api.providers ? s_api.provider_count : 0;
+}
 
 void zw_driver_set_providers(const hub_provider_t *const *list, int n)
 {

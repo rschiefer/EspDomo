@@ -9,6 +9,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "hub_provider.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -50,6 +52,17 @@ const char *wx_icon(int code, bool day);
  * [{"name","region","country","country_code","lat","lon","tz"}] (NULL if not an answer) */
 bool wx_search_path(const char *name, char *buf, size_t len);
 struct cJSON *wx_parse_places(const char *json);
+
+/* The weather as a hub device ("weather_home") and its entities: sensors for automations,
+ * history and Home Assistant. have = w holds a recent answer (else the states are
+ * "unavailable"). */
+#define WX_DEVICE_ID "weather_home"
+#define WX_ENTITY_MAX 13
+int wx_hub_device(const char *place, bool fahrenheit, hub_device_t *dev, hub_entity_t *entities, int max);
+bool wx_hub_state(const wx_now_t *w, bool have, const char *uid, char *state, size_t len, struct cJSON *attrs);
+/* rain (drizzle, rain, showers, thunderstorms) / snow, from the code */
+bool wx_raining(int code);
+bool wx_snowing(int code);
 
 #ifdef __cplusplus
 }

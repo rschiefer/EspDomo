@@ -177,3 +177,89 @@ cJSON *wx_parse_places(const char *json)
     cJSON_Delete(o);
     return out;
 }
+
+/* ---- the weather as hub sensors ---- */
+
+bool wx_raining(int c) { return (c >= 51 && c <= 67) || (c >= 80 && c <= 82) || c >= 95; }
+bool wx_snowing(int c) { return (c >= 71 && c <= 77) || c == 85 || c == 86; }
+
+typedef struct {
+    const char *key, *name, *domain, *dev_class, *unit; /* unit: "T" temperature, "W" wind */
+} wx_ent_t;
+static const wx_ent_t WX_ENT[WX_ENTITY_MAX] = {
+    {"temperature", "Temperature", "sensor", "temperature", "T"},
+    {"feels_like", "Feels like", "sensor", "temperature", "T"},
+    {"humidity", "Humidity", "sensor", "humidity", "%"},
+    {"wind", "Wind", "sensor", "wind_speed", "W"},
+    {"condition", "Condition", "sensor", NULL, NULL},
+    {"raining", "Raining", "binary_sensor", "moisture", NULL},
+    {"snowing", "Snowing", "binary_sensor", NULL, NULL},
+    {"today_high", "Today's high", "sensor", "temperature", "T"},
+    {"today_low", "Today's low", "sensor", "temperature", "T"},
+    {"rain_today", "Chance of rain today", "sensor", NULL, "%"},
+    {"tomorrow_high", "Tomorrow's high", "sensor", "temperature", "T"},
+    {"tomorrow_low", "Tomorrow's low", "sensor", "temperature", "T"},
+    {"rain_tomorrow", "Chance of rain tomorrow", "sensor", NULL, "%"},
+};
+
+int wx_hub_device(const char *place, bool f, hub_device_t *d, hub_entity_t *ents, int max)
+{
+    memset(d, 0, sizeof(*d));
+    snprintf(d->id, sizeof(d->id), WX_DEVICE_ID);
+    snprintf(d->name, sizeof(d->name), "%s%s", place && *place ? "Weather " : "Weather", place && *place ? place : "");
+    snprintf(d->manufacturer, sizeof(d->manufacturer), "Open-Meteo");
+    snprintf(d->model, sizeof(d->model), "Forecast");
+    int n = 0;
+    for (; n < WX_ENTITY_MAX && n < max; n++) {
+        const wx_ent_t *x = &WX_ENT[n];
+        hub_entity_t *e = &ents[n];
+        memset(e, 0, sizeof(*e));
+        snprintf(e->unique_id, sizeof(e->unique_id), "weather_%s", x->key);
+        snprintf(e->device_id, sizeof(e->device_id), WX_DEVICE_ID);
+        snprintf(e->name, sizeof(e->name), "%s", x->name);
+        e->domain = x->domain;
+        e->device_class = x->dev_class;
+        e->unit = !x->unit ? NULL : !strcmp(x->unit, "T") ? (f ? "°F" : "°C") : !strcmp(x->unit, "W") ? (f ? "mph" : "km/h") : x->unit;
+        if (!strcmp(x->domain, "sensor") && x->unit) e->state_class = "measurement";
+    }
+    return n;
+}
+
+static void put_num(char *st, size_t len, double v) { snprintf(st, len, "%g", round(v * 10) / 10); }
+
+bool wx_hub_state(const wx_now_t *w, bool have, const char *uid, char *st, size_t len, cJSON *attrs)
+{
+    if (strncmp(uid, "weather_", 8)) return false;
+    const char *k = uid + 8;
+    int i = 0;
+    while (i < WX_ENTITY_MAX && strcmp(WX_ENT[i].key, k)) i++;
+    if (i == WX_ENTITY_MAX) return false;
+    if (!have || !w || !w->ok) {
+        snprintf(st, len, "unavailable");
+        return true;
+    }
+    const int day = !strncmp(k, "tomorrow", 8) || !strcmp(k, "rain_tomorrow") ? 1 : 0;
+    bool has_day = w->n_days > day;
+    if (!strcmp(k, "temperature")) put_num(st, len, w->temp);
+    else if (!strcmp(k, "feels_like")) put_num(st, len, w->feels);
+    else if (!strcmp(k, "humidity")) w->humidity >= 0 ? snprintf(st, len, "%d", w->humidity) : snprintf(st, len, "unknown");
+    else if (!strcmp(k, "wind")) w->wind >= 0 ? put_num(st, len, w->wind) : (void)snprintf(st, len, "unknown");
+    else if (!strcmp(k, "condition")) {
+        snprintf(st, len, "%s", wx_text(w->code));
+        if (attrs) {
+            cJSON_AddNumberToObject(attrs, "code", w->code);
+            cJSON_AddStringToObject(attrs, "icon", wx_icon(w->code, w->day));
+        }
+    } else if (!strcmp(k, "raining")) snprintf(st, len, "%s", wx_raining(w->code) ? "on" : "off");
+    else if (!strcmp(k, "snowing")) snprintf(st, len, "%s", wx_snowing(w->code) ? "on" : "off");
+    else if (!has_day) snprintf(st, len, "unknown");
+    else if (strstr(k, "_high")) put_num(st, len, w->days[day].hi);
+    else if (strstr(k, "_low")) put_num(st, len, w->days[day].lo);
+    else if (w->days[day].rain >= 0) snprintf(st, len, "%d", w->days[day].rain);
+    else snprintf(st, len, "unknown");
+    if (attrs && has_day && (day || !strncmp(k, "today", 5) || !strcmp(k, "rain_today"))) {
+        cJSON_AddStringToObject(attrs, "date", w->days[day].date);
+        cJSON_AddStringToObject(attrs, "forecast", wx_text(w->days[day].code));
+    }
+    return true;
+}

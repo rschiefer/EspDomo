@@ -16,6 +16,11 @@
 #include "esp_attr.h"
 #include "esp_spiffs.h"
 #include "esp_system.h"
+#include "esp_timer.h"
+#if CONFIG_HEAP_TRACING_STANDALONE
+#include "esp_heap_trace.h"
+#include "esp_memory_utils.h"
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs.h"
@@ -167,8 +172,50 @@ const char *diag_reset_reason(void)
     }
 }
 
+/* ---- internal RAM low points: when the low-water mark drops a step, note when (to match it
+ * with the log) ---- */
+#define LOWS 16
+typedef struct {
+    uint32_t at_ms;
+    uint32_t min, free, largest;
+} low_t;
+static low_t s_lows[LOWS];
+static int s_lows_n;
+static uint32_t s_low_last;
+
+static void low_check(void *arg)
+{
+    uint32_t m = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    if (s_low_last && m + 1024 > s_low_last) return;
+    s_low_last = m;
+    low_t l = {.at_ms = (uint32_t)(esp_timer_get_time() / 1000), .min = m,
+               .free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+               .largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)};
+    if (s_lows_n == LOWS) memmove(s_lows, s_lows + 1, sizeof(low_t) * (LOWS - 1)), s_lows_n--;
+    s_lows[s_lows_n++] = l;
+    ESP_LOGI("diag", "internal RAM low point %lu KB (free now %lu, largest block %lu)", (unsigned long)(m / 1024),
+             (unsigned long)(l.free / 1024), (unsigned long)(l.largest / 1024));
+}
+
+static cJSON *lows_json(void)
+{
+    cJSON *a = cJSON_CreateArray();
+    for (int i = 0; i < s_lows_n; i++) {
+        cJSON *x = cJSON_CreateObject();
+        cJSON_AddNumberToObject(x, "uptime_s", s_lows[i].at_ms / 1000.0);
+        cJSON_AddNumberToObject(x, "min", s_lows[i].min);
+        cJSON_AddNumberToObject(x, "free", s_lows[i].free);
+        cJSON_AddNumberToObject(x, "largest", s_lows[i].largest);
+        cJSON_AddItemToArray(a, x);
+    }
+    return a;
+}
+
 void diag_init(void)
 {
+    static esp_timer_handle_t t;
+    const esp_timer_create_args_t ta = {.callback = low_check, .name = "lowmark"};
+    if (!t && esp_timer_create(&ta, &t) == ESP_OK) esp_timer_start_periodic(t, 250 * 1000);
     s_ring = heap_caps_calloc(LOG_LINES, sizeof(log_line_t), MALLOC_CAP_SPIRAM);
     tail_restore();
     s_orig = esp_log_set_vprintf(log_hook);
@@ -286,6 +333,7 @@ static cJSON *health_json(void)
         cJSON_AddNumberToObject(s, "total", total);
     }
     cJSON_AddItemToObject(o, "tasks", tasks_json());
+    cJSON_AddItemToObject(o, "internal_lows", lows_json());
     cJSON_AddBoolToObject(o, "crash_report", diag_coredump_size() > 0);
     return o;
 }
@@ -358,6 +406,54 @@ int diag_api(const char *method, const char *path, const char *query, char **out
         return reply(out, 200, log_json(q ? (uint32_t)strtoul(q + 6, NULL, 10) : 0));
     }
     if (get && !strcmp(path, "/api/diag/health")) return reply(out, 200, health_json());
+#if CONFIG_HEAP_TRACING_STANDALONE
+    /* which code allocates internal RAM (a debugging build only): ?start, then ?stop */
+    if (get && !strcmp(path, "/api/diag/trace")) {
+        enum { N = 4000 };
+        static heap_trace_record_t *buf;
+        if (!buf && (buf = heap_caps_calloc(N, sizeof(*buf), MALLOC_CAP_SPIRAM))) heap_trace_init_standalone(buf, N);
+        cJSON *o = cJSON_CreateObject();
+        if (!buf) return reply(out, 500, o);
+        if (query && strstr(query, "start")) {
+            heap_trace_start(HEAP_TRACE_ALL);
+            return reply(out, 200, o);
+        }
+        heap_trace_stop();
+        heap_trace_summary_t sum;
+        heap_trace_summary(&sum);
+        cJSON_AddNumberToObject(o, "allocations", sum.total_allocations);
+        cJSON_AddNumberToObject(o, "records", sum.count);
+        cJSON_AddBoolToObject(o, "overflowed", sum.has_overflowed);
+        cJSON *a = cJSON_AddArrayToObject(o, "internal");
+        heap_trace_record_t r;
+        for (size_t i = 0; i < sum.count; i++) {
+            if (heap_trace_get(i, &r) != ESP_OK || !r.address || !esp_ptr_internal(r.address)) continue;
+            cJSON *x = cJSON_CreateArray();
+            cJSON_AddItemToArray(x, cJSON_CreateNumber(r.size));
+            cJSON_AddItemToArray(x, cJSON_CreateBool(r.freed));
+            for (int k = 0; k < CONFIG_HEAP_TRACING_STACK_DEPTH; k++) {
+                char pc[12];
+                snprintf(pc, sizeof(pc), "%08lx", (unsigned long)(uintptr_t)r.alloced_by[k]);
+                cJSON_AddItemToArray(x, cJSON_CreateString(pc));
+            }
+            cJSON_AddItemToArray(a, x);
+        }
+        return reply(out, 200, o);
+    }
+#endif
+    /* the internal RAM low point since ?reset (to find what a request costs) */
+    if (get && !strcmp(path, "/api/diag/lowmark")) {
+        static bool on;
+        if (query && strstr(query, "reset")) {
+            if (on) heap_caps_monitor_local_minimum_free_size_stop();
+            on = heap_caps_monitor_local_minimum_free_size_start() == ESP_OK;
+        }
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddNumberToObject(o, "min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+        cJSON_AddNumberToObject(o, "free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+        cJSON_AddBoolToObject(o, "local", on);
+        return reply(out, 200, o);
+    }
     if (get && !strcmp(path, "/api/diag/coredump")) return reply(out, 200, coredump_json());
     if (!get && !strcmp(path, "/api/diag/coredump/erase")) {
         esp_err_t err = esp_core_dump_image_erase();

@@ -29,6 +29,9 @@ struct hub_group *zw_driver_groups(void); /* device groups: driver task only too
 struct hub_helper *zw_driver_helpers(void); /* helpers: driver task only too */
 struct hub_scene *zw_driver_scenes(void);   /* scenes: driver task only too */
 struct hub_alarm *zw_driver_alarm(void);    /* the alarm panel: driver task only too */
+struct hub_provider;
+/* every provider but Z-Wave (groups, helpers, scenes, alarm, then the app's); driver task only */
+int zw_driver_providers(const struct hub_provider *const **list);
 
 /* Providers other than Z-Wave (cameras...): set once, before zw_driver_start. */
 struct hub_provider;

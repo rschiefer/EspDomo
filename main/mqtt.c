@@ -20,6 +20,8 @@
 #include "esp_random.h"
 #include "mosq_broker.h"
 #include "mqtt_client.h"
+#include "hub_mqtt.h"
+#include "hub_provider.h"
 #include "hub_registry.h"
 #include "storage.h"
 #include "zw_driver.h"
@@ -111,6 +113,20 @@ static SemaphoreHandle_t s_cfg_lock; /* serialises mqtt_configure */
 
 static void publish_all_fn(zw_ctrl_t *c, void *arg);
 static void gateway_state_fn(zw_ctrl_t *c, void *arg);
+
+/* The other providers' entities (Kasa, cameras' motion, the bulb, phones, groups, helpers, scenes,
+ * the alarm) announced to Home Assistant: driver task only. */
+#define HUB_MAX 96
+typedef struct {
+    char id[HUB_ID_LEN];
+    char topic[128];       /* its discovery config topic */
+    const char *domain;    /* static */
+    uint32_t cfg_sig;      /* hash of the config sent, 0 = none */
+    uint32_t st_sig;       /* hash of the state sent */
+    bool seen;             /* still there in this sweep */
+} hub_pub_t;
+static EXT_RAM_BSS_ATTR hub_pub_t s_hubpub[HUB_MAX];
+static int s_hubpub_n;
 
 /* ---- queue (driver task -> publisher task) ---- */
 
@@ -345,9 +361,11 @@ static void publish_gateway_state(zw_ctrl_t *c)
     free(s);
 }
 
+static void hub_sweep(zw_ctrl_t *c, bool force);
 static void gateway_state_fn(zw_ctrl_t *c, void *arg)
 {
     if (s_connected) publish_gateway_state(c);
+    hub_sweep(c, false); /* new or renamed devices, deleted helpers... */
 }
 
 static void announce_gateway(zw_ctrl_t *c)
@@ -365,6 +383,156 @@ static void announce_gateway(zw_ctrl_t *c)
     }
 }
 
+static uint32_t fnv(const char *s)
+{
+    uint32_t h = 2166136261u;
+    while (*s) h = (h ^ (uint8_t)*s++) * 16777619u;
+    return h ? h : 1;
+}
+
+static hub_pub_t *hubpub_find(const char *id)
+{
+    for (int i = 0; i < s_hubpub_n; i++)
+        if (!strcmp(s_hubpub[i].id, id)) return &s_hubpub[i];
+    return NULL;
+}
+
+static void hub_ctx(const zw_ctrl_t *c, hub_mqtt_ctx_t *x, char *hub_id, size_t len)
+{
+    if (c->info.home_id) snprintf(hub_id, len, "espdomo_%08lx", (unsigned long)c->info.home_id);
+    else hub_id[0] = 0;
+    *x = (hub_mqtt_ctx_t){.prefix = s_cfg.prefix, .disc_prefix = "homeassistant", .hub_id = hub_id};
+}
+
+static void hub_publish_state(hub_pub_t *h, const hub_entity_t *e, const char *st, const cJSON *attrs, bool force)
+{
+    char *s = hub_mqtt_state_payload(e, st, attrs);
+    if (!s) return;
+    uint32_t sig = fnv(s);
+    if (force || sig != h->st_sig) {
+        char topic[128];
+        hub_mqtt_state_topic(s_cfg.prefix, h->id, topic, sizeof(topic));
+        char pt[128], pp[16];
+        bool ok = push(topic, s, strlen(s), true);
+        if (ok && hub_mqtt_plain_state(s_cfg.prefix, e, st, pt, sizeof(pt), pp, sizeof(pp))) ok = push(pt, pp, strlen(pp), true);
+        if (ok) h->st_sig = sig;
+    }
+    free(s);
+}
+
+/* Announce what's new or changed (names, rooms, options), withdraw what's gone, publish states.
+ * force: send everything again (a new connection). */
+static void hub_sweep(zw_ctrl_t *c, bool force)
+{
+    if (!s_connected || !s_cfg.prefix[0]) return;
+    const hub_provider_t *const *list;
+    int np = zw_driver_providers(&list);
+    hub_entity_t *ents = malloc(sizeof(hub_entity_t) * 16);
+    hub_device_t *d = malloc(sizeof(*d));
+    cJSON *attrs = NULL;
+    if (!ents || !d) goto out;
+    hub_registry_t *reg = zw_driver_registry();
+    hub_mqtt_ctx_t x;
+    char hub_id[32];
+    hub_ctx(c, &x, hub_id, sizeof(hub_id));
+    for (int i = 0; i < s_hubpub_n; i++) s_hubpub[i].seen = false;
+    for (int k = 0; k < np; k++) {
+        const hub_provider_t *p = list[k];
+        for (int i = 0, nd = p->device_count(p->ctx); i < nd; i++) {
+            int ne = p->device(p->ctx, i, d, ents, 16);
+            for (int j = 0; j < ne; j++) {
+                hub_entity_t *e = &ents[j];
+                if (!hub_mqtt_component(e)) continue;
+                hub_pub_t *h = hubpub_find(e->unique_id);
+                if (!h) {
+                    if (s_hubpub_n >= HUB_MAX) continue;
+                    h = &s_hubpub[s_hubpub_n++];
+                    memset(h, 0, sizeof(*h));
+                    snprintf(h->id, sizeof(h->id), "%s", e->unique_id);
+                }
+                h->seen = true;
+                h->domain = e->domain;
+                char st[48] = "unknown";
+                cJSON_Delete(attrs);
+                attrs = cJSON_CreateObject();
+                if (!p->state(p->ctx, e->unique_id, st, sizeof(st), attrs)) snprintf(st, sizeof(st), "unknown");
+                if (s_cfg.discovery) {
+                    const char *cls = hub_registry_entity_class(reg, e);
+                    if (cls && *cls) e->device_class = cls;
+                    char topic[128];
+                    cJSON *cfg = hub_mqtt_discovery(&x, d, e, hub_registry_entity_name(reg, e), hub_registry_device_name(reg, d),
+                                                    hub_registry_entity_area(reg, e, d), attrs, topic, sizeof(topic));
+                    char *cs = cfg ? cJSON_PrintUnformatted(cfg) : NULL;
+                    cJSON_Delete(cfg);
+                    uint32_t sig = cs ? fnv(cs) : 0;
+                    if (cs && (force || sig != h->cfg_sig)) {
+                        if (h->cfg_sig && strcmp(h->topic, topic)) push(h->topic, "", 0, true); /* moved: drop the old */
+                        if (push(topic, cs, strlen(cs), true)) {
+                            h->cfg_sig = sig;
+                            snprintf(h->topic, sizeof(h->topic), "%s", topic);
+                        }
+                    }
+                    free(cs);
+                }
+                hub_publish_state(h, e, st, attrs, force);
+            }
+        }
+    }
+    /* gone (a plug removed, a helper deleted): withdraw from HA, forget */
+    for (int i = 0; i < s_hubpub_n;) {
+        hub_pub_t *h = &s_hubpub[i];
+        if (h->seen) {
+            i++;
+            continue;
+        }
+        if (h->cfg_sig && h->topic[0]) push(h->topic, "", 0, true);
+        char topic[128];
+        hub_mqtt_state_topic(s_cfg.prefix, h->id, topic, sizeof(topic));
+        push(topic, "", 0, true);
+        hub_entity_t ge = {.domain = h->domain};
+        snprintf(ge.unique_id, sizeof(ge.unique_id), "%s", h->id);
+        if (hub_mqtt_plain_state(s_cfg.prefix, &ge, "", topic, sizeof(topic), NULL, 0)) push(topic, "", 0, true);
+        *h = s_hubpub[--s_hubpub_n];
+    }
+out:
+    cJSON_Delete(attrs);
+    free(ents);
+    free(d);
+}
+
+void mqtt_on_hub_state(const char *id, const char *st, const cJSON *attrs)
+{
+    if (!s_enabled || !s_connected || !id || !strncmp(id, "zwave_", 6)) return;
+    hub_pub_t *h = hubpub_find(id);
+    if (!h) return; /* not announced yet: the next sweep sends it */
+    hub_entity_t e = {.domain = h->domain};
+    snprintf(e.unique_id, sizeof(e.unique_id), "%s", h->id);
+    hub_publish_state(h, &e, st, attrs, false);
+}
+
+/* a command from HA for one of them: the hub service it means (driver task) */
+static bool hub_command(const char *topic, const char *payload, size_t len)
+{
+    char id[HUB_ID_LEN], svc[48];
+    if (!hub_mqtt_command_entity(s_cfg.prefix, topic, id, sizeof(id))) return false;
+    hub_pub_t *h = hubpub_find(id);
+    const hub_provider_t *const *list;
+    int np = zw_driver_providers(&list);
+    const hub_provider_t *p = hub_provider_for(list, np, id);
+    hub_entity_t e = {.domain = h ? h->domain : NULL};
+    snprintf(e.unique_id, sizeof(e.unique_id), "%s", id);
+    cJSON *data = NULL;
+    if (!h || !p || !hub_mqtt_command(&e, payload, len, svc, sizeof(svc), &data)) {
+        ESP_LOGW(TAG, "command for %s '%.*s' not understood", id, (int)len, payload);
+        return true;
+    }
+    cJSON_AddStringToObject(data, "entity_id", id);
+    hub_result_t r = p->service(p->ctx, id, svc, data);
+    if (r != HUB_OK) ESP_LOGW(TAG, "%s on %s: %s", svc, id, hub_result_str(r));
+    cJSON_Delete(data);
+    return true;
+}
+
 /* Publish every node, lowest id first, a node at a time while the ring has room; the
  * publisher task re-posts this (arg != NULL) once the ring drains. */
 static void publish_all_fn(zw_ctrl_t *c, void *arg)
@@ -377,6 +545,7 @@ static void publish_all_fn(zw_ctrl_t *c, void *arg)
         if (s_connected) {
             announce_gateway(c);
             publish_gateway_state(c);
+            hub_sweep(c, true);
         }
     }
     for (;;) {
@@ -488,13 +657,17 @@ void mqtt_on_node_deleting(const zw_ctrl_t *c, const zw_node_t *n)
 
 typedef struct {
     char topic[128];
-    char payload[32];
+    char payload[208]; /* a light's JSON command, an option's name */
     size_t len;
 } set_msg_t;
 
 static void set_fn(zw_ctrl_t *c, void *arg)
 {
     set_msg_t *m = arg;
+    if (hub_command(m->topic, m->payload, m->len)) {
+        free(m);
+        return;
+    }
     zw_status_t st = zw_mqtt_handle_set(c, s_cfg.prefix, m->topic, m->payload, m->len);
     if (st != ZW_OK) ESP_LOGW(TAG, "set %s '%.*s' rejected: %s", m->topic, (int)m->len, m->payload, zw_status_str(st));
     free(m);

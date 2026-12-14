@@ -7,12 +7,14 @@
 #include "hub_scene.h"
 #include "hub_alarm.h"
 #include "hub_history.h"
+#include "hub_stats.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 
 #include "cJSON.h"
 #include "zw_internal.h"
@@ -1398,6 +1400,22 @@ static int handle_hub(zw_ctrl_t *c, const zw_api_t *api, bool get, bool post, co
         }
         if (limit <= 0 || limit > 500) limit = 100;
         return reply(out, 200, hub_history_logbook_json(api->history, before, (int)limit));
+    }
+    /* long-term statistics: GET statistics/<entity>?period=hour|day&since=<unix> */
+    if (!strncmp(rest, "statistics/", 11) && get) {
+        if (!api || !api->stats) return reply_msg(out, 404, "error", "no statistics");
+        const char *q;
+        long long since = 0;
+        if (query && (q = strstr(query, "since="))) since = strtoll(q + 6, NULL, 10);
+        bool days = query && strstr(query, "period=day");
+        cJSON *j = hub_stats_series_json(api->stats, rest + 11, days, since, (int64_t)time(NULL));
+        if (!j) return reply_msg(out, 404, "error", "no statistics for this entity (numeric sensors and energy only)");
+        return reply(out, 200, j);
+    }
+    if (!strcmp(rest, "energy")) {
+        if (!api || !api->energy_request) return reply_msg(out, 404, "error", "no energy");
+        if (!get && !cJSON_IsObject(body)) return reply_msg(out, 400, "error", "expected a JSON object");
+        return api->energy_request(api->ctx, get ? "GET" : "POST", query, body, out);
     }
     if (!strncmp(rest, "groups", 6) && (!rest[6] || rest[6] == '/')) {
         if (!api || !api->groups) return reply_msg(out, 404, "error", "no groups");

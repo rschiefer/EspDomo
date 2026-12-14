@@ -1523,6 +1523,53 @@ def main():
     p = posts()
     check([x["path"] for x in p] == ["/api/system/time", "/api/weather"] and p[1]["body"] == {"place": ""}, f"forget clears the name too {p}")
     check(errors() == [], "no errors with the weather")
+
+    # energy: nothing yet -> an empty state and wattage inputs; then sources, a bar chart, costs; saving sends watts and price
+    ctx.eval('__api["/api/hub/energy?days=31"] = {sources: [], days: [], currency: "$", watts: {}, clock: true}; document.getElementById("btnEnergy").click()')
+    settle()
+    check(ctx.eval('document.getElementById("energyDlg").classList.contains("show")'), "energy page opens")
+    en = ctx.eval('document.getElementById("enChart").textContent')
+    check("Nothing counted yet" in en, f"energy empty state ({en[:160]!r})")
+    ins = json.loads(ctx.eval('JSON.stringify(document.getElementById("enWatts").querySelectorAll("input").map((i) => i.getAttribute("data-entity")))'))
+    check(sw in ins and not any(i.startswith("group_") for i in ins), f"wattage asked for switches and lights ({ins})")
+    day = 86400
+    t0 = int(ctx.eval("Math.floor(new Date().setHours(0, 0, 0, 0) / 1000)"))
+    ctx.eval(f'__api["/api/hub/energy?days=31"] = {json.dumps({"sources": [{"entity_id": sw, "kind": "estimate", "now_w": 60, "today": 0.3, "yesterday": 1.2, "days": [[t0 - day, 1.2], [t0, 0.3]]}], "days": [[t0 - day, 1.2], [t0, 0.3]], "price": 0.2, "currency": "$", "watts": {sw: 60}, "clock": True})};'
+             'document.getElementById("btnEnergy").click()')
+    settle()
+    summ = ctx.eval('document.getElementById("enSummary").textContent')
+    check("60 W" in summ and "1.20 kWh" in summ and "$0.24" in summ and "1.50 kWh" in summ and "$0.30" in summ, f"energy summary ({summ!r})")
+    bars = ctx.eval('__find(document.getElementById("enChart"), (e) => (e.attrs.class || "").startsWith("bar")).length')
+    check(bars == 2, f"a bar a day ({bars})")
+    tab = ctx.eval('document.getElementById("enTable").textContent')
+    check("estimated: 60 W while on" in tab, f"per-source table ({tab[:200]!r})")
+    check(ctx.eval('document.getElementById("enPrice").value') == "0.2", "price shown")
+    posts()
+    ctx.eval(f'document.getElementById("enPrice").value = "0,25"; document.getElementById("enWatts").querySelectorAll("input").find((i) => i.getAttribute("data-entity") === {json.dumps(sw)}).value = "9"; document.getElementById("enSave").click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/energy" and p[0]["body"]["price"] == 0.25 and p[0]["body"]["watts"][sw] == 9 and p[0]["body"]["currency"] == "$",
+          f"energy saved {p[:1]}")
+    ctx.eval('document.getElementById("enPrice").value = "cheap"; document.getElementById("enSave").click()')
+    settle()
+    check(posts() == [], "a bad price isn't sent")
+    ctx.eval('document.getElementById("enWatts").replaceChildren(); render()')
+    check(ctx.eval('document.getElementById("enWatts").children.length') == len(ins), "wattage inputs filled in once the devices come")
+    check(errors() == [], "no errors on the energy page")
+
+    # a sensor's 30 days come from the statistics, with a low-high band
+    ctx.eval('document.getElementById("energyDlg").classList.remove("show")')
+    pts = [[t0 - day * k + 3600 * h, 20 + h % 5, 18 + h % 5, 23 + h % 5] for k in range(3, 0, -1) for h in range(0, 24, 6)]
+    ctx.eval(f'__api["/api/hub/statistics"] = {json.dumps({"entity_id": num, "period": "hour", "points": pts})};'
+             'const __rf2 = fetch; fetch = async (p, o) => __rf2(p.startsWith("/api/hub/statistics/") ? "/api/hub/statistics" : p, o);')
+    ctx.eval(f'(() => {{ const e = findEntity({json.dumps(num)}); openEntity(e, devices.find((d) => d.entities.includes(e))); }})()')
+    settle()
+    ctx.eval('document.getElementById("edR30").click()')
+    settle()
+    band = ctx.eval('__find(document.getElementById("edHist"), (e) => e.attrs.class === "band").length')
+    line = ctx.eval('__find(document.getElementById("edHist"), (e) => e.attrs.class === "line").length')
+    check(band == 1 and line == 1, f"30-day chart: a band and a line ({band}, {line})")
+    check(errors() == [], "no errors in the 30-day chart")
     sys.exit(1 if failures else 0)
 
 

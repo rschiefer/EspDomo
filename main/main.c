@@ -285,14 +285,15 @@ void app_main(void)
     if (notify_init() != ESP_OK) ESP_LOGE(TAG, "notifications failed to start");
 
     /* other providers next to Z-Wave */
-    static const hub_provider_t *providers[6];
+    static const hub_provider_t *providers[7];
     providers[0] = cam_init();
     providers[1] = kasa_init();
     providers[2] = presence_init();
     providers[3] = mesh_init();
     providers[4] = netplug_init();
     providers[5] = tuya_init();
-    zw_driver_set_providers(providers, 6);
+    providers[6] = weather_init();
+    zw_driver_set_providers(providers, 7);
 
     const zw_driver_app_hooks_t hooks = {.sys_status = sys_status, .sys_request = sys_request};
     ESP_ERROR_CHECK(zw_driver_start(&hooks));

@@ -293,6 +293,12 @@ three days (high, low, chance of rain). The hub fetches it from
 soon as the location changes; browsers only ask the hub. Picking a place in the
 search also sets °F or °C (°F in the US) and suggests its time zone.
 
+The weather is also a device, **Weather <place>** (Devices page; not on Home, the header has
+it), with sensors for automations, history and Home Assistant: temperature, feels like,
+humidity, wind, condition, **Raining** and **Snowing** (on / off), today's and tomorrow's
+high and low, and the chance of rain today and tomorrow. For example: *when Tomorrow's low
+goes below 32 → notify "Frost tonight"*, or *when Raining turns on → close the skylight*.
+
 ```
 GET  /api/weather                     {"configured","place","unit":"F"|"C","at","temp","feels","humidity","wind",
                                        "text","icon","days":[{"date","text","icon","hi","lo","rain"}],"error"?}
@@ -390,7 +396,10 @@ How the hub itself is doing, without a serial cable:
 
 ```
 GET  /api/diag/health                 {internal,psram:{total,free,min_free,largest},storage,nvs,tasks:[{name,prio,
-                                       stack_free,cpu?}],crash_report}
+                                       stack_free,cpu?}],internal_lows:[{uptime_s,min,free,largest}],crash_report}
+                                       (internal_lows: each step down of internal RAM's low point, to match with the log)
+GET  /api/diag/lowmark?reset=1        start measuring internal RAM's low point; without reset: {min,free} since then
+                                       (what one request or action costs)
 GET  /api/diag/log?since=N            {"seq":N,"lines":[[seq, unix time or 0, "I (1234) tag: text"], ...]}
 GET  /api/diag/coredump               {"present",task,pc,backtrace:[...],exc_cause?,app_sha}
 GET  /api/diag/coredump.elf           the crash report file
@@ -442,10 +451,39 @@ Each card says how long ago its state changed; tapping a name shows the last
 24 hours or 7 days (a line chart for numbers, an on/off bar otherwise) and the
 latest changes, with the settings folded underneath. Attribute-only changes (a light's brightness) aren't recorded.
 
+**Long-term statistics** (like Home Assistant's): every number sensor that
+measures something (temperature, humidity, power, the weather) is also
+summed into an hourly mean, low and high (31 days kept) and a daily one
+(400 days), saved to the storage partition once a minute. A sensor's chart
+has **30 days** and **1 year** buttons for these: the mean as a line, the low–high
+range shaded around it.
+
 ```
 GET  /api/hub/logbook?limit=100&before=T   {"entries":[[unix time, entity_id, state, "s"|"e"], ...]} newest first
 GET  /api/hub/history/{entity_id}?since=T&limit=500
                                       {"entity_id","before": state at T,"changes":[[t, state(, "event")], ...]}
+GET  /api/hub/statistics/{entity_id}?period=hour|day&since=T
+                                      {"entity_id","unit","period","points":[[t, mean, min, max(, kWh)], ...]}
+```
+
+### Energy (Activity › Energy)
+
+What the house uses, in kWh by day, now in watts, and in money with a price
+per kWh. Two sources count:
+
+- **Measured**: a plug or meter that reports energy (kWh, the meter's own
+  total) or power (W, summed over time when there's no meter on the device).
+- **Estimated**: for a lamp, plug or switch that doesn't measure, give its
+  wattage; the hub counts the time it is on (a dimmed light by its
+  brightness). Good enough to see what a heater or a lamp left on costs.
+
+The page has a tile row (now, today, yesterday, the last 31 days, each with
+its cost), a bar a day, and a table per source, largest first.
+
+```
+GET  /api/hub/energy?days=31          {"sources":[{entity_id,kind:"meter"|"power"|"estimate",now_w,today,yesterday,
+                                       days:[[t,kWh],...]}],"days":[[t,kWh],...],"price","currency","watts":{id:W},"clock"}
+POST /api/hub/energy                  {"price":0.15|null,"currency":"$","watts":{"<entity_id>":60, ...}}  (0 removes one)
 ```
 
 ### Groups (Devices › Groups)
@@ -1004,6 +1042,22 @@ count, inclusion state). Z-Wave devices are listed as connected through it.
 When a device is removed (excluded, removed as failed), its entities are
 removed from Home Assistant too. This only happens if MQTT is connected at
 the time.
+
+**Everything else, too.** The hub's other devices go to Home Assistant the same way, with the
+names and rooms given in the hub: Kasa, Tuya, Tasmota and Shelly plugs (switch), the Bluetooth
+Mesh bulb (light with brightness, colour and white temperature), cameras' motion
+(binary_sensor; the pictures stay in the hub), phones (device_tracker home / away), groups,
+helpers (toggle → switch, dropdown → select, timer → sensor), scenes (activate from HA) and
+the alarm panel (arm / disarm from HA; with a PIN set, HA asks for it and the hub checks it).
+New, renamed or deleted ones are sent within a minute.
+
+```
+zwave/hub/<entity>/state              {"state":"on","attrs":{...},"avail":"online"} (a light: HA's JSON light form)
+zwave/hub/<entity>/where              home / not_home (phones)
+zwave/hub/<entity>/set                ON / OFF, a JSON light command, an option, a number, PRESS,
+                                      {"action":"ARM_AWAY","code":"1234"}
+homeassistant/<type>/espdomo_<home>_<device>/<entity>/config
+```
 
 ### Tailscale remote access (Settings → Remote access)
 

@@ -273,7 +273,7 @@ static int derp_send_packet(microlink_t *ml, const uint8_t *dest_key,
                               const uint8_t *data, size_t len) {
     /* SendPacket frame: 32-byte dest key + payload */
     size_t frame_len = 32 + len;
-    uint8_t *frame = malloc(frame_len);
+    uint8_t *frame = ml_psram_malloc(/* EspDomo: PSRAM */ frame_len);
     if (!frame) return -1;
 
     memcpy(frame, dest_key, 32);
@@ -468,7 +468,7 @@ static int poll_derp_read(microlink_t *ml) {
     }
     if (frame_type == DERP_FRAME_RECV_PACKET) {
         memcpy(src_key, buf, 32);
-        payload = malloc(len - 32);
+        payload = ml_psram_malloc(/* EspDomo: PSRAM */ len - 32);
         if (payload) {
             memcpy(payload, buf + 32, len - 32);
             payload_len = len - 32;
@@ -556,7 +556,7 @@ esp_err_t ml_derp_queue_send(microlink_t *ml, const uint8_t *dest_key,
                               const uint8_t *data, size_t len) {
     if (!ml || !dest_key || !data || len == 0) return ESP_ERR_INVALID_ARG;
 
-    uint8_t *pkt_data = malloc(len);
+    uint8_t *pkt_data = ml_psram_malloc(/* EspDomo: PSRAM */ len);
     if (!pkt_data) return ESP_ERR_NO_MEM;
     memcpy(pkt_data, data, len);
 
@@ -1176,7 +1176,7 @@ esp_err_t ml_derp_connect(microlink_t *ml) {
 
         /* Encrypt JSON with NaCl box: our WG private key -> DERP server public key */
         size_t ciphertext_len = json_len + NACL_BOX_MACBYTES;
-        uint8_t *ciphertext = malloc(ciphertext_len);
+        uint8_t *ciphertext = ml_psram_malloc(/* EspDomo: PSRAM */ ciphertext_len);
         if (!ciphertext) {
             derp_tls_abort(ml, sock);
             return ESP_FAIL;
@@ -1196,7 +1196,7 @@ esp_err_t ml_derp_connect(microlink_t *ml) {
 
         /* Build ClientInfo frame payload: nodekey(32) + nonce(24) + ciphertext */
         size_t ci_payload_len = 32 + NACL_BOX_NONCEBYTES + ciphertext_len;
-        uint8_t *ci_payload = malloc(ci_payload_len);
+        uint8_t *ci_payload = ml_psram_malloc(/* EspDomo: PSRAM */ ci_payload_len);
         if (!ci_payload) {
             free(ciphertext);
             derp_tls_abort(ml, sock);
@@ -1233,7 +1233,7 @@ esp_err_t ml_derp_connect(microlink_t *ml) {
         err = derp_recv_frame_header(ml, &si_type, &si_len, DERP_CONNECT_TIMEOUT_MS);
         if (err == ESP_OK && si_type == DERP_FRAME_SERVER_INFO && si_len > 0) {
             /* Read and discard ServerInfo payload */
-            uint8_t *si_buf = malloc(si_len);
+            uint8_t *si_buf = ml_psram_malloc(/* EspDomo: PSRAM */ si_len);
             if (si_buf) {
                 derp_tls_read_all(ml, si_buf, si_len, DERP_CONNECT_TIMEOUT_MS);
                 free(si_buf);

@@ -16,12 +16,14 @@
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "storage.h"
 #include "weather_model.h"
 #include "wifi.h"
+#include "zw_driver.h"
 
 static const char *TAG = "weather";
 #define NS "weather"
@@ -74,6 +76,43 @@ static char *get(const char *host, const char *path, const char **err)
     return buf;
 }
 
+/* ---- the weather as a hub device (sensors for automations, history, Home Assistant) ---- */
+
+static bool fresh(void) { return s_at && (int64_t)time(NULL) - s_at < 3 * 3600; }
+
+static int p_count(void *ctx)
+{
+    double lat, lon;
+    return clock_location(&lat, &lon) ? 1 : 0;
+}
+static int p_device(void *ctx, int i, hub_device_t *d, hub_entity_t *e, int max)
+{
+    if (i != 0 || !s_lock) return -1;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int n = wx_hub_device(s_place, s_f, d, e, max);
+    xSemaphoreGive(s_lock);
+    return n;
+}
+static bool p_state(void *ctx, const char *id, char *st, size_t len, cJSON *attrs)
+{
+    if (!s_lock) return false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool ok = wx_hub_state(&s_now, fresh(), id, st, len, attrs);
+    xSemaphoreGive(s_lock);
+    return ok;
+}
+static hub_result_t p_service(void *ctx, const char *id, const char *svc, const cJSON *data)
+{
+    if (!strcmp(svc, "homeassistant.update_entity") || !strcmp(svc, "weather.update")) {
+        s_kick = true;
+        if (s_task) xTaskNotifyGive(s_task);
+        return HUB_OK;
+    }
+    return HUB_ERR_NOT_SUPPORTED;
+}
+static const hub_provider_t s_provider = {.prefix = "weather_", .device_count = p_count, .device = p_device,
+                                          .state = p_state, .service = p_service};
+
 static void fetch(void)
 {
     double lat, lon;
@@ -88,6 +127,7 @@ static void fetch(void)
     wx_now_t *w = heap_caps_malloc(sizeof(*w), MALLOC_CAP_SPIRAM);
     bool ok = body && w && wx_parse_forecast(body, w);
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool first = ok && !s_at;
     if (ok) {
         s_now = *w;
         s_at = (int64_t)time(NULL);
@@ -97,6 +137,7 @@ static void fetch(void)
     }
     xSemaphoreGive(s_lock);
     if (!ok) ESP_LOGW(TAG, "%s", s_err);
+    else zw_driver_provider_changed(WX_DEVICE_ID, first ? ZW_PROVIDER_DEVICE : ZW_PROVIDER_STATES);
     heap_caps_free(w);
     heap_caps_free(body);
 }
@@ -113,6 +154,7 @@ static void weather_task(void *arg)
         bool moved = clock_seq() != seq || s_kick;
         double lat, lon;
         if (!wifi_connected() || !clock_location(&lat, &lon)) continue;
+        if (esp_timer_get_time() < 90LL * 1000000) continue; /* after the startup rush (Tailscale, MQTT) */
         if (!moved && now < next) continue;
         seq = clock_seq();
         s_kick = false;
@@ -121,12 +163,18 @@ static void weather_task(void *arg)
     }
 }
 
+const hub_provider_t *weather_init(void)
+{
+    if (!s_lock) s_lock = xSemaphoreCreateMutex();
+    if (s_lock) load();
+    return &s_provider;
+}
+
 esp_err_t weather_start(void)
 {
-    s_lock = xSemaphoreCreateMutex();
+    if (!s_lock) weather_init();
     if (!s_lock) return ESP_ERR_NO_MEM;
-    load();
-    return xTaskCreatePinnedToCoreWithCaps(weather_task, "weather", 4096, NULL, 2, &s_task, tskNO_AFFINITY,
+    return xTaskCreatePinnedToCoreWithCaps(weather_task, "weather", 6144, NULL, 2, &s_task, tskNO_AFFINITY,
                                            MALLOC_CAP_SPIRAM) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
@@ -160,6 +208,9 @@ const char *weather_set(const char *place, const char *unit)
     load();
     if (unit_changed) s_at = 0; /* the old numbers are in the other unit */
     xSemaphoreGive(s_lock);
+    double la, lo;
+    zw_driver_provider_changed(WX_DEVICE_ID, clock_location(&la, &lo) ? ZW_PROVIDER_DEVICE /* name or units */
+                                                                      : ZW_PROVIDER_REMOVED);
     if (s_task && (unit_changed || place)) {
         s_kick = true;
         xTaskNotifyGive(s_task);

@@ -62,3 +62,56 @@ TEST(weather_place_search)
     CHECK(a && cJSON_GetArraySize(a) == 0);
     cJSON_Delete(a);
 }
+
+TEST(weather_hub_sensors)
+{
+    hub_device_t d;
+    hub_entity_t e[WX_ENTITY_MAX];
+    int n = wx_hub_device("Home", true, &d, e, WX_ENTITY_MAX);
+    CHECK(n == WX_ENTITY_MAX);
+    CHECK_STR(d.id, "weather_home");
+    CHECK_STR(d.name, "Weather Home");
+    CHECK_STR(e[0].unique_id, "weather_temperature");
+    CHECK_STR(e[0].unit, "°F");
+    CHECK_STR(e[0].state_class, "measurement");
+    CHECK_STR(e[3].unit, "mph");
+    CHECK_STR(e[5].domain, "binary_sensor");
+    CHECK(e[4].unit == NULL && e[4].state_class == NULL); /* the condition is words */
+    for (int i = 0; i < n; i++) CHECK(!strncmp(e[i].unique_id, "weather_", 8) && !strncmp(e[i].device_id, "weather_", 8));
+    wx_hub_device(NULL, false, &d, e, WX_ENTITY_MAX);
+    CHECK_STR(d.name, "Weather");
+    CHECK_STR(e[0].unit, "°C");
+    CHECK_STR(e[3].unit, "km/h");
+
+    wx_now_t w;
+    CHECK(wx_parse_forecast(FORECAST, &w));
+    char st[48];
+    cJSON *a = cJSON_CreateObject();
+    CHECK(wx_hub_state(&w, true, "weather_temperature", st, sizeof(st), NULL));
+    CHECK_STR(st, "59.6");
+    CHECK(wx_hub_state(&w, true, "weather_condition", st, sizeof(st), a));
+    CHECK_STR(st, "Overcast");
+    CHECK(cJSON_GetObjectItem(a, "code")->valueint == 3);
+    CHECK(wx_hub_state(&w, true, "weather_raining", st, sizeof(st), NULL));
+    CHECK_STR(st, "off");
+    CHECK(wx_hub_state(&w, true, "weather_rain_today", st, sizeof(st), NULL));
+    CHECK_STR(st, "90");
+    CHECK(wx_hub_state(&w, true, "weather_rain_tomorrow", st, sizeof(st), NULL));
+    CHECK_STR(st, "unknown"); /* null in the answer */
+    cJSON_Delete(a);
+    a = cJSON_CreateObject();
+    CHECK(wx_hub_state(&w, true, "weather_tomorrow_low", st, sizeof(st), a));
+    CHECK_STR(st, "53.4");
+    CHECK_STR(cJSON_GetObjectItem(a, "date")->valuestring, "2026-12-15");
+    cJSON_Delete(a);
+    CHECK(wx_hub_state(&w, true, "weather_today_high", st, sizeof(st), NULL));
+    CHECK_STR(st, "63");
+    CHECK(wx_hub_state(&w, false, "weather_temperature", st, sizeof(st), NULL));
+    CHECK_STR(st, "unavailable");
+    CHECK(!wx_hub_state(&w, true, "weather_nope", st, sizeof(st), NULL));
+    CHECK(!wx_hub_state(&w, true, "kasa_1", st, sizeof(st), NULL));
+    w.code = 63;
+    wx_hub_state(&w, true, "weather_raining", st, sizeof(st), NULL);
+    CHECK_STR(st, "on");
+    CHECK(wx_raining(95) && !wx_raining(73) && wx_snowing(73) && wx_snowing(85) && !wx_snowing(3));
+}

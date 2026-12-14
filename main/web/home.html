@@ -154,6 +154,22 @@ select.missing { border-color: var(--warn); color: var(--warn); }
 .chart .grid { stroke: var(--line); stroke-width: 1; }
 .chart .line { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .chart .area { fill: var(--accent); opacity: .12; }
+.chart .band { fill: var(--accent); opacity: .18; }
+.ensum { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.ensum .k { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.ensum .k .v { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.ensum .k .s { color: var(--muted); font-size: 13px; }
+.enbars rect.bar { fill: var(--accent); }
+.enbars rect.bar.today { opacity: .55; }
+.enbars rect.hit { fill: transparent; }
+.enbars rect.hit:hover + rect.bar, .enbars rect.bar:hover { opacity: .8; }
+.enprice { display: flex; gap: 12px; flex-wrap: wrap; }
+.enprice label { width: 160px; }
+.enwatts { display: flex; flex-direction: column; gap: 6px; max-width: 560px; margin-top: 8px; }
+.enwatts .enrow { display: flex; flex-direction: row; align-items: center; gap: 10px; }
+.enwatts .enrow span:first-child { flex: 1; }
+.enwatts .enrow .u { color: var(--muted); }
+.enwatts input { width: 90px; text-align: right; margin: 0; }
 .chart text { fill: var(--muted); font-size: 11px; }
 .chartread { font-size: 12px; color: var(--muted); min-height: 16px; }
 .tile .alarm .row.keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
@@ -581,7 +597,7 @@ header :focus-visible, .sidenav :focus-visible { outline-color: #8FA9C4; }
   <button id="btnGroups">Groups</button><button id="btnSignal">Signal</button><button id="btnRooms">Rooms</button>
   <button id="btnCams">Cameras</button><button id="btnScan">Find nearby devices</button><button id="btnSystem">System</button>
   <button id="btnAutos">Automations</button><button id="btnLog">Logbook</button>
-  <button id="btnNotes">Notifications</button><button id="btnDevs">Devices</button>
+  <button id="btnNotes">Notifications</button><button id="btnEnergy">Energy</button><button id="btnDevs">Devices</button>
 </div>
 <main id="main" tabindex="-1">
   <div class="pagehead" id="pageHead" style="display:none">
@@ -639,6 +655,22 @@ header :focus-visible, .sidenav :focus-visible { outline-color: #8FA9C4; }
     <div class="logfilter"><input type="search" id="logFilter" placeholder="Filter: a device, a room, a state…" autocomplete="off"></div>
     <div class="loglist" id="logList"></div>
     <div class="actions"><button id="logMore">Older</button><button id="logClose" class="pgclose">Close</button></div>
+  </div>
+</div>
+<div class="overlay" id="energyDlg">
+  <div class="panel wide">
+    <h3 class="plain">Energy</h3>
+    <div class="ensum" id="enSummary"></div>
+    <div id="enChart"></div>
+    <table class="parts" id="enTable"></table>
+    <h4>Price</h4>
+    <div class="enprice"><label>Price per kWh <input type="text" id="enPrice" inputmode="decimal" placeholder="e.g. 0.15" autocomplete="off"></label>
+      <label>Currency <input type="text" id="enCur" maxlength="4" placeholder="$" autocomplete="off"></label></div>
+    <h4>Estimated use</h4>
+    <div class="dev">For lamps, plugs and switches that don't measure power: give the wattage (on the bulb, the label or the
+      manual) and the hub counts the time they are on. A dimmed light counts by its brightness. Empty = not counted.</div>
+    <div id="enWatts" class="enwatts"></div>
+    <div class="actions"><button id="energyClose" class="pgclose">Close</button><button class="primary" id="enSave">Save</button></div>
   </div>
 </div>
 <div class="overlay" id="notesDlg">
@@ -865,7 +897,7 @@ header :focus-visible, .sidenav :focus-visible { outline-color: #8FA9C4; }
     <div id="edCtl" class="edctl"></div>
     <div id="edCam"></div>
     <div class="mi-range"><span class="dev">History</span><span class="spacer"></span>
-      <button class="seg on" id="edR1">24 h</button><button class="seg" id="edR7">7 days</button></div>
+      <button class="seg on" id="edR1">24 h</button><button class="seg" id="edR7">7 days</button><button class="seg" id="edR30">30 days</button><button class="seg" id="edR365">1 year</button></div>
     <div id="edHist" class="dev">Loading…</div>
     <table id="edParts" class="parts"></table>
     <details id="edSettings"><summary>Settings</summary>
@@ -2267,16 +2299,19 @@ function scrollToTile(id) {
   if (t && t.scrollIntoView) t.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
+let energy = null;  /* the energy page's last answer */
 function render() {
   agoEls = [];
   timerEls = [];
   if (busy) return;  /* the user is moving a slider or the setpoint: don't redraw under them */
+  /* the energy page opened (from a link) before the devices came: list their wattage inputs now */
+  if (energy && $("energyDlg").classList.contains("show") && $("enWatts").children.length !== energyCandidates().length) renderEnergy();
   renderAttention();
   renderChips();
   const groups = new Map(), cams = [];
   tileCount = new Map();
   for (const d of devices) {
-    if (isHubDevice(d)) continue;
+    if (isHubDevice(d) || d.id === "weather_home") continue; /* the weather: in the header */
     const card = cardOf(d), motion = camMotionOf(d);
     for (const e of d.entities) {
       if (e.entity_category) continue;  /* diagnostics / config: in the settings panel */
@@ -2479,7 +2514,7 @@ function openEntity(e, d, opts) {
   $("edKey").style.display = d.id.startsWith("tuya_") ? "" : "none";
   $("edZwave").style.display = !pre && d.id.startsWith("zwave_") ? "" : "none";
   histDays = 1;
-  $("edR1").classList.add("on"); $("edR7").classList.remove("on");
+  for (const id of ["edR1", "edR7", "edR30", "edR365"]) $(id).classList.toggle("on", id === "edR1");
   $("edName").value = e.name === e.original_name ? "" : e.name;
   $("edName").setAttribute("placeholder", e.original_name);
   areaOptions($("edArea"), e.own_area || "", d.area ? `Device's room (${d.area})` : "Device's room");
@@ -3143,9 +3178,10 @@ function dayName(t) {
 function onOff(s) { return ["on", "open", "opening", "heat", "cool", "heat_cool", "auto"].includes(s) ? "on" : s === "unavailable" || s === "unknown" ? "na" : "off"; }
 /* entity settings: a bar of the last 24 h (on/off kinds) and the latest changes */
 let histDays = 1;
-for (const [id, days] of [["edR1", 1], ["edR7", 7]]) $(id).addEventListener("click", () => {
+const HIST_RANGES = [["edR1", 1], ["edR7", 7], ["edR30", 30], ["edR365", 365]];
+for (const [id, days] of HIST_RANGES) $(id).addEventListener("click", () => {
   histDays = days;
-  $("edR1").classList.toggle("on", days === 1); $("edR7").classList.toggle("on", days === 7);
+  for (const [i, d] of HIST_RANGES) $(i).classList.toggle("on", d === days);
   if (editing) showHistory(editing.e);
 });
 
@@ -3214,10 +3250,63 @@ function foldBlips(rows) {
   return rows.filter((r, i) => !drop.has(i));
 }
 
+/* long-term statistics: the mean as a line, low..high as a band ([t, mean, min, max, kWh] per hour or day) */
+function statsChart(e, j, since, now, days) {
+  const pts = (j.points || []).filter((p) => p[1] !== null || p[2] !== null);
+  if (!pts.length) return null;
+  const step = j.period === "day" ? 86400 : 3600;
+  const W = 600, H = 170, L = 44, R = 8, T = 10, B = 22;
+  const vals = pts.flatMap((p) => [p[1], p[2], p[3]]).filter((v) => v !== null);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const x = (t) => L + (Math.min(Math.max(t, since), now) - since) * (W - L - R) / (now - since);
+  const y = (v) => T + (hi - v) * (H - T - B) / (hi - lo);
+  const mid = (p) => p[0] + step / 2;
+  let line = "", top = "", bot = "";
+  pts.forEach((p, i) => {
+    const m = p[1] !== null ? p[1] : (p[2] + p[3]) / 2, px = x(mid(p)).toFixed(1);
+    line += `${i ? " L" : "M"}${px} ${y(m).toFixed(1)}`;
+    top += `${i ? " L" : "M"}${px} ${y(p[3] !== null ? p[3] : m).toFixed(1)}`;
+    bot = ` L${px} ${y(p[2] !== null ? p[2] : m).toFixed(1)}` + bot;
+  });
+  const unit = j.unit ? ` ${j.unit}` : "";
+  const when = (t) => j.period === "day" ? new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : axisTime(t, days);
+  const lows = pts.map((p) => p[2] !== null ? p[2] : p[1]), highs = pts.map((p) => p[3] !== null ? p[3] : p[1]);
+  const base = `Low ${fmtNum(Math.min(...lows))}${unit} · high ${fmtNum(Math.max(...highs))}${unit} · ${j.period === "day" ? "daily" : "hourly"} averages`;
+  const read = el("div", { class: "chartread", text: base });
+  const box = svg("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none" },
+    svg("line", { class: "grid", x1: L, x2: W - R, y1: T, y2: T }),
+    svg("line", { class: "grid", x1: L, x2: W - R, y1: H - B, y2: H - B }),
+    svg("text", { x: 2, y: T + 4, text: fmtNum(hi) }), svg("text", { x: 2, y: H - B, text: fmtNum(lo) }),
+    svg("text", { x: L, y: H - 4, text: when(since) }), svg("text", { x: W - R - 26, y: H - 4, text: "now" }),
+    svg("path", { class: "band", d: `${top}${bot} Z` }), svg("path", { class: "line", d: line }));
+  box.addEventListener("mousemove", (ev) => {
+    const r = box.getBoundingClientRect ? box.getBoundingClientRect() : null;
+    if (!r || !r.width) return;
+    const t = since + ((ev.clientX - r.left) * W / r.width - L) * (now - since) / (W - L - R);
+    const p = pts.find((q) => t >= q[0] && t < q[0] + step);
+    read.textContent = !p ? base : `${when(p[0])}: ${p[1] !== null ? fmtNum(p[1]) + unit : ""}` +
+      (p[2] !== null ? ` (${fmtNum(p[2])} to ${fmtNum(p[3])})` : "");
+  });
+  box.addEventListener("mouseleave", () => { read.textContent = base; });
+  return [box, read];
+}
+
 async function showHistory(e) {
   const box = $("edHist");
   box.textContent = "Loading…";
   const days = histDays, now = Math.floor(Date.now() / 1000), since = now - days * 86400;
+  /* a month or a year of a sensor: the hub's hourly / daily statistics */
+  if (days > 7 && (e.domain === "sensor" || e.domain === "number")) {
+    let st = null;
+    try { st = await api("GET", `/api/hub/statistics/${encodeURIComponent(e.entity_id)}?period=${days > 31 ? "day" : "hour"}&since=${since}`); }
+    catch (err) { /* not kept for this one: the plain history */ }
+    if (!editing || editing.e !== e || days !== histDays) return;
+    const c = st && statsChart(e, st, since, now, days);
+    if (c) { box.replaceChildren(...c); return; }
+    if (st) { box.textContent = "Not enough recorded yet: the hub keeps an average for every hour."; return; }
+  }
   let j;
   try { j = await api("GET", `/api/hub/history/${encodeURIComponent(e.entity_id)}?since=${since}&limit=2000`); }
   catch (err) { box.textContent = "No history."; return; }
@@ -3325,6 +3414,101 @@ $("pushTest").addEventListener("click", async () => {
   try { setNotes(await api("POST", "/api/notify/test")); toast("Test sent");
     setTimeout(() => loadNotes(false), 8000); /* the push result */ }
   catch (e) { toast(e.message); }
+});
+
+/* ---- energy: measured (meters, power sensors) and estimated (a wattage while on) ---- */
+function kwhText(v) { return v >= 100 ? `${Math.round(v)} kWh` : v >= 10 ? `${v.toFixed(1)} kWh` : `${v.toFixed(2)} kWh`; }
+function costText(kwh) {
+  if (!energy || typeof energy.price !== "number") return "";
+  const c = kwh * energy.price, cur = energy.currency || "$";
+  return /^[A-Za-z]/.test(cur) ? `${c.toFixed(2)} ${cur}` : `${cur}${c.toFixed(2)}`;
+}
+function entLabel(id) { const x = allEntities().find((x) => x.e.entity_id === id); return x ? x.label : id; }
+/* switches and lights that could get an estimate: not groups, and not on a device that measures its power */
+function energyCandidates() {
+  const measured = (d) => d.entities.some((x) => x.domain === "sensor" && (x.device_class === "power" || x.device_class === "energy"));
+  return allEntities().filter(({ e, d }) => ["switch", "light", "fan"].includes(e.domain) && !e.entity_category &&
+    !d.id.startsWith("group_") && !measured(d));
+}
+function dayLabel(t) { return new Date(t * 1000).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }); }
+function energyChart(days) {
+  if (!days.length) return null;
+  const W = 600, H = 150, L = 40, R = 6, T = 8, B = 20, n = Math.max(days.length, 7);
+  const hi = Math.max(...days.map((d) => d[1]), 0.001) * 1.1;
+  const bw = (W - L - R) / n, y = (v) => T + (hi - v) * (H - T - B) / hi;
+  const today = days[days.length - 1][0];
+  const read = el("div", { class: "chartread", text: "Each bar is a day: point at one for its use." });
+  const base = read.textContent;
+  const g = svg("svg", { class: "chart enbars", viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none" },
+    svg("line", { class: "grid", x1: L, x2: W - R, y1: H - B, y2: H - B }),
+    svg("text", { x: 2, y: T + 8, text: fmtNum(hi / 1.1) }), svg("text", { x: 2, y: H - B, text: "0" }),
+    svg("text", { x: L, y: H - 4, text: dayLabel(days[0][0]) }), svg("text", { x: W - R - 34, y: H - 4, text: "today" }));
+  days.forEach(([t, v], i) => {
+    const x0 = L + (n - days.length + i) * bw + 1, w = Math.max(bw - 2, 1);
+    const tip = `${t === today ? "Today so far" : dayLabel(t)}: ${kwhText(v)}${costText(v) ? " · " + costText(v) : ""}`;
+    const hit = svg("rect", { class: "hit", x: x0, y: T, width: w, height: H - T - B });
+    const bar = svg("rect", { class: t === today ? "bar today" : "bar", x: x0, y: y(v), width: w, height: Math.max(H - B - y(v), 0.5), rx: 2 });
+    for (const r of [hit, bar]) {
+      r.addEventListener("mouseenter", () => { read.textContent = tip; });
+      r.addEventListener("mouseleave", () => { read.textContent = base; });
+      r.append(svg("title", { text: tip }));
+    }
+    g.append(hit, bar);
+  });
+  return [g, read];
+}
+function renderEnergy() {
+  const j = energy || { sources: [], days: [] };
+  const src = j.sources || [], days = j.days || [];
+  const sum = (f) => src.reduce((a, s) => a + (f(s) || 0), 0);
+  const now = src.some((s) => s.now_w !== undefined) ? sum((s) => s.now_w) : null;
+  const today = sum((s) => s.today), yday = sum((s) => s.yesterday), month = days.reduce((a, d) => a + d[1], 0);
+  const tile = (label, v, sub) => el("div", { class: "k" }, el("div", { class: "s", text: label }), el("div", { class: "v", text: v }),
+    el("div", { class: "s", text: sub || "" }));
+  $("enSummary").replaceChildren(...(src.length ? [
+    tile("Now", now === null ? "—" : `${Math.round(now)} W`, "of what reports it"),
+    tile("Today", kwhText(today), costText(today)), tile("Yesterday", kwhText(yday), costText(yday)),
+    tile(`Last ${days.length} days`, kwhText(month), costText(month))] : []));
+  const ch = energyChart(days);
+  $("enChart").replaceChildren(...(ch || (src.length ? [] : [emptyState(j.clock === false ? "Waiting for the hub's clock (it needs internet)." :
+    "Nothing counted yet. Give the wattage of a lamp or plug below, or add a plug that measures power (Shelly, Tasmota, Tuya, a Z-Wave meter).",
+    "Give a wattage", () => { const i = $("enWatts").querySelector && $("enWatts").querySelector("input"); if (i && i.focus) i.focus(); })])));
+  const rows = src.map((s) => ({ s, d30: (s.days || []).reduce((a, d) => a + d[1], 0) })).sort((a, b) => b.d30 - a.d30);
+  $("enTable").replaceChildren(...(rows.length ? [el("tr", {}, ...["", "Now", "Today", `${days.length || 31} days`, ""].map((h) => el("th", { text: h })))] : []),
+    ...rows.map(({ s, d30 }) => el("tr", {},
+      el("td", {}, el("div", { text: entLabel(s.entity_id) }), el("div", { class: "dev", text: s.kind === "estimate" ?
+        `estimated: ${(energy.watts || {})[s.entity_id] || "?"} W while on` : s.kind === "meter" ? "measured (meter)" : "measured (power)" })),
+      el("td", { text: s.now_w !== undefined ? `${Math.round(s.now_w)} W` : "—" }), el("td", { text: kwhText(s.today) }),
+      el("td", { text: kwhText(d30) }), el("td", { class: "dev", text: costText(d30) }))));
+  if (!$("enPrice").matches || !$("enPrice").matches(":focus")) {
+    $("enPrice").value = typeof j.price === "number" ? String(j.price) : "";
+    $("enCur").value = j.currency && j.currency !== "$" ? j.currency : "";
+  }
+  const w = j.watts || {};
+  $("enWatts").replaceChildren(...energyCandidates().map(({ e, label }) => el("div", { class: "enrow" }, el("span", { text: label }),
+    el("input", { type: "text", inputmode: "decimal", "data-entity": e.entity_id, "aria-label": `${label}: watts`, placeholder: "—",
+      value: w[e.entity_id] ? String(w[e.entity_id]) : "" }), el("span", { class: "u", text: "W" }))));
+}
+async function loadEnergy() {
+  try { energy = await api("GET", "/api/hub/energy?days=31"); } catch (e) { energy = null; $("enChart").textContent = `Couldn't load: ${e.message}`; return; }
+  renderEnergy();
+}
+$("btnEnergy").addEventListener("click", () => { $("energyDlg").classList.add("show"); loadEnergy(); });
+$("energyClose").addEventListener("click", () => $("energyDlg").classList.remove("show"));
+$("enSave").addEventListener("click", async () => {
+  const p = $("enPrice").value.trim().replace(",", "."), price = p === "" ? null : Number(p);
+  if (price !== null && !(price >= 0 && price <= 100)) return toast("The price is a number per kWh, e.g. 0.15");
+  const watts = {};
+  for (const i of $("enWatts").querySelectorAll("input")) {
+    const v = i.value.trim().replace(",", "."), n = v === "" ? 0 : Number(v);
+    if (!(n >= 0 && n <= 20000)) return toast(`${entLabel(i.getAttribute("data-entity"))}: the wattage is a number of watts`);
+    watts[i.getAttribute("data-entity")] = n;
+  }
+  try {
+    energy = await api("POST", "/api/hub/energy", { price, currency: $("enCur").value.trim() || "$", watts });
+    toast("Saved");
+    renderEnergy();
+  } catch (e) { toast(e.message); }
 });
 
 /* logbook: everything, newest first */
@@ -4811,7 +4995,8 @@ const PAGES = [
     { id: "alarm", label: "Alarm", btn: "btnAlarm", dlg: "alarmDlg", close: "alCancel" }] },
   { id: "activity", label: "Activity", tabs: [
     { id: "logbook", label: "Logbook", btn: "btnLog", dlg: "logDlg", close: "logClose" },
-    { id: "notifications", label: "Notifications", btn: "btnNotes", dlg: "notesDlg", close: "notesClose" }] },
+    { id: "notifications", label: "Notifications", btn: "btnNotes", dlg: "notesDlg", close: "notesClose" },
+    { id: "energy", label: "Energy", btn: "btnEnergy", dlg: "energyDlg", close: "energyClose" }] },
   { id: "devices", label: "Devices", tabs: [
     { id: "", label: "All devices", short: "All", btn: "btnDevs", dlg: "devsDlg", close: "devsClose" },
     { id: "rooms", label: "Rooms", btn: "btnRooms", dlg: "roomsDlg", close: "roomsClose" },
@@ -4915,6 +5100,7 @@ const GOTO = [
   ["Scenes", "scene movie night", "automations/scenes"],
   ["Helpers", "toggle choice timer mode", "automations/helpers"],
   ["Logbook", "history log events what happened", "activity/logbook"],
+  ["Energy", "power electricity kwh watts cost bill usage", "activity/energy"],
   ["Notifications", "alerts messages bell", "activity/notifications"],
   ["Push notifications to my phone", "ntfy webhook phone push", "activity/notifications"],
   ["All devices", "device list remove delete rename", "devices"],

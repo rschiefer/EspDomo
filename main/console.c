@@ -591,7 +591,7 @@ esp_err_t console_start(void)
     esp_console_repl_config_t rc = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
     rc.prompt = "zwave>";
     rc.max_cmdline_length = 256;
-    rc.task_stack_size = 8192;
+    rc.task_stack_size = 6144; /* internal RAM (it saves settings): commands use under 2 KB */
     esp_console_dev_uart_config_t uc = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_console_new_repl_uart(&uc, &rc, &repl));
     esp_console_register_help_command();

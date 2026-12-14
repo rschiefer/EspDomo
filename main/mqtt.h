@@ -29,3 +29,5 @@ void mqtt_on_event(zw_ctrl_t *c, const zw_event_t *ev);
 /* A node is leaving the registry (driver task): clear its retained discovery configs, states
  * and availability, so Home Assistant drops the device. */
 void mqtt_on_node_deleting(const zw_ctrl_t *c, const zw_node_t *n);
+/* A hub entity's state (any provider; Z-Wave's are skipped, mqtt_on_event has them). Driver task. */
+void mqtt_on_hub_state(const char *entity_id, const char *state, const struct cJSON *attrs);

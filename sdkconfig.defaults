@@ -118,3 +118,7 @@ CONFIG_ESP_WIFI_WPS_SOFTAP_REGISTRAR=y
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=23040
 CONFIG_LWIP_TCP_WND_DEFAULT=23040
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=16
+
+# Software AES: the hardware driver needs an internal-RAM DMA bounce buffer for every TLS record
+# (mbedTLS buffers are in PSRAM), and failed when internal RAM was fragmented (Tailscale DERP)
+# CONFIG_MBEDTLS_HARDWARE_AES is not set
