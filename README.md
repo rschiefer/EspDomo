@@ -266,7 +266,8 @@ too, since it has the WiFi form.
 
 One page for the hub itself, in tabs:
 
-- **General**: time zone, location (for sunrise / sunset), web password, and
+- **General**: time zone, location (for the weather and sunrise / sunset: search
+  for the place by name, or type latitude and longitude), web password, and
   phone notifications.
 - **Wi-Fi**: the current connection, and joining another network (the hub
   restarts; a wrong password lands on its setup network).
@@ -282,6 +283,22 @@ One page for the hub itself, in tabs:
   you restart or change Wi-Fi yourself; a crash before then boots the
   previous firmware again.
 - **System health**: a summary, the log, tasks, and **Restart the hub**.
+
+### Weather (next to the logo, every page)
+
+Once the hub's location is set, the header shows the weather there: an icon, the
+temperature and the place's name. Tap it for feels-like, humidity, wind and
+three days (high, low, chance of rain). The hub fetches it from
+[Open-Meteo](https://open-meteo.com) (free, no account or key) every 15 minutes and as
+soon as the location changes; browsers only ask the hub. Picking a place in the
+search also sets °F or °C (°F in the US) and suggests its time zone.
+
+```
+GET  /api/weather                     {"configured","place","unit":"F"|"C","at","temp","feels","humidity","wind",
+                                       "text","icon","days":[{"date","text","icon","hi","lo","rain"}],"error"?}
+GET  /api/weather/places?q=Paris      [{"name","region","country","country_code","lat","lon","tz"}]
+POST /api/weather                     {"place":"Home","unit":"C","lat":48.85,"lon":2.35} (lat/lon set the location)
+```
 
 Every page and tab has its own address, e.g. `http://<hub>/#/settings/backup`,
 `#/devices/batteries`, `#/automations/alarm`.
@@ -1267,6 +1284,9 @@ It builds on, without including their source in this repository:
 - Espressif components `usb_host_cdc_acm` and `mdns` (Apache-2.0), fetched by
   the IDF component manager at build time.
 - Apache NimBLE (Apache-2.0), the Bluetooth stack inside ESP-IDF, for the scan.
+
+The weather and place search come from [Open-Meteo](https://open-meteo.com)'s free API
+(data CC BY 4.0), fetched by the hub at run time.
 
 It includes, in `components/mosquitto`, the Espressif port of
 [Eclipse Mosquitto](https://mosquitto.org) (EPL-2.0 / EDL-1.0; port files Apache-2.0), the MQTT

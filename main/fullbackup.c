@@ -19,6 +19,7 @@
 
 #include "backup.h"
 #include "clock.h"
+#include "weather.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -59,6 +60,8 @@ static void export_fn(zw_ctrl_t *c, void *arg)
         cJSON_AddNumberToObject(p, "lat", lat);
         cJSON_AddNumberToObject(p, "lon", lon);
     }
+    if (storage_get_str("weather", "place", buf, sizeof(buf)) == ESP_OK && buf[0]) cJSON_AddStringToObject(p, "place", buf);
+    if (storage_get_str("weather", "unit", buf, sizeof(buf)) == ESP_OK) cJSON_AddStringToObject(p, "unit", buf[0] == 'c' ? "C" : "F");
     cJSON *m = cJSON_AddObjectToObject(p, "mqtt");
     static const char *const keys[] = {"uri", "user", "pass", "prefix", "disc", "broker", "bpass"};
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
@@ -284,6 +287,9 @@ int fullbackup_restore(char *json, char *msg, size_t msg_len)
     if (platform) {
         zw_driver_call(platform_fn, platform, 5000);
         apply_mqtt(platform);
+        const cJSON *place = cJSON_GetObjectItemCaseSensitive(platform, "place"), *unit = cJSON_GetObjectItemCaseSensitive(platform, "unit");
+        if ((cJSON_IsString(place) || cJSON_IsString(unit)) &&
+            weather_set(cJSON_GetStringValue(place), cJSON_GetStringValue(unit)) != NULL) ESP_LOGW(TAG, "weather settings not restored");
         const cJSON *cams = cJSON_GetObjectItemCaseSensitive(platform, "cameras");
         if (cJSON_IsArray(cams) && !cam_restore_json(cams)) ESP_LOGW(TAG, "cameras not restored");
         const cJSON *plugs = cJSON_GetObjectItemCaseSensitive(platform, "kasa");

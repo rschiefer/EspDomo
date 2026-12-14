@@ -1046,7 +1046,8 @@ def main():
     ctx.eval('document.getElementById("locLat").value = "40.71234"; document.getElementById("locLon").value = "-74.0061"; document.getElementById("btnLoc").click()')
     settle()
     p = posts()
-    check(p and p[0]["path"] == "/api/system/time" and p[0]["body"] == {"lat": 40.7123, "lon": -74.0061}, f"location -> {p}")
+    check(p and p[0]["path"] == "/api/weather" and p[0]["body"] == {"lat": 40.7123, "lon": -74.0061, "place": "", "unit": "F"},
+          f"location, with the weather's name and unit -> {p}")
     ctx.eval('document.getElementById("locLat").value = "100"; document.getElementById("btnLoc").click()')
     settle()
     check(posts() == [] and "Latitude" in ctx.eval('document.getElementById("toast").textContent'), "bad latitude refused")
@@ -1473,6 +1474,55 @@ def main():
     check("Garage cam" not in ctx.eval('document.getElementById("sigNone").textContent'), "a heard device isn't in the no-reading list")
     check(posts() == [], "the signal page changes nothing")
     check(errors() == [], "no errors on the signal page")
+
+    # the weather next to the logo
+    check(ctx.eval('wxData = null; renderWeather(); document.getElementById("wx").hidden'), "no weather shown by a hub without it")
+    ctx.eval('__api["/api/weather"] = {configured: false, unit: "F"}; loadWeather()')
+    settle()
+    check(not ctx.eval('document.getElementById("wx").hidden') and "Set location" in ctx.eval('document.getElementById("wxPlace").textContent'),
+          "no location yet: the header offers to set it")
+    ctx.eval("""(() => { __api["/api/weather"] = {configured: true, place: "Springfield", unit: "F", at: Math.floor(Date.now() / 1000) - 120,
+      temp: 41.6, feels: 37.2, humidity: 80, wind: 9.4, code: 61, text: "Light rain", icon: "🌧️", day: true, tz: "America/Chicago",
+      days: [{date: "2026-12-14", code: 61, text: "Light rain", icon: "🌧️", hi: 45.1, lo: 33, rain: 70},
+             {date: "2026-12-15", code: 3, text: "Overcast", icon: "☁️", hi: 40, lo: 30.4, rain: 10},
+             {date: "2026-12-17", code: 0, text: "Clear sky", icon: "☀️", hi: 38, lo: 25}]}; loadWeather(); })()""")
+    settle()
+    btn = ctx.eval('["wxIcon", "wxTemp", "wxPlace"].map((i) => document.getElementById(i).textContent).join(" ")')
+    check("42°" in btn and "Springfield" in btn and "🌧️" in btn, f"icon, temperature and place by the logo ({btn!r})")
+    ctx.eval('document.getElementById("wxBtn").click()')
+    pop = ctx.eval('document.getElementById("wxPop").textContent')
+    check(ctx.eval('document.getElementById("wxPop").classList.contains("show")'), "tapping it shows the forecast")
+    check(all(w in pop for w in ("42°F", "Light rain", "Feels like 37°", "humidity 80%", "wind 9 mph", "Today", "Tomorrow", "Thu", "45°", "💧70%", "2 min ago")),
+          f"now and three days ({pop!r})")
+    ctx.eval('document.getElementById("wxBtn").click()')
+    check(not ctx.eval('document.getElementById("wxPop").classList.contains("show")'), "tapping again closes it")
+    ctx.eval('__api["/api/weather"].error = "no answer from the weather service"; loadWeather()')
+    settle()
+    check("Couldn't update: no answer" in ctx.eval('document.getElementById("wxPop").textContent'), "a failed update says so")
+    # Settings: find a place, pick it, the location and unit are saved
+    ctx.eval("""__api["/api/weather/places?q=Paris"] = [{name: "Paris", region: "Île-de-France", country: "France", country_code: "FR",
+      lat: 48.8534, lon: 2.3488, tz: "Europe/Paris"}, {name: "Paris", region: "Texas", country: "United States", country_code: "US",
+      lat: 33.6609, lon: -95.5555, tz: "America/Chicago"}]; openSettings("General")""")
+    settle()
+    check(ctx.eval('document.getElementById("locName").value') == "Springfield", "the shown name is filled in")
+    ctx.eval('document.getElementById("locFind").value = "Paris"; document.getElementById("btnLocFind").click()')
+    settle()
+    found = ctx.eval('document.getElementById("locFound").textContent')
+    check("Texas" in found and "France" in found, f"places found, with region and country ({found!r})")
+    posts()
+    ctx.eval('document.getElementById("locFound").children[1].click()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/weather" and p[0]["body"] == {"lat": 33.6609, "lon": -95.5555, "place": "Paris", "unit": "F"},
+          f"picking a place saves it, in °F in the US {p}")
+    ctx.eval('document.getElementById("locFind").value = "x"; document.getElementById("btnLocFind").click()')
+    settle()
+    check(posts() == [], "a 1-letter search isn't sent")
+    ctx.eval('document.getElementById("btnLocClear").click()')
+    settle()
+    p = posts()
+    check([x["path"] for x in p] == ["/api/system/time", "/api/weather"] and p[1]["body"] == {"place": ""}, f"forget clears the name too {p}")
+    check(errors() == [], "no errors with the weather")
     sys.exit(1 if failures else 0)
 
 

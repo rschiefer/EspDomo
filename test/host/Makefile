@@ -12,6 +12,7 @@ PRESENCE := $(ROOT)/components/presence
 MESHL    := $(ROOT)/components/meshlight
 NETPLUG  := $(ROOT)/components/netplug
 TUYA     := $(ROOT)/components/tuya
+WEATHER  := $(ROOT)/components/weather
 CJSON    := $(or $(IDF_PATH),/opt/esp/idf)/components/json/cJSON
 BUILD    := build
 
@@ -19,7 +20,7 @@ CC       ?= gcc
 CFLAGS   := -std=c11 -g -O1 -Wall -Wextra -Werror -Wno-unused-parameter \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             -D_DEFAULT_SOURCE -DZW_HOST_BUILD \
-            -I$(CORE)/include -I$(CORE)/src -I$(HUB)/include -I$(CAM)/include -I$(NETSCAN)/include -I$(KASA)/include -I$(PRESENCE)/include -I$(MESHL)/include -I$(NETPLUG)/include -I$(TUYA)/include -I$(CJSON) -I.
+            -I$(CORE)/include -I$(CORE)/src -I$(HUB)/include -I$(CAM)/include -I$(NETSCAN)/include -I$(KASA)/include -I$(PRESENCE)/include -I$(MESHL)/include -I$(NETPLUG)/include -I$(TUYA)/include -I$(WEATHER)/include -I$(CJSON) -I.
 LDFLAGS  := -fsanitize=address,undefined -lm
 
 CORE_SRC := $(wildcard $(CORE)/src/*.c)
@@ -31,6 +32,7 @@ PRESENCE_SRC := $(wildcard $(PRESENCE)/src/*.c)
 MESHL_SRC := $(wildcard $(MESHL)/src/*.c)
 NETPLUG_SRC := $(wildcard $(NETPLUG)/src/*.c)
 TUYA_SRC := $(wildcard $(TUYA)/src/*.c)
+WX_SRC   := $(wildcard $(WEATHER)/src/*.c)
 TEST_SRC := $(wildcard *.c)
 OBJS     := $(patsubst $(CORE)/src/%.c,$(BUILD)/core/%.o,$(CORE_SRC)) \
             $(patsubst $(HUB)/src/%.c,$(BUILD)/hub/%.o,$(HUB_SRC)) \
@@ -41,6 +43,7 @@ OBJS     := $(patsubst $(CORE)/src/%.c,$(BUILD)/core/%.o,$(CORE_SRC)) \
             $(patsubst $(MESHL)/src/%.c,$(BUILD)/meshlight/%.o,$(MESHL_SRC)) \
             $(patsubst $(NETPLUG)/src/%.c,$(BUILD)/netplug/%.o,$(NETPLUG_SRC)) \
             $(patsubst $(TUYA)/src/%.c,$(BUILD)/tuya/%.o,$(TUYA_SRC)) \
+            $(patsubst $(WEATHER)/src/%.c,$(BUILD)/weather/%.o,$(WX_SRC)) \
             $(patsubst %.c,$(BUILD)/test/%.o,$(TEST_SRC)) \
             $(BUILD)/cjson/cJSON.o
 
@@ -67,11 +70,15 @@ $(BUILD)/kasa/%.o: $(KASA)/src/%.c $(wildcard $(KASA)/include/*.h $(HUB)/include
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/test/%.o: %.c $(wildcard *.h $(CORE)/include/*.h $(CORE)/src/*.h $(HUB)/include/*.h $(CAM)/include/*.h $(NETSCAN)/include/*.h $(KASA)/include/*.h $(PRESENCE)/include/*.h $(MESHL)/include/*.h $(NETPLUG)/include/*.h $(TUYA)/include/*.h)
+$(BUILD)/test/%.o: %.c $(wildcard *.h $(CORE)/include/*.h $(CORE)/src/*.h $(HUB)/include/*.h $(CAM)/include/*.h $(NETSCAN)/include/*.h $(KASA)/include/*.h $(PRESENCE)/include/*.h $(MESHL)/include/*.h $(NETPLUG)/include/*.h $(TUYA)/include/*.h $(WEATHER)/include/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/netplug/%.o: $(NETPLUG)/src/%.c $(wildcard $(NETPLUG)/include/*.h $(HUB)/include/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/weather/%.o: $(WEATHER)/src/%.c $(wildcard $(WEATHER)/include/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 

@@ -27,6 +27,9 @@
 #include "cam.h"
 #include "scan.h"
 #include "wifisniff.h"
+#include "weather.h"
+#include "clock.h"
+#include <ctype.h>
 #include "kasa.h"
 #include "netplug.h"
 #include "tuya.h"
@@ -643,6 +646,78 @@ static esp_err_t heard_handler(httpd_req_t *req)
     return err;
 }
 
+/* GET /api/weather: the weather at the hub's location. GET /api/weather/places?q=: places with
+ * that name (for Settings). POST /api/weather {"place","unit":"F"|"C","lat","lon"}: save them
+ * (lat/lon also set the hub's location, as POST /api/system/time does). */
+static void url_unescape(char *s)
+{
+    char *o = s;
+    for (; *s; s++) {
+        if (*s == '+') *o++ = ' ';
+        else if (*s == '%' && isxdigit((unsigned char)s[1]) && isxdigit((unsigned char)s[2])) {
+            char h[3] = {s[1], s[2], 0};
+            *o++ = (char)strtol(h, NULL, 16);
+            s += 2;
+        } else *o++ = *s;
+    }
+    *o = 0;
+}
+
+static esp_err_t weather_handler(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    if (!post_type_ok(req, "application/json")) return ESP_OK;
+    if (req->method == HTTP_GET && !strncmp(req->uri, "/api/weather/places", 19)) {
+        char qs[200] = "", q[128] = "";
+        httpd_req_get_url_query_str(req, qs, sizeof(qs));
+        httpd_query_key_value(qs, "q", q, sizeof(q));
+        url_unescape(q);
+        const char *why = NULL;
+        char *out = weather_places(q, &why);
+        if (!out) {
+            char e[128];
+            snprintf(e, sizeof(e), "{\"error\":\"%s\"}", why ? why : "failed");
+            return json_reply(req, "502 Bad Gateway", e);
+        }
+        esp_err_t err = json_reply(req, "200 OK", out);
+        free(out);
+        return err;
+    }
+    if (strcmp(req->uri, "/api/weather")) return json_reply(req, "404 Not Found", "{\"error\":\"not found\"}");
+    if (req->method == HTTP_POST) {
+        char body[256] = "";
+        if (req->content_len >= sizeof(body)) return json_reply(req, "400 Bad Request", "{\"error\":\"body too large\"}");
+        size_t got = 0;
+        while (got < req->content_len) {
+            int r = httpd_req_recv(req, body + got, req->content_len - got);
+            if (r <= 0) return ESP_FAIL;
+            got += (size_t)r;
+        }
+        cJSON *b = cJSON_Parse(body);
+        if (!cJSON_IsObject(b)) {
+            cJSON_Delete(b);
+            return json_reply(req, "400 Bad Request", "{\"error\":\"expected a JSON object\"}");
+        }
+        const cJSON *lat = cJSON_GetObjectItem(b, "lat"), *lon = cJSON_GetObjectItem(b, "lon");
+        const char *place = cJSON_GetStringValue(cJSON_GetObjectItem(b, "place"));
+        const char *unit = cJSON_GetStringValue(cJSON_GetObjectItem(b, "unit"));
+        const char *why = NULL;
+        if (cJSON_IsNumber(lat) && cJSON_IsNumber(lon) && clock_set_location(lat->valuedouble, lon->valuedouble) != ESP_OK)
+            why = "latitude is -90 to 90 and longitude -180 to 180";
+        if (!why) why = weather_set(place, unit);
+        cJSON_Delete(b);
+        if (why) {
+            char e[128];
+            snprintf(e, sizeof(e), "{\"error\":\"%s\"}", why);
+            return json_reply(req, "400 Bad Request", e);
+        }
+    }
+    char *out = weather_json();
+    esp_err_t err = json_reply(req, "200 OK", out ? out : "{}");
+    free(out);
+    return err;
+}
+
 typedef struct {
     uint8_t *buf;
     uint32_t size;
@@ -1071,6 +1146,8 @@ esp_err_t web_start(void)
         {.uri = "/api/diag*", .method = HTTP_POST, .handler = diag_handler},
         {.uri = "/api/scan", .method = HTTP_GET, .handler = scan_handler},
         {.uri = "/api/wifi/heard", .method = HTTP_GET, .handler = heard_handler},
+        {.uri = "/api/weather*", .method = HTTP_GET, .handler = weather_handler},
+        {.uri = "/api/weather*", .method = HTTP_POST, .handler = weather_handler},
         {.uri = "/api/scan", .method = HTTP_POST, .handler = scan_handler},
         {.uri = "/api/*", .method = HTTP_GET, .handler = api_handler},
         {.uri = "/api/*", .method = HTTP_POST, .handler = api_handler},

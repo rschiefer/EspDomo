@@ -24,6 +24,7 @@
 #include "tailscale.h"
 #include "scan.h"
 #include "wifisniff.h"
+#include "weather.h"
 #include "clock.h"
 #include "diag.h"
 #include "backup.h"
@@ -311,6 +312,7 @@ void app_main(void)
         if (tailscale_start() != ESP_OK) ESP_LOGE(TAG, "tailscale failed to start");
         if (hubscan_auto_start() != ESP_OK) ESP_LOGE(TAG, "automatic device discovery failed to start");
         if (wifisniff_start() != ESP_OK) ESP_LOGE(TAG, "Wi-Fi listening failed to start");
+        if (weather_start() != ESP_OK) ESP_LOGE(TAG, "weather failed to start");
         err = web_start();
         if (err != ESP_OK) ESP_LOGE(TAG, "web server failed: %s", esp_err_to_name(err));
         web_ok = err == ESP_OK;

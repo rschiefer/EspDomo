@@ -287,6 +287,7 @@ h2.room.fav { color: #8a6100; }
   header .brand img { height: 24px; }
   header #live span:last-child { display: none; }
   header button, header a.btn { padding: 5px 8px; font-size: 13px; min-width: 44px; min-height: 44px; }
+  header .wxbtn { padding: 4px 6px; gap: 4px; }
   main { padding: 10px; }
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .tile { padding: 10px; border-radius: 10px; }
@@ -295,6 +296,7 @@ h2.room.fav { color: #8a6100; }
   .panel { padding: 14px; max-height: 92vh; overflow: auto; }
   .overlay { padding: 6px; align-items: flex-end; }
 }
+@media (max-width: 420px) { .addbtn .lbl { display: none; } }
 label.top { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
 /* EspDomo brand (docs/brand): navy header with the logo */
 header { background: var(--brand); border-bottom-color: var(--brand-line); color: #F3F5F7; }
@@ -338,6 +340,24 @@ header .gear { display: none; }
 .searchgo .kind, .gotolist .kind { color: var(--muted); font-size: 12px; }
 .searchgo .sg { cursor: pointer; text-align: left; border: 0; background: none; color: var(--text); padding: 8px 10px; border-radius: 8px; }
 .searchgo .sg:hover, .searchgo .sg.on { background: var(--bg); }
+/* the weather at the hub's location, next to the logo */
+.wx { position: relative; display: inline-flex; }
+.wx[hidden] { display: none; }
+header .wxbtn { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: #F3F5F7; padding: 6px 8px;
+                font-size: 15px; font-weight: 600; white-space: nowrap; }
+.wxbtn .wxi { font-size: 18px; line-height: 1; }
+.wxbtn .wxplace { font-weight: 500; color: #B7C4D4; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+.wxpop { display: none; position: absolute; left: 0; top: calc(100% + 6px); width: 300px; max-width: calc(100vw - 20px);
+         background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 12px;
+         box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 14px; z-index: 30; }
+.wxpop.show { display: block; }
+.wxpop .wxnow { display: flex; align-items: center; gap: 12px; margin: 4px 0 6px; }
+.wxpop .wxbig { font-size: 34px; line-height: 1; }
+.wxpop .wxt { font-size: 28px; font-weight: 650; }
+.wxpop .wxday { display: grid; grid-template-columns: 1fr 26px auto 48px; gap: 8px; align-items: center; padding: 6px 0;
+                border-top: 1px solid var(--line); font-size: 14px; }
+.wxpop .wxday .lo { color: var(--muted); }
+.wxpop .wxday .rain { color: var(--muted); font-size: 12px; text-align: right; }
 main { max-width: none; }
 main > * { max-width: 1200px; margin-left: auto; margin-right: auto; }
 .pagehead { margin-bottom: 14px; }
@@ -358,6 +378,8 @@ main > * { max-width: 1200px; margin-left: auto; margin-right: auto; }
   header .brand { display: inline-flex; }
   .addbtn .lbl2 { display: none; }
   .gsearch { order: 10; flex: 1 1 100%; }
+  .wxbtn .wxplace { display: none; }
+  .wxpop { position: fixed; left: 10px; right: 10px; top: 60px; width: auto; max-width: none; }
   .sidenav { top: auto; right: 0; width: auto; height: calc(62px + env(safe-area-inset-bottom)); flex-direction: row; justify-content: space-around;
              padding: 4px 4px env(safe-area-inset-bottom); border-right: 0; border-top: 1px solid var(--brand-line); z-index: 15; }
   .sidenav .brand, header .gear { display: none; }
@@ -529,6 +551,10 @@ header :focus-visible, .sidenav :focus-visible { outline-color: #8FA9C4; }
 <div id="busyBar"></div>
 <header>
   <a class="brand" href="#/" id="brandLink" title="Home" tabindex="-1"><img src="/brand/logo.svg" alt="EspDomo"></a>
+  <div class="wx" id="wx" hidden>
+    <button id="wxBtn" class="wxbtn" aria-expanded="false" aria-controls="wxPop" title="Weather"><span class="wxi" id="wxIcon" aria-hidden="true"></span><span id="wxTemp"></span><span class="wxplace" id="wxPlace"></span></button>
+    <div class="wxpop" id="wxPop" role="dialog" aria-label="Weather"></div>
+  </div>
   <span class="pill" id="live"><span class="dot"></span><span>connecting…</span></span>
   <div class="gsearch">
     <input type="search" id="search" placeholder="Search devices, settings and actions" autocomplete="off" aria-label="Search"
@@ -722,7 +748,12 @@ header :focus-visible, .sidenav :focus-visible { outline-color: #8FA9C4; }
       <label>Rule (POSIX) <input type="text" id="tzCustom" placeholder="e.g. EST5EDT,M3.2.0,M11.1.0" autocomplete="off"></label></details>
       <div class="actions"><button class="primary" id="btnTz">Save time zone</button></div>
       <h4>Location <span class="dev" id="locState"></span></h4>
-      <div class="dev">For sunrise and sunset automations.</div>
+      <div class="dev">For the weather at the top of every page, and for sunrise and sunset automations.</div>
+      <label>Find a place <input type="search" id="locFind" placeholder="Town or city, e.g. Springfield" autocomplete="off"></label>
+      <div class="actions"><button id="btnLocFind">Search</button></div>
+      <div class="gotolist" id="locFound"></div>
+      <label>Name shown <input type="text" id="locName" maxlength="60" placeholder="e.g. Home" autocomplete="off"></label>
+      <label>Weather in <select id="wxUnit"><option value="F">°F and mph</option><option value="C">°C and km/h</option></select></label>
       <label>Latitude <input type="text" id="locLat" inputmode="decimal" placeholder="e.g. 40.71 (north +, south -)" autocomplete="off"></label>
       <label>Longitude <input type="text" id="locLon" inputmode="decimal" placeholder="e.g. -74.01 (east +, west -)" autocomplete="off"></label>
       <div class="actions"><button id="btnLocHere">Use this device's location</button><button id="btnLocClear">Forget</button><button class="primary" id="btnLoc">Save location</button></div>
@@ -3882,6 +3913,7 @@ for (const t of SET_TABS) $("tab" + t).addEventListener("click", () => setTab(t)
 
 async function loadSettings() {
   try { setStatus = await api("GET", "/api/status"); } catch (e) { toast(e.message); return; }
+  try { wxData = await api("GET", "/api/weather"); } catch (e) { /* older hub: no weather */ }
   renderSettings();
 }
 function renderSettings() {
@@ -3904,6 +3936,8 @@ function renderSettings() {
     setLoaded.loc = true;
     $("locLat").value = tm.lat !== undefined ? tm.lat : "";
     $("locLon").value = tm.lon !== undefined ? tm.lon : "";
+    $("locName").value = (wxData && wxData.place) || "";
+    $("wxUnit").value = (wxData && wxData.unit) || (/^en-US/.test((typeof navigator !== "undefined" && navigator.language) || "en-US") ? "F" : "C");
   }
   $("locState").textContent = tm.lat !== undefined ? "(set)" : "(not set)";
   /* Wi-Fi */
@@ -3964,11 +3998,43 @@ $("btnTz").addEventListener("click", async () => {
   if (await setPost("/api/system/time", { tz }, "Time zone saved")) loadSettings();
 });
 async function saveLocation(lat, lon) {
-  if (await setPost("/api/system/time", { lat, lon }, lat === null ? "Location forgotten" : "Location saved")) {
+  const ok = lat === null ? await setPost("/api/system/time", { lat, lon }, "Location forgotten") &&
+      await setPost("/api/weather", { place: "" })
+    : await setPost("/api/weather", { lat, lon, place: $("locName").value.trim(), unit: $("wxUnit").value }, "Location saved");
+  if (ok) {
     setLoaded.loc = false;
     loadSettings();
+    setTimeout(loadWeather, 4000); /* the hub fetches the new place's weather */
   }
 }
+/* place search (Open-Meteo's, through the hub): pick one to fill in and save the location */
+async function findPlace() {
+  const q = $("locFind").value.trim(), out = $("locFound");
+  if (q.length < 2) return toast("Type at least 2 letters of the place's name");
+  out.replaceChildren(el("div", { class: "dev", text: "Searching…" }));
+  let found;
+  try { found = await api("GET", "/api/weather/places?q=" + encodeURIComponent(q)); }
+  catch (e) { out.replaceChildren(el("div", { class: "dev", text: `Couldn't search: ${e.message}` })); return; }
+  if (!found.length) { out.replaceChildren(el("div", { class: "dev", text: "No place by that name" })); return; }
+  out.replaceChildren(...found.map((p) => el("button", { class: "sg", onclick: () => pickPlace(p) },
+    el("span", { text: p.name }), el("span", { class: "kind", text: [p.region, p.country].filter(Boolean).join(", ") }))));
+}
+function pickPlace(p) {
+  $("locFound").replaceChildren();
+  $("locLat").value = p.lat; $("locLon").value = p.lon;
+  $("locName").value = p.name;
+  $("wxUnit").value = ["US", "LR", "MM"].includes(p.country_code) ? "F" : "C";
+  /* the hub still on UTC: suggest the place's time zone */
+  const tz = TZ_BY_IANA[p.tz], cur = ((setStatus && setStatus.system) || {}).time || {};
+  if (tz && cur.tz !== tz) {
+    $("tzSel").value = TZ_PRESETS.some((z) => z[1] === tz) ? tz : "custom";
+    $("tzCustom").value = tz;
+    $("timeState").textContent = `(${p.tz} suggested for ${p.name}: press Save time zone to use it)`;
+  }
+  saveLocation(p.lat, p.lon);
+}
+$("btnLocFind").addEventListener("click", findPlace);
+$("locFind").addEventListener("keydown", (ev) => { if (ev.key === "Enter") { if (ev.preventDefault) ev.preventDefault(); findPlace(); } });
 $("btnLoc").addEventListener("click", () => {
   const lat = parseFloat($("locLat").value), lon = parseFloat($("locLon").value);
   if (!(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) return toast("Latitude is -90..90 and longitude -180..180 (decimal degrees)");
@@ -4672,6 +4738,66 @@ $("csClose").addEventListener("click", () => { clearTimeout(csTimer); $("camSetu
 
 setTimeout(refreshAddCount, 3000);
 setInterval(refreshAddCount, 10 * 60 * 1000);
+
+/* ---- the weather at the hub's location, next to the logo (the hub fetches it every 15 min) ---- */
+let wxData = null;
+const WX_DAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+function wxDayName(date, i) {
+  if (i === 0) return "Today";
+  if (i === 1) return "Tomorrow";
+  const d = new Date(date + "T12:00:00");
+  return isNaN(d) ? date : WX_DAY[d.getDay()];
+}
+function renderWeather() {
+  const w = wxData, box = $("wx");
+  if (!w) { box.hidden = true; return; }
+  box.hidden = false;
+  const u = w.unit === "C" ? "°C" : "°F", has = w.temp !== undefined;
+  if (!w.configured) {
+    $("wxIcon").textContent = "📍"; $("wxTemp").textContent = ""; $("wxPlace").textContent = "Set location";
+    $("wxBtn").title = "Set the hub's location to see the weather";
+    return;
+  }
+  $("wxIcon").textContent = has ? w.icon : "🌡️";
+  $("wxTemp").textContent = has ? `${Math.round(w.temp)}°` : "–";
+  $("wxPlace").textContent = w.place || "";
+  $("wxBtn").title = has ? `${w.text}, ${Math.round(w.temp)}${u}${w.place ? " in " + w.place : ""}` : (w.error || "Weather not fetched yet");
+  const pop = $("wxPop"), kids = [el("h4", { text: w.place || "Weather", style: "margin:0" })];
+  if (has) {
+    kids.push(el("div", { class: "wxnow" }, el("span", { class: "wxbig", text: w.icon, "aria-hidden": "true" }),
+      el("div", {}, el("div", { class: "wxt", text: `${Math.round(w.temp)}${u}` }), el("div", { class: "dev", text: w.text }))));
+    kids.push(el("div", { class: "dev", text: [`Feels like ${Math.round(w.feels)}°`, w.humidity !== undefined ? `humidity ${w.humidity}%` : "",
+      w.wind !== undefined ? `wind ${Math.round(w.wind)} ${w.unit === "C" ? "km/h" : "mph"}` : ""].filter(Boolean).join(" · ") }));
+    (w.days || []).forEach((d, i) => kids.push(el("div", { class: "wxday", title: d.text },
+      el("span", { text: wxDayName(d.date, i) }), el("span", { text: d.icon, "aria-label": d.text }),
+      el("span", {}, el("b", { text: `${Math.round(d.hi)}°` }), " ", el("span", { class: "lo", text: `${Math.round(d.lo)}°` })),
+      el("span", { class: "rain", text: d.rain !== undefined ? `💧${d.rain}%` : "" }))));
+  }
+  if (w.error) kids.push(el("div", { class: "dev", text: `Couldn't update: ${w.error}` }));
+  kids.push(el("div", { class: "dev", style: "margin-top:8px" }, w.at ? `Updated ${ago(w.at)} · ` : "", "Open-Meteo · ",
+    el("button", { class: "lnk", text: "Change location", onclick: () => { wxShow(false); go("settings/general"); } })));
+  pop.replaceChildren(...kids);
+}
+function wxShow(on) {
+  $("wxPop").classList.toggle("show", on);
+  $("wxBtn").setAttribute("aria-expanded", on ? "true" : "false");
+}
+async function loadWeather() {
+  try { wxData = await api("GET", "/api/weather"); } catch (e) { return; }
+  renderWeather();
+}
+$("wxBtn").addEventListener("click", () => {
+  if (wxData && !wxData.configured) return go("settings/general");
+  actor = null; /* only opens the forecast: a poll starting now isn't this button's work */
+  wxShow(!$("wxPop").classList.contains("show"));
+});
+document.addEventListener("click", (ev) => {
+  const box = $("wx");
+  if ($("wxPop").classList.contains("show") && box.contains && ev && ev.target && !box.contains(ev.target)) wxShow(false);
+});
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && $("wxPop").classList.contains("show")) wxShow(false); });
+setTimeout(loadWeather, 500);
+setInterval(() => { if (!document.hidden) loadWeather(); }, 5 * 60 * 1000);
 loadDevices().then(poll, (e) => { setLive(false, e.message); setTimeout(() => loadDevices().then(poll), 3000); });
 
 /* ---- pages: a sidebar (bottom bar on a phone), each page one level deep, its parts as tabs ---- */
