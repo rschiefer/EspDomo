@@ -450,6 +450,38 @@ void storage_save_kasa(const char *json)
     if (err != ESP_OK) ESP_LOGE(TAG, "plugs not saved: %s", esp_err_to_name(err));
 }
 
+/* Tuya devices (tuya_model.h), with their local keys, as JSON */
+char *storage_load_tuya(void)
+{
+    nvs_handle_t h;
+    if (nvs_open_from_partition(s_reg_part, NS_HUB, NVS_READONLY, &h) != ESP_OK) return NULL;
+    size_t len = 0;
+    char *buf = NULL;
+    if (nvs_get_blob(h, "tuya", NULL, &len) == ESP_OK && len > 0 && len < 64 * 1024) {
+        buf = malloc(len + 1);
+        if (buf && nvs_get_blob(h, "tuya", buf, &len) == ESP_OK) {
+            buf[len] = 0;
+        } else {
+            free(buf);
+            buf = NULL;
+        }
+    }
+    nvs_close(h);
+    return buf;
+}
+
+void storage_save_tuya(const char *json)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open_from_partition(s_reg_part, NS_HUB, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_blob(h, "tuya", json, strlen(json));
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    if (err != ESP_OK) ESP_LOGE(TAG, "Tuya devices not saved: %s", esp_err_to_name(err));
+}
+
 /* Tasmota / Shelly relays (netplug_model.h) as JSON */
 char *storage_load_plugs(void)
 {

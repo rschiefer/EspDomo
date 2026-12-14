@@ -514,8 +514,10 @@ One place to add anything, with no addresses to type:
   do when nothing answers.
 - Right after adding, it asks for a **name and a room**.
 - A Tasmota or Shelly switch it didn't find can be added by its address.
-- Things it recognises but can't control yet (Tuya / Smart Life, ESPHome,
-  Hue, Matter devices) are listed with a short reason, so nobody
+- **Tuya / Smart Life devices** that announce themselves (a Sunbeam heated
+  mattress pad, Tuya plugs): Add asks for the device's local key (below).
+- Things it recognises but can't control yet (ESPHome, Hue, Matter devices,
+  Tuya devices not heard announcing themselves) are listed with a short reason, so nobody
   wonders why their plug isn't there.
 
 **By itself**, the hub looks at the home network 2 minutes after it starts and
@@ -633,6 +635,57 @@ POST /api/kasa                 {"host","name"?} adds (checks it first); {"id","n
 POST /api/kasa/{id}/delete
 ```
 
+### Tuya / Smart Life devices: Sunbeam heated mattress pad (＋ Add device)
+
+Tuya devices announce themselves every few seconds on UDP 6666 / 6667 (their
+device id, product and protocol version, no key needed); the hub listens all
+the time (task `tuya_udp`) and **Scan** shows what each one said. Controlling
+one takes its **local key**, a 16-character secret the Tuya cloud gives the
+device when it is set up in the Smart Life / Tuya Smart app. The hub then
+talks to it directly on TCP 6668 (protocol 3.3, AES), with no cloud: task
+`tuya` reads each device every 20 s and sends a change right away. Devices are
+`tuya_<n>`, entities `tuya_<n>_dp<data point>`, and they are in the one-file
+backup with their keys. Protocol 3.4 / 3.5 devices are listed but not
+controlled yet.
+
+What a device shows follows from the data points it reports:
+
+- **Sunbeam heated mattress pad** (Wi-Fi module WBR3): Heat (switch), Heat
+  level (select 1–10), Preheat (switch), Auto off (select 30 min … 10 h, Stay
+  on), Turns off in (minutes), Preheat time left (minutes), Safety hold
+  (diagnostic). A dual pad has each of these per side (Side A / Side B) plus a
+  master Power, level and preheat. The pad's own safety rules still apply:
+  after being switched on remotely it holds the heat at level 4 or lower until
+  someone presses a button on its controller.
+- **Plugs**: one switch per outlet, Power (W) and Voltage (V) when reported.
+
+**Getting the local key** (once per device; the key changes if the device is
+reset and set up again):
+
+1. Set the device up in the **Smart Life** app (if it is in another app now,
+   remove it there first).
+2. Make a free developer account at iot.tuya.com, create a Cloud project in
+   your region, and under *Devices → Link Tuya App Account* scan the QR code
+   with the Smart Life app.
+3. On a computer: `pip install tinytuya`, then `python -m tinytuya wizard` with
+   the project's Access ID and Secret. It writes `devices.json`, which has each
+   device's `id` and `key`.
+4. In EspDomo: ＋ Add device → the device → paste the key → Add. The hub checks
+   the key with the device before saving it ("That key doesn't work for this
+   device" otherwise). ☰ More → Scan lists added devices, with **Key** to
+   change one and **Remove**.
+
+The key is a secret like a camera password: the API never returns it (only the
+backup holds it).
+
+```
+GET  /api/tuya                 {"heard":[{ip,dev_id,product,version,name?,heard_s,added?}],
+                                "devices":[{id,name?,dev_id,ip,product,version,online,error?,kind,dps}]}
+POST /api/tuya                 {"dev_id","key","name"?,"ip"?} adds (checks the key with the device first);
+                               {"id","name"?,"key"?,"ip"?} changes one
+POST /api/tuya/{id}/delete
+```
+
 ### Tasmota and Shelly switches (＋ Add device)
 
 Wi-Fi relays with an open local web API, no cloud and no keys (task
@@ -747,8 +800,9 @@ ESP32-C6, planned).
 ```
 POST /api/scan   {"network","wifi","bluetooth": true|false (default true)}   starts one (409 while one runs)
                  hosts and bluetooth entries EspDomo could take have "add": kasa | tasmota | shelly | camera |
-                 presence | mesh_light (or tuya | esphome | hue | matter: recognised, not handled yet); hosts already
-                 in EspDomo also have "known": true
+                 presence | mesh_light | tuya (or esphome | hue | matter: recognised, not handled yet); hosts already
+                 in EspDomo also have "known": true; a Tuya device heard announcing itself also has
+                 "tuya": {id, product, version}
 GET  /api/scan   {"running","phase","started","finished","hosts":[{ip,mac,vendor,name,kind,protocol,ports,services}],
                   "wifi":[{ssid,bssid,vendor,rssi,channel,security,connected}],
                   "bluetooth":[{address,random,rssi,name,maker,kind,protocol,uuids}],"errors":{network,wifi,bluetooth}}

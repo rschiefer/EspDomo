@@ -2,6 +2,8 @@
  * names), nearby Wi-Fi networks, and Bluetooth LE devices. Runs in its own task on
  * request; components/netscan names and classifies what it finds. */
 #include "scan.h"
+#include "tuya.h"
+#include "cJSON.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -436,6 +438,7 @@ static bool known(const char *add, const char *ip, const char *mac, void *ctx)
     if (!strcmp(add, "kasa")) return kasa_knows(ip, mac);
     if (!strcmp(add, "tasmota") || !strcmp(add, "shelly")) return netplug_knows(ip, mac);
     if (!strcmp(add, "camera")) return cam_knows(ip, mac);
+    if (!strcmp(add, "tuya")) return tuya_knows(ip);
     if (!strcmp(add, "presence")) return mac[0] && presence_knows(mac);
     return false;
 }
@@ -585,5 +588,33 @@ char *hubscan_json(void)
     LOCK();
     char *s = netscan_json_ex(s_res, known, NULL);
     UNLOCK();
+    /* what Tuya devices said in their broadcasts (tuya.c): their id, and the product when known */
+    cJSON *o = s ? cJSON_Parse(s) : NULL;
+    cJSON *h, *hosts = cJSON_GetObjectItemCaseSensitive(o, "hosts");
+    bool changed = false;
+    cJSON_ArrayForEach(h, hosts)
+    {
+        const cJSON *ip = cJSON_GetObjectItemCaseSensitive(h, "ip");
+        tuya_found_t f;
+        if (!cJSON_IsString(ip) || !tuya_lookup(ip->valuestring, &f)) continue;
+        cJSON *t = cJSON_AddObjectToObject(h, "tuya");
+        cJSON_AddStringToObject(t, "id", f.id);
+        cJSON_AddStringToObject(t, "product", f.product);
+        cJSON_AddStringToObject(t, "version", f.version);
+        const char *name = tuya_product_name(f.product);
+        if (name) {
+            cJSON_DeleteItemFromObjectCaseSensitive(h, "kind");
+            cJSON_AddStringToObject(h, "kind", name);
+        }
+        changed = true;
+    }
+    if (changed) {
+        char *n = cJSON_PrintUnformatted(o);
+        if (n) {
+            free(s);
+            s = n;
+        }
+    }
+    cJSON_Delete(o);
     return s;
 }

@@ -61,7 +61,7 @@ static void entity_id_of(const cJSON *def, char *out, size_t len)
 }
 
 static const char *const DOMAINS[] = {"light", "switch", "siren", "input_boolean", "fan", "cover",
-                                      "climate", "input_select", "number", "lock"};
+                                      "climate", "input_select", "select", "number", "lock"};
 
 static const char *domain_static(const char *d)
 {
@@ -197,10 +197,10 @@ static hub_result_t apply(hub_scene_t *s, const cJSON *e)
         }
         return r;
     }
-    if (!strcmp(dom, "input_select")) {
+    if (!strcmp(dom, "input_select") || !strcmp(dom, "select")) {
         data = cJSON_CreateObject();
         cJSON_AddStringToObject(data, "option", st);
-        return call(s, id, "input_select.select_option", data);
+        return call(s, id, !strcmp(dom, "select") ? "select.select_option" : "input_select.select_option", data);
     }
     if (!strcmp(dom, "number")) {
         data = cJSON_CreateObject();

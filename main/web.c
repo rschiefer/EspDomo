@@ -28,6 +28,7 @@
 #include "scan.h"
 #include "kasa.h"
 #include "netplug.h"
+#include "tuya.h"
 #include "presence.h"
 #include "diag.h"
 #include "notify.h"
@@ -354,6 +355,30 @@ static esp_err_t plugs_handler(httpd_req_t *req)
     }
     char *out = NULL;
     int code = netplug_api(req->method == HTTP_GET ? "GET" : "POST", path, req->content_len ? body : NULL, &out);
+    esp_err_t err = json_reply(req, status_line(code), out ? out : "{}");
+    free(out);
+    return err;
+}
+
+/* /api/tuya...: Tuya devices heard on the network (tuya.c) */
+static esp_err_t tuya_handler(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    if (!post_type_ok(req, "application/json")) return ESP_OK;
+    char path[64];
+    size_t ul = strcspn(req->uri, "?");
+    if (ul >= sizeof(path)) return json_reply(req, "404 Not Found", "{\"error\":\"unknown request\"}");
+    memcpy(path, req->uri, ul);
+    path[ul] = 0;
+    char body[512] = "";
+    if (req->content_len >= sizeof(body)) return json_reply(req, "400 Bad Request", "{\"error\":\"body too large\"}");
+    for (size_t got = 0; got < req->content_len;) {
+        int r = httpd_req_recv(req, body + got, req->content_len - got);
+        if (r <= 0) return ESP_FAIL;
+        got += (size_t)r;
+    }
+    char *out = NULL;
+    int code = tuya_api(req->method == HTTP_GET ? "GET" : "POST", path, req->content_len ? body : NULL, &out);
     esp_err_t err = json_reply(req, status_line(code), out ? out : "{}");
     free(out);
     return err;
@@ -1023,6 +1048,8 @@ esp_err_t web_start(void)
         {.uri = "/api/kasa*", .method = HTTP_POST, .handler = kasa_handler},
         {.uri = "/api/plugs*", .method = HTTP_GET, .handler = plugs_handler},
         {.uri = "/api/plugs*", .method = HTTP_POST, .handler = plugs_handler},
+        {.uri = "/api/tuya*", .method = HTTP_GET, .handler = tuya_handler},
+        {.uri = "/api/tuya*", .method = HTTP_POST, .handler = tuya_handler},
         {.uri = "/api/presence*", .method = HTTP_GET, .handler = presence_handler},
         {.uri = "/api/presence*", .method = HTTP_POST, .handler = presence_handler},
         {.uri = "/api/notify*", .method = HTTP_GET, .handler = notify_handler},

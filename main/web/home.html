@@ -894,7 +894,7 @@ async function call(entity, service, data) {
 
 const ICONS = { switch: "🔌", siren: "🚨", light: "💡", cover: "🪟", fan: "🌀", climate: "🌡️", sensor: "📈",
   binary_sensor: "⚪", button: "🔘", event: "🔔", number: "🔢", camera: "📷", device_tracker: "📱",
-  input_boolean: "🎚️", input_select: "📋", timer: "⏱️", scene: "🎬", lock: "🔒", alarm_control_panel: "🛡️" };
+  input_boolean: "🎚️", input_select: "📋", select: "📋", timer: "⏱️", scene: "🎬", lock: "🔒", alarm_control_panel: "🛡️" };
 const CLASS_ICONS = { door: "🚪", garage_door: "🚪", window: "🪟", motion: "🏃", moisture: "💧", smoke: "🔥",
   carbon_monoxide: "☁️", battery: "🔋", temperature: "🌡️", humidity: "💧", illuminance: "☀️", power: "⚡",
   energy: "⚡", opening: "🚪", lock: "🔒", occupancy: "🏠", tamper: "⚠️", problem: "⚠️", vibration: "📳" };
@@ -1057,11 +1057,12 @@ function controls(e) {
       return climateControls(e);
     case "input_boolean":
       return [el("div", { class: "row" }, el("span", { class: "state", text: off ? "Unavailable" : e.state === "on" ? "On" : "Off" }), toggle(e))];
-    case "input_select": {
+    case "input_select":
+    case "select": {
       const sel = el("select", { class: "pick", disabled: off });
       for (const o of a.options || []) sel.append(el("option", { value: o, text: o, selected: o === e.state }));
       sel.value = e.state;
-      sel.addEventListener("change", () => call(e, "input_select.select_option", { option: sel.value }));
+      sel.addEventListener("change", () => call(e, `${e.domain}.select_option`, { option: sel.value }));
       return [el("div", { class: "row" }, sel)];
     }
     case "timer":
@@ -1181,11 +1182,12 @@ $("battClose").addEventListener("click", () => $("battDlg").classList.remove("sh
 
 /* ---- scan: devices on the network, Wi-Fi networks, Bluetooth ---- */
 
-let scanTimer = null, kasaPlugs = [], relays = [], tracked = [], lastScan = null;
+let scanTimer = null, kasaPlugs = [], relays = [], tracked = [], tuyaDevs = [], lastScan = null;
 async function loadPlugs() {
   try { kasaPlugs = (await api("GET", "/api/kasa")).plugs || []; } catch (e) { kasaPlugs = []; }
   try { relays = (await api("GET", "/api/plugs")).plugs || []; } catch (e) { relays = []; }
   try { tracked = (await api("GET", "/api/presence")).devices || []; } catch (e) { tracked = []; }
+  try { tuyaDevs = (await api("GET", "/api/tuya")).devices || []; } catch (e) { tuyaDevs = []; }
   renderPlugs();
   renderTracked();
   if (lastScan) renderScan(lastScan);
@@ -1199,8 +1201,24 @@ function renderPlugs() {
       await loadPlugs();
       loadDevices().catch(() => {});
     } })))] : [];
-  if (!kasaPlugs.length) { $("scPlugs").replaceChildren(...rel); return; }
-  $("scPlugs").replaceChildren(...rel, el("h4", { text: "Kasa plugs in EspDomo" }), ...kasaPlugs.map((k) => el("div", { class: "row" },
+  const ty = tuyaDevs.length ? [el("h4", { text: "Tuya / Smart Life devices in EspDomo" }), ...tuyaDevs.map((k) => el("div", { class: "row" },
+    el("span", {}, k.name || (k.kind === "mattress pad" ? "Heated mattress pad" : "Tuya device"),
+      sub(`${k.ip || "address not known yet"} · ${k.kind}${k.online ? "" : " · " + (k.error || "not read yet")}`)),
+    el("span", {},
+      el("button", { text: "Key", title: "Change its local key", onclick: async () => {
+        const key = prompt("Its new local key (16 characters, from your Tuya account)");
+        if (!key) return;
+        try { await api("POST", "/api/tuya", { id: k.id, key: key.trim() }); toast("Key changed"); } catch (e) { toast(e.message); }
+        await loadPlugs();
+      } }), " ",
+      el("button", { text: "Remove", onclick: async () => {
+        if (!confirm(`Remove ${k.name || "this device"} from EspDomo? (The device itself is not changed.)`)) return;
+        try { await api("POST", `/api/tuya/${k.id}/delete`); } catch (e) { toast(e.message); }
+        await loadPlugs();
+        loadDevices().catch(() => {});
+      } }))))] : [];
+  if (!kasaPlugs.length) { $("scPlugs").replaceChildren(...rel, ...ty); return; }
+  $("scPlugs").replaceChildren(...rel, ...ty, el("h4", { text: "Kasa plugs in EspDomo" }), ...kasaPlugs.map((k) => el("div", { class: "row" },
     el("span", {}, k.name || k.alias || "Plug", sub(`${k.host}${k.model ? " · " + k.model : ""}${k.online ? "" : " · offline"}`)),
     el("button", { text: "Remove", onclick: async () => {
       if (!confirm(`Remove ${k.name || k.alias || "this plug"} from EspDomo? (The plug itself is not changed.)`)) return;
@@ -1389,7 +1407,7 @@ $("scStart").addEventListener("click", async () => {
 let addTimer = null, addScan = null, addMesh = null, addSeen = null, addZw = null;
 const addDone = new Set(); /* added from this dialog (the scan still lists them until it runs again) */
 const NOT_YET = {
-  tuya: ["Tuya / Smart Life device", "The hub can't control these yet: they need their local key, or new firmware."],
+  tuya: ["Tuya / Smart Life device", "Not heard announcing itself yet: switch it off and on, then look again."],
   esphome: ["ESPHome device", "Not supported yet."],
   hue: ["Philips Hue bridge", "Not supported yet."],
   matter: ["Matter device", "Not supported yet: the hub doesn't speak Matter."],
@@ -1397,7 +1415,7 @@ const NOT_YET = {
 /* how many new things the hub could add, from the last look (the badge on the button) */
 function addableCount(r) {
   if (!r) return 0;
-  return (r.hosts || []).filter((h) => (h.add === "kasa" || h.add === "camera" || h.add === "tasmota" || h.add === "shelly") && !h.known && !addDone.has(h.ip)).length +
+  return (r.hosts || []).filter((h) => (h.add === "kasa" || h.add === "camera" || h.add === "tasmota" || h.add === "shelly" || (h.add === "tuya" && h.tuya)) && !h.known && !addDone.has(h.ip)).length +
     ((r.bluetooth || []).some((b) => b.add === "mesh_light") ? 1 : 0);
 }
 async function refreshAddCount() {
@@ -1504,6 +1522,23 @@ function relayCard(h) {
     el("div", { class: "what" }, el("b", { text: h.name || `${RELAY[h.add]} switch` }),
       el("div", { class: "dev", text: `${RELAY[h.add]} Wi-Fi switch · ${h.ip}` }), fields, err), go);
 }
+/* a Tuya / Smart Life device: it needs its local key, from the owner's Tuya account */
+function tuyaCard(h) {
+  const key = el("input", { type: "password", placeholder: "Local key (16 characters)", autocomplete: "new-password" });
+  const err = el("div", { class: "err" });
+  const t = h.tuya || {};
+  const go = addButton("Add", async () => {
+    err.textContent = "";
+    if (key.value.trim().length !== 16) { err.textContent = "The local key is 16 characters: see the README for how to get it"; return false; }
+    try { await api("POST", "/api/tuya", { dev_id: t.id, key: key.value.trim(), ip: h.ip }); } catch (e) {
+      err.textContent = /key/.test(e.message) ? "That key doesn't work for this device" : e.message;
+      return false;
+    }
+  }, h.ip);
+  return el("div", { class: "addcard" }, el("span", { class: "ic", text: /mattress/i.test(h.kind || "") ? "🛏️" : "🔌" }),
+    el("div", { class: "what" }, el("b", { text: h.name || h.kind || "Tuya device" }),
+      el("div", { class: "dev", text: `Tuya / Smart Life device · ${h.ip} · device id ${t.id || "?"}` }), el("div", { class: "fields" }, key), err), go);
+}
 /* not found by the scan: by its address */
 function relayByAddress() {
   const host = el("input", { type: "text", placeholder: "Address, e.g. 192.168.1.40", autocomplete: "off" });
@@ -1527,6 +1562,7 @@ function renderAdd() {
         addButton("Add", () => api("POST", "/api/kasa", { host: h.ip }), h.ip)));
     else if (h.add === "camera") cards.push(camCard(h));
     else if (RELAY[h.add]) cards.push(relayCard(h));
+    else if (h.add === "tuya" && h.tuya) cards.push(tuyaCard(h));
   }
   /* Bluetooth lights: the mesh's own list once it listens, else what the scan heard */
   const adding = m.adding && m.adding.active ? m.adding : null;
@@ -1556,7 +1592,7 @@ function renderAdd() {
         }, h.ip));
     })] : []));
   /* recognised, can't add yet */
-  const other = (r.hosts || []).filter((h) => NOT_YET[h.add]);
+  const other = (r.hosts || []).filter((h) => NOT_YET[h.add] && !(h.add === "tuya" && h.tuya));
   const kinds = [...new Set(other.map((h) => h.add))];
   $("adOther").replaceChildren(...(kinds.length ? [el("h4", { text: "Found, but not supported yet" }),
     ...kinds.map((k) => addCard("⏳", `${NOT_YET[k][0]}${other.filter((h) => h.add === k).length > 1 ? ` (${other.filter((h) => h.add === k).length})` : ""}`, NOT_YET[k][1]))] : []),
@@ -1936,7 +1972,7 @@ const SERVICES = {
   cover: ["open_cover", "close_cover", "set_cover_position"],
   climate: ["set_hvac_mode", "set_fan_mode", "set_temperature", "turn_off"], number: ["set_value"], button: ["press"],
   input_boolean: ["turn_on", "turn_off", "toggle"], input_select: ["select_option", "select_next", "select_previous"],
-  timer: ["start", "pause", "cancel", "finish"], scene: ["turn_on"],
+  select: ["select_option"], timer: ["start", "pause", "cancel", "finish"], scene: ["turn_on"],
   alarm_control_panel: ["alarm_arm_away", "alarm_arm_home", "alarm_arm_night", "alarm_disarm", "alarm_trigger"],
 };
 /* the one setting a service takes: [data key, label, kind] */
@@ -1945,7 +1981,8 @@ const SERVICE_DATA = {
   "cover.set_cover_position": ["position", "position %", "number"], "climate.set_hvac_mode": ["hvac_mode", "mode", "mode"],
   "climate.set_fan_mode": ["fan_mode", "fan", "fan"],
   "climate.set_temperature": ["temperature", "°", "number"], "number.set_value": ["value", "value", "number"],
-  "input_select.select_option": ["option", "option", "option"], "timer.start": ["duration", "s (empty = its own)", "number"],
+  "input_select.select_option": ["option", "option", "option"], "select.select_option": ["option", "option", "option"],
+  "timer.start": ["duration", "s (empty = its own)", "number"],
 };
 
 function allEntities() {
@@ -1969,7 +2006,7 @@ function stateChoices(e) {
   if (e.domain === "cover") return [["open", "Open"], ["closed", "Closed"]];
   if (e.domain === "device_tracker") return [["home", "Home"], ["not_home", "Away"]];
   if (e.domain === "input_boolean") return [["on", "On"], ["off", "Off"]];
-  if (e.domain === "input_select") return ((e.attributes || {}).options || []).map((o) => [o, o]);
+  if (e.domain === "input_select" || e.domain === "select") return ((e.attributes || {}).options || []).map((o) => [o, o]);
   if (e.domain === "timer") return [["active", "Running"], ["paused", "Paused"], ["idle", "Idle"]];
   if (e.domain === "lock") return [["locked", "Locked"], ["unlocked", "Unlocked"]];
   if (e.domain === "alarm_control_panel") return Object.entries(ALARM_WORDS);

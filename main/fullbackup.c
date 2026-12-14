@@ -4,6 +4,7 @@
 #include "hub_registry.h"
 #include "cam.h"
 #include "kasa.h"
+#include "tuya.h"
 #include "netplug.h"
 #include "presence.h"
 #include "notify.h"
@@ -68,6 +69,7 @@ static void export_fn(zw_ctrl_t *c, void *arg)
     cJSON_AddItemToObject(p, "automations", cJSON_Duplicate(hub_auto_list(zw_driver_autos()), true));
     cJSON_AddItemToObject(p, "cameras", cam_backup_json());
     cJSON_AddItemToObject(p, "kasa", kasa_backup_json());
+    cJSON_AddItemToObject(p, "tuya", tuya_backup_json());
     cJSON_AddItemToObject(p, "plugs", netplug_backup_json());
     cJSON_AddItemToObject(p, "presence", presence_backup_json());
     cJSON_AddItemToObject(p, "notify", notify_backup_json());
@@ -279,6 +281,8 @@ int fullbackup_restore(char *json, char *msg, size_t msg_len)
         if (cJSON_IsArray(cams) && !cam_restore_json(cams)) ESP_LOGW(TAG, "cameras not restored");
         const cJSON *plugs = cJSON_GetObjectItemCaseSensitive(platform, "kasa");
         if (cJSON_IsArray(plugs) && !kasa_restore_json(plugs)) ESP_LOGW(TAG, "plugs not restored");
+        const cJSON *tuya = cJSON_GetObjectItemCaseSensitive(platform, "tuya");
+        if (cJSON_IsArray(tuya) && !tuya_restore_json(tuya)) ESP_LOGW(TAG, "Tuya devices not restored");
         const cJSON *relays = cJSON_GetObjectItemCaseSensitive(platform, "plugs");
         if (cJSON_IsArray(relays) && !netplug_restore_json(relays)) ESP_LOGW(TAG, "Tasmota / Shelly devices not restored");
         const cJSON *tracked = cJSON_GetObjectItemCaseSensitive(platform, "presence");
