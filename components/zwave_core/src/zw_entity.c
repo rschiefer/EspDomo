@@ -464,7 +464,14 @@ static void climate_state(const zw_node_t *n, const zw_value_t *mode, char *stat
     }
     const zw_value_t *cur = zw_node_value(n, ep, CC_SENSOR_MULTILEVEL, 1, 0);
     if (!cur && ep) cur = zw_node_value(n, 0, CC_SENSOR_MULTILEVEL, 1, 0);
-    if (cur) cJSON_AddNumberToObject(attrs, "current_temperature", value_num(cur));
+    if (cur) {
+        /* in the setpoints' unit: a thermostat may report its sensor in °C and its setpoints in °F
+         * (both CCs: scale 0 = °C, 1 = °F) */
+        double t = value_num(cur);
+        if (sp && cur->scale != sp->scale && cur->scale <= 1 && sp->scale <= 1)
+            t = sp->scale == 1 ? t * 9.0 / 5.0 + 32.0 : (t - 32.0) * 5.0 / 9.0;
+        cJSON_AddNumberToObject(attrs, "current_temperature", round(t * 10.0) / 10.0);
+    }
     const zw_value_t *hum = zw_node_value(n, ep, CC_SENSOR_MULTILEVEL, 5, 0);
     if (!hum && ep) hum = zw_node_value(n, 0, CC_SENSOR_MULTILEVEL, 5, 0);
     if (hum) cJSON_AddNumberToObject(attrs, "current_humidity", value_num(hum));

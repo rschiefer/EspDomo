@@ -233,7 +233,8 @@ TEST(entity_states)
     CHECK_STR(state(h, climate, &a), "heat");
     CHECK(num(a, "temperature") > 67.9 && num(a, "temperature") < 68.1);
     CHECK(num(a, "target_temp_high") > 75.9 && num(a, "target_temp_high") < 76.1);
-    CHECK(num(a, "current_temperature") > 69.9 && num(a, "current_temperature") < 70.1);
+    /* the sim reports 70.0 in °C; the card shows it in the setpoints' °F */
+    CHECK(num(a, "current_temperature") > 157.9 && num(a, "current_temperature") < 158.1);
     CHECK_STR(cJSON_GetObjectItem(a, "temperature_unit")->valuestring, "°F");
     /* only the modes it supports: no fan-only it would ignore */
     {

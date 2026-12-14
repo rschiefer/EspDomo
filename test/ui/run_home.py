@@ -143,6 +143,21 @@ def main():
     p = posts()
     check(p and p[0]["path"] == "/api/hub/services/climate/set_fan_mode" and p[0]["body"].get("fan_mode") == "on", f"fan on -> {p}")
 
+    # a thermostat is one card: its temperature and humidity aren't tiles; its details list them and the setpoints
+    sep = ctx.eval('__find(document.getElementById("rooms"), (e) => e.attrs && (e.attrs["data-entity"] === "zwave_1a2b3c4d_7_0_49_1_0" || e.attrs["data-entity"] === "zwave_1a2b3c4d_7_0_49_5_0")).length')
+    check(sep == 0, f"thermostat's temperature/humidity folded into its card ({sep} separate tiles)")
+    ctx.eval(f'__find({tile("Thermostat")}, (e) => e.className === "name")[0].click()')
+    rows = json.loads(ctx.eval('JSON.stringify(document.getElementById("edParts").children.map((r) => r.textContent))'))
+    check(any(r.startswith("Temperature") for r in rows) and any(r.startswith("Humidity") for r in rows) and
+          any(r.startswith("Heating setpoint") for r in rows), f"thermostat details list readings and setpoints ({rows})")
+    ctx.eval('(() => { const r = __find(document.getElementById("edParts"), (e) => e.tagName === "TR" && e.textContent.startsWith("Heating setpoint"))[0];'
+             ' const i = __find(r, (e) => e.tagName === "INPUT")[0]; i.value = "66"; __find(r, (e) => e.tagName === "BUTTON")[0].click(); })()')
+    settle()
+    p = posts()
+    check(p and p[0]["path"] == "/api/hub/services/number/set_value" and p[0]["body"].get("value") == 66 and
+          p[0]["body"].get("entity_id") == "zwave_1a2b3c4d_7_0_67_1_0", f"setpoint from the details -> {p}")
+    ctx.eval('document.getElementById("entityDlg").classList.remove("show"); editing = null')
+
     # show hidden: the hidden entity appears with a badge
     ctx.eval('(() => { const c = document.getElementById("showHidden"); c.checked = true; c.fire("change"); })()')
     text = ctx.eval('document.getElementById("rooms").textContent')
