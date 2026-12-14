@@ -15,6 +15,36 @@ static const char *put(cam_list_t *l, const char *json, char *id)
     return r;
 }
 
+/* the camera's own Wi-Fi signal: only the number and channel kept, never the name or PIN */
+TEST(cam_signal_parsed_and_listed)
+{
+    cam_list_t l;
+    cam_list_init(&l);
+    cJSON *b = cJSON_Parse("{\"name\":\"Porch\",\"host\":\"10.0.0.5\",\"pass\":\"pw\"}");
+    char id[16];
+    CHECK(cam_put(&l, b, id, sizeof(id)) == NULL);
+    cJSON_Delete(b);
+    cam_t *c = cam_find(&l, id);
+    CHECK(c != NULL);
+    if (!c) return;
+    CHECK(cam_set_signal(c, "signal_strength=62\nsignal_strength-A=0\nessid=Home\nchannel=4\nwps_pin_code=12345670\n", 1000));
+    CHECK_EQ(c->signal, 62);
+    CHECK_EQ(c->channel, 4);
+    CHECK(!cam_set_signal(c, "signal_strength=64\n", 1001)); /* moved under 5: no event */
+    CHECK_EQ(c->signal, 64);
+    CHECK(!cam_set_signal(c, "signal_strength=0\n", 1002));
+    CHECK(!cam_set_signal(c, "signal_strength=101\n", 1002));
+    CHECK(!cam_set_signal(c, "signal_strength=abc\n", 1002));
+    CHECK(!cam_set_signal(c, "<html>404</html>", 1002));
+    CHECK_EQ(c->signal, 64);
+    cJSON *j = cam_list_json(&l, false);
+    char *txt = cJSON_PrintUnformatted(j);
+    CHECK(strstr(txt, "\"signal\":64") && strstr(txt, "\"channel\":4"));
+    CHECK(!strstr(txt, "Home") && !strstr(txt, "12345670"));
+    free(txt);
+    cJSON_Delete(j);
+}
+
 TEST(cam_put_validates_and_keeps_password)
 {
     cam_list_t l;

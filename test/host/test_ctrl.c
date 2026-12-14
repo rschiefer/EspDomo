@@ -1019,6 +1019,36 @@ TEST(ctrl_startup_after_cut_backup_turns_radio_on)
     h_deinit(h);
 }
 
+/* a sleeping node: its No More Information gives a transmit report; readings outlive a restart */
+TEST(ctrl_radio_readings_persisted)
+{
+    harness_t *h = setup();
+    sim_node_t *s = sim_add_sensor(&h->sim, 3);
+    CHECK(h_start_ready(h));
+    h_run(h, 2000);
+    sim_wake_up(&h->sim, s);
+    h_run(h, 10000);
+    zw_node_t *n = zw_ctrl_node(&h->ctrl, 3);
+    CHECK(n && n->route_valid && n->ack_rssi_valid && n->ack_rssi == -71);
+    CHECK(n && n->rssi_valid); /* the wake-up notification itself */
+    CHECK(n && n->status == ZW_STATUS_ASLEEP);
+    CHECK(s->nmi_count >= 1);
+    CHECK_EQ(h->radio_saves, 0); /* batched */
+    h_run(h, 61000);
+    CHECK_EQ(h->radio_saves, 1);
+    CHECK_EQ(h->radio_id[0], 3);
+
+    zw_ctrl_deinit(&h->ctrl);
+    zw_port_t port = h->ctrl.engine.port;
+    zw_ctrl_hooks_t hooks = h->ctrl.hooks;
+    zw_ctrl_init(&h->ctrl, &port, &hooks);
+    h->sim.node_id_type = 1;
+    CHECK(h_start_ready(h));
+    n = zw_ctrl_node(&h->ctrl, 3);
+    CHECK(n && n->radio_restored && n->ack_rssi_valid && n->ack_rssi == -71 && n->route_valid && n->rssi_valid);
+    h_deinit(h);
+}
+
 TEST(ctrl_sleeping_values_persisted)
 {
     harness_t *h = setup();

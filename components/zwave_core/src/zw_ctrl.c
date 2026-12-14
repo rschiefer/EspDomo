@@ -153,9 +153,37 @@ void ctrl_save_node(zw_ctrl_t *c, zw_node_t *n)
     }
 }
 
+void zw_ctrl_restore_radio(zw_ctrl_t *c, uint16_t node_id, const zw_radio_snap_t *r)
+{
+    zw_node_t *n = zw_ctrl_node(c, node_id);
+    if (!n || !r || r->version != ZW_RADIO_VERSION) return;
+    if (r->flags & ZW_RADIO_RSSI) {
+        n->rssi = r->rssi;
+        n->rssi_min = r->rssi_min;
+        n->rssi_max = r->rssi_max;
+        n->rssi_avg4 = r->rssi_avg4;
+        n->rssi_valid = true;
+    }
+    if (r->flags & ZW_RADIO_ACK) n->ack_rssi = r->ack_rssi, n->ack_rssi_valid = true;
+    if (r->flags & ZW_RADIO_NOISE) n->noise = r->noise, n->noise_valid = true;
+    if (r->flags & ZW_RADIO_ROUTE) {
+        n->route_valid = true;
+        n->route_hops = r->route_hops > 4 ? 4 : r->route_hops;
+        memcpy(n->route, r->route, sizeof(n->route));
+        n->route_speed = r->route_speed;
+        n->route_attempts = r->route_attempts;
+    }
+    n->rx_at = r->rx_at;
+    n->tx_at = r->tx_at;
+    n->radio_restored = true;
+}
+
 void zw_ctrl_flush_values(zw_ctrl_t *c)
 {
-    for (int i = 0; i < c->node_count; i++) node_save_values(c, c->nodes[i]);
+    for (int i = 0; i < c->node_count; i++) {
+        node_save_values(c, c->nodes[i]);
+        node_save_radio(c, c->nodes[i]);
+    }
 }
 
 void zw_ctrl_restore_values(zw_ctrl_t *c, uint16_t node_id, const zw_value_t *values, uint8_t count)
@@ -794,6 +822,8 @@ static void rx_stats(zw_ctrl_t *c, uint16_t src, int rssi)
         }
         n->rssi = (int8_t)rssi;
         n->rssi_valid = true;
+        n->rx_at = unix_now();
+        node_radio_changed(c, n);
     }
 }
 

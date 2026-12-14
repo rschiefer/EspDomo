@@ -27,6 +27,8 @@ static const char *TAG = "cam";
 /* snapshot URLs: cam_snapshot_path (each camera's size and quality; 1280x720 is the camera's
  * largest and widest view, 640x480 and 320x240 are crops of its middle) */
 #define INFO_PATH     "/util/query.cgi"
+#define SIGNAL_PATH   "/adm/wireless_status.cgi" /* the camera's own Wi-Fi signal */
+#define SIGNAL_EVERY_MS (5 * 60 * 1000)
 #define MAX_JPEG      (512 * 1024)
 #define LIVE_MS       5000   /* a live view asked within this: fetch back to back */
 #define VIEWED_MS     20000  /* a dashboard asked within this: every VIEWED_EVERY_MS */
@@ -42,6 +44,7 @@ typedef struct {
     int64_t stuck_since, restarted; /* ms: its picture service answering 503; when we last restarted it */
     bool want_info;
     bool want_motion_check; /* see that the camera still sends motion to our address */
+    int64_t sig_tried;      /* ms: last time its Wi-Fi signal was asked */
 } slot_t;
 
 static EXT_RAM_BSS_ATTR cam_list_t s_cams;
@@ -323,7 +326,7 @@ static void cam_task(void *arg)
         int64_t now = now_ms();
         target_t t;
         char id[16] = "";
-        bool info = false, mcheck = false;
+        bool info = false, mcheck = false, sig = false;
         char murl[200] = "", spath[64] = "";
         lock();
         for (int k = 0; k < s_cams.count && !id[0]; k++) {
@@ -338,6 +341,7 @@ static void cam_task(void *arg)
             target_of(c, &t);
             info = s->want_info;
             mcheck = s->want_motion_check && c->motion_on && motion_url(c, murl, sizeof(murl));
+            sig = !c->signal_unsupported && (!s->sig_tried || now - s->sig_tried >= SIGNAL_EVERY_MS);
             rr = (rr + k + 1) % s_cams.count;
         }
         unlock();
@@ -350,6 +354,10 @@ static void cam_task(void *arg)
         size_t len, tlen;
         const char *err = http_get(&t, spath, true, &jpg, &len);
         if (!*err && info && *http_get(&t, INFO_PATH, false, &text, &tlen)) text = NULL;
+        uint8_t *stext = NULL;
+        size_t slen;
+        const char *serr = "";
+        if (!*err && sig && *(serr = http_get(&t, SIGNAL_PATH, false, &stext, &slen))) stext = NULL;
         bool mdone = false;
         if (!*err && mcheck) {
             /* after a restart our address may have changed: fix the camera if it still points
@@ -398,6 +406,15 @@ static void cam_task(void *arg)
                 s->want_info = true; /* it may be another camera when it comes back */
             }
             if (mdone) s->want_motion_check = false;
+            if (!*err && sig) {
+                s->sig_tried = now;
+                if (stext) {
+                    cam_set_signal(c, (const char *)stext, (int64_t)time(NULL));
+                } else if (!strcmp(serr, "the camera refused the request") && !c->signal_unsupported) {
+                    c->signal_unsupported = true; /* no such page on this camera: don't ask again */
+                    ESP_LOGI(TAG, "%s: the camera doesn't report its Wi-Fi signal", id);
+                }
+            }
             if (text) {
                 s->want_info = false;
                 char mac[sizeof(c->mac)];
@@ -409,6 +426,7 @@ static void cam_task(void *arg)
         unlock();
         free(jpg);
         free(text);
+        free(stext); /* also held the network name and WPS PIN: not kept */
         if (restart) {
             uint8_t *r;
             size_t rl;

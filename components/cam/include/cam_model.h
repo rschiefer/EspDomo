@@ -54,6 +54,10 @@ typedef struct {
     char model[32];
     char firmware[32];
     char mac[18];
+    int8_t signal;           /* its own Wi-Fi signal, 1..100 % (100 strongest), 0 = not reported */
+    uint8_t channel;         /* the Wi-Fi channel it reports, 0 = not known */
+    bool signal_unsupported; /* the camera has no status page for it */
+    int64_t signal_at;       /* when it was read (seconds since epoch) */
     /* picture settings (the hub's, not the camera's): 0 = default */
     uint8_t size;    /* snapshot.cgi size: 4 = 1280x720, 3 = 640x480, 2 = 320x240 */
     uint8_t quality; /* snapshot.cgi quality: 1 = best .. 5 = lowest */
@@ -85,6 +89,9 @@ bool cam_list_load(cam_list_t *l, const struct cJSON *arr, const cam_list_t *kee
 /* What the camera reported (from /util/query.cgi's key=value lines); returns true if the
  * device's details changed. */
 bool cam_set_info(cam_t *c, const char *query_text);
+/* From /adm/wireless_status.cgi ("signal_strength=NN", "channel=N"): only those two are kept (the
+ * reply also has the network name and WPS PIN). True when the signal moved by 5 or more. */
+bool cam_set_signal(cam_t *c, const char *text, int64_t now);
 /* Online/offline after a snapshot attempt; returns true if online changed. */
 bool cam_set_result(cam_t *c, bool ok, const char *error, int64_t now);
 

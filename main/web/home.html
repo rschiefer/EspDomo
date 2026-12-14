@@ -43,6 +43,7 @@
 .sigrow { display: grid; grid-template-columns: 22px minmax(0, 1fr) 160px 74px; gap: 10px; align-items: center;
           padding: 8px 6px; border-radius: 8px; cursor: pointer; }
 .sigrow:hover { background: var(--bg); }
+.sigrow.old .meter, .sigrow.old .bars { opacity: .55; }
 .sigrow .nm { overflow-wrap: anywhere; } .sigrow .nm small { display: block; color: var(--muted); font-size: 12.5px; }
 .sigrow .tip { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
 .sigrow .val { text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
@@ -694,6 +695,8 @@ header :focus-visible, .sidenav :focus-visible { outline-color: #8FA9C4; }
     <div id="scPlugs"></div>
     <div id="scTracked"></div>
     <div id="scMesh"></div>
+    <div class="sigmap" id="scMap"></div>
+    <div class="siglegend" id="scLegend"></div>
     <div id="scResults"></div>
     <div class="actions"><button id="scClose" class="pgclose">Close</button></div>
   </div>
@@ -1746,6 +1749,30 @@ function scanTable(title, heads, rows, empty) {
   return [el("h4", { text: `${title} (${rows.length})` }), rows.length ? t : el("div", { class: "dev", text: empty })];
 }
 function signal(rssi) { return rssi >= -60 ? "strong" : rssi >= -75 ? "fair" : "weak"; }
+/* a table cell: bars, Strong / OK / Weak by the same rules as the signal page, and the dBm */
+function sigCell(rssi, radio) {
+  const l = sigLevel(rssi, SIG_RADIO[radio]);
+  return [sigBars(l), ` ${SIG_WORD[l]}`, sub(`${rssi} dBm`)];
+}
+/* the map of what the scan heard: the strongest of each radio, the rest stay in the tables */
+const SCAN_MAP_MAX = 10;
+function renderScanMap(wifi, ble) {
+  const pick = (list, radio, name) => list.slice().sort((a, b) => b.rssi - a.rssi).slice(0, SCAN_MAP_MAX).map((x) => {
+    const t = SIG_RADIO[radio];
+    return { id: x.bssid || x.addr || name(x), name: name(x), radio, dbm: x.rssi, pos: sigPos(x.rssi, t), level: sigLevel(x.rssi, t),
+      sub: radio === "wifi" ? `channel ${x.channel}${x.connected ? ", this hub's network" : ""}` : (x.maker || ""), via: [], dev: null };
+  });
+  const rows = [...pick(wifi, "wifi", (a) => a.ssid || "hidden network"), ...pick(ble, "ble", (b) => b.name || b.kind || "Bluetooth device")];
+  if (!rows.length) { $("scMap").replaceChildren(); $("scLegend").replaceChildren(); return; }
+  const count = { weak: 0, fair: 0, good: 0 };
+  for (const r of rows) count[r.level]++;
+  $("scMap").replaceChildren(signalMap(rows, count, "scMap"));
+  const more = wifi.length + ble.length - rows.length;
+  const legend = [...["good", "fair", "weak"].map((l) => el("span", {}, sigBars(l), SIG_WORD[l])),
+    el("span", { text: "■ Wi-Fi  ◆ Bluetooth · closer to the middle is stronger" })];
+  if (more > 0) legend.push(el("span", { text: `the ${SCAN_MAP_MAX} strongest of each shown; all are in the tables` }));
+  $("scLegend").replaceChildren(...legend);
+}
 function sub(text) { return text ? el("small", { text: ` ${text}` }) : null; }
 function renderScan(r) {
   lastScan = r;
@@ -1762,14 +1789,15 @@ function renderScan(r) {
   if (wifi.length || errs.wifi) {
     out.push(...scanTable("Nearby Wi-Fi networks", ["Network", "Signal", "Channel", "Security", "Maker"],
       wifi.map((a) => [[a.ssid || el("i", { text: "hidden" }), a.connected ? sub("(this hub)") : null],
-        [signal(a.rssi), sub(`${a.rssi} dBm`)], String(a.channel), a.security, a.vendor || "—"]), errs.wifi || "None found."));
+        sigCell(a.rssi, "wifi"), String(a.channel), a.security, a.vendor || "—"]), errs.wifi || "None found."));
   }
   if (ble.length || errs.bluetooth) {
     out.push(...scanTable("Bluetooth", ["What it is", "Name", "Maker", "Signal"],
       ble.map((b) => [[b.kind, b.protocol !== "Bluetooth LE" ? sub(`(${b.protocol})`) : null],
-        b.name || "—", [b.maker || "—", b.random ? sub("private address") : null], [signal(b.rssi), sub(`${b.rssi} dBm`)]]),
+        b.name || "—", [b.maker || "—", b.random ? sub("private address") : null], sigCell(b.rssi, "ble")]),
       errs.bluetooth || "None found."));
   }
+  renderScanMap(wifi, ble);
   $("scResults").replaceChildren(...out);
   $("scStart").disabled = !!r.running;
 }
@@ -3407,6 +3435,7 @@ const SIG_RADIO = {
   zwave: { label: "Z-Wave", good: -80, fair: -90 },
   zmargin: { label: "Z-Wave", good: 20, fair: 10 },
   wifi: { label: "Wi-Fi", good: -65, fair: -75 },
+  wifipct: { label: "Wi-Fi", good: 60, fair: 35 }, /* a camera's own report, 1..100 % */
   ble: { label: "Bluetooth", good: -75, fair: -88 },
 };
 const SIG_WORD = { good: "Strong", fair: "OK", weak: "Weak" };
@@ -3422,6 +3451,7 @@ function sigPos(v, t) {
   if (v >= t.fair) return 0.25 + 0.25 * (v - t.fair) / (t.good - t.fair);
   return Math.max(0, 0.25 * (1 - (t.fair - v) / 15));
 }
+function sigVal(r) { return r.unit === "%" ? `${r.dbm}%` : `${r.dbm} dBm`; }
 function sigLevel(v, t) { return v >= t.good ? "good" : v >= t.fair ? "fair" : "weak"; }
 function sigBars(level) { return el("span", { class: `bars s-${level}`, "aria-hidden": "true" }, el("i"), el("i"), el("i")); }
 const SIG_WORSE = { good: "fair", fair: "weak", weak: "weak" };
@@ -3429,8 +3459,10 @@ const SIG_WORSE = { good: "fair", fair: "weak", weak: "weak" };
 /* every device with a reading: {id, name, radio, dbm, margin, pos, level, sub, tip, via, dev} */
 async function loadSignal() {
   const get = (path) => api("GET", path).catch(() => null);
-  const [nodes, status, kasa, mesh] = await Promise.all([get("/api/nodes"), get("/api/status"), get("/api/kasa"), get("/api/mesh")]);
-  const rows = [], seen = new Set();
+  const [nodes, status, kasa, mesh, cams] = await Promise.all([get("/api/nodes"), get("/api/status"), get("/api/kasa"),
+    get("/api/mesh"), get("/api/cams")]);
+  const rows = [], why = {};
+  const nowS = Date.now() / 1000;
   const devById = (id) => devices.find((d) => d.id === id);
   const ct = (status && status.controller) || {};
   const home = ct.home_id;
@@ -3440,8 +3472,8 @@ async function loadSignal() {
   for (const n of Array.isArray(nodes) ? nodes : []) {
     const id = home ? `zwave_${home}_${n.id}` : null, r = n.radio || {}, dev = id && devById(id);
     const dbm = r.rssi_avg_dbm ?? r.rssi_dbm ?? r.ack_rssi_dbm;
-    if (id) seen.add(id);
-    if (typeof dbm !== "number") continue;
+    if (typeof dbm !== "number") { if (id) why[id] = "hasn't sent anything since the hub started"; continue; }
+    const at = Math.max(r.rx_at || 0, r.tx_at || 0);
     const nf = typeof r.noise_dbm === "number" ? r.noise_dbm : hubNoise;
     /* room to spare: above the noise, and above the weakest the stick hears at all (about -100 dBm) */
     const margin = typeof nf === "number" ? Math.round(dbm - Math.max(nf, SIG_FLOOR)) : null;
@@ -3456,22 +3488,32 @@ async function loadSignal() {
     if (r.route && r.route.speed) notes.push(r.route.speed === "long range" ? "Long Range" : `${r.route.speed}bit/s`);
     if (typeof r.rssi_min_dbm === "number" && r.rssi_min_dbm < r.rssi_max_dbm) notes.push(`${r.rssi_min_dbm} to ${r.rssi_max_dbm} dBm`);
     if (sent >= 3 && lost / sent >= 0.2) { level = SIG_WORSE[level]; notes.push(`${lost} of ${sent} messages to it failed`); }
+    /* kept from before a restart, or simply not heard for a while: say how old */
+    const old = r.restored || (at && nowS - at > 15 * 60);
+    if (old) notes.unshift(at ? `as of ${ago(at)}` : "from before the hub restarted");
     rows.push({ id: id || `node_${n.id}`, node: n.id, name: dev ? dev.name : (n.name || `Z-Wave device ${n.id}`), radio: "zwave",
-      dbm: Math.round(dbm), pos: sigPos(v, t), level, sub: notes.join(" · "), via, dev });
+      dbm: Math.round(dbm), pos: sigPos(v, t), level, sub: notes.join(" · "), via, dev, old });
   }
   for (const k of (kasa && kasa.plugs) || []) {
-    seen.add(k.id);
-    if (typeof k.rssi !== "number") continue;
+    if (typeof k.rssi !== "number") { why[k.id] = k.online ? "no reading yet" : "not answering"; continue; }
     const dev = devById(k.id), t = SIG_RADIO.wifi;
     rows.push({ id: k.id, name: dev ? dev.name : (k.name || k.alias || k.id), radio: "wifi", dbm: k.rssi, pos: sigPos(k.rssi, t),
       level: sigLevel(k.rssi, t), sub: "Wi-Fi plug", via: [], dev });
   }
   for (const b of (mesh && mesh.lights) || []) {
-    seen.add(b.id);
-    if (typeof b.rssi !== "number") continue;
+    if (typeof b.rssi !== "number") { why[b.id] = b.online ? "no reply heard yet" : "not answering: is it switched on?"; continue; }
     const dev = devById(b.id), t = SIG_RADIO.ble;
     rows.push({ id: b.id, name: dev ? dev.name : (b.name || b.id), radio: "ble", dbm: b.rssi, pos: sigPos(b.rssi, t),
       level: sigLevel(b.rssi, t), sub: "Bluetooth, as of its last reply", via: [], dev });
+  }
+  for (const c of (cams && cams.cameras) || []) {
+    if (!(c.signal > 0)) {
+      why[c.id] = c.signal_unsupported ? "doesn't report its signal" : !c.online ? "not answering" : "asked every 5 minutes";
+      continue;
+    }
+    const dev = devById(c.id), t = SIG_RADIO.wifipct;
+    rows.push({ id: c.id, name: dev ? dev.name : (c.name || c.id), radio: "wifi", dbm: c.signal, unit: "%", pos: sigPos(c.signal, t),
+      level: sigLevel(c.signal, t), sub: `its own report of its link to the router${c.channel ? ", channel " + c.channel : ""}`, via: [], dev });
   }
   const sys = (status && status.system) || {};
   if (sys.wifi && typeof sys.wifi.rssi === "number") {
@@ -3482,7 +3524,7 @@ async function loadSignal() {
   /* the rest: devices that don't tell their signal (cameras, Tuya), or not heard from since the hub started */
   const skip = /^(group_|helper_|scene_|alarm_|presence_)/;
   const none = devices.filter((d) => !skip.test(d.id) && !rows.some((r) => r.id === d.id) && !(home && d.id === `zwave_${home}`))
-    .map((d) => d.name);
+    .map((d) => `${d.name} (${why[d.id] || (/^tuya_/.test(d.id) ? "Tuya devices don't report their signal" : "doesn't report its signal")})`);
   renderSignal(rows, none);
 }
 
@@ -3509,18 +3551,18 @@ function renderSignal(rows, none) {
         r.level === "weak" && !r.self ? el("div", { class: "tip", text: SIG_TIP[r.radio] }) : null),
       el("div", { class: "meter", role: "img", "aria-label": `${SIG_WORD[r.level]}: ${Math.round(r.pos * 100)}%` },
         el("i", { class: `s-${r.level}`, style: `width:${Math.max(4, Math.round(r.pos * 100))}%` })),
-      el("div", { class: "val" }, el("b", { text: SIG_WORD[r.level] }), `${r.dbm} dBm`));
+      el("div", { class: "val" }, el("b", { text: SIG_WORD[r.level] }), sigVal(r)));
+    if (r.old) row.classList.add("old");
     return row;
   }));
-  $("sigNone").textContent = none.length ? `No reading from: ${none.join(", ")}. Cameras and Tuya devices don't report their signal; ` +
-    "a Z-Wave device shows up once it has sent the hub something since it started." : "";
+  $("sigNone").textContent = none.length ? `No reading yet: ${none.join(", ")}.` : "";
 }
 
 /* the hub in the middle; each device as far out as its signal is weak, Z-Wave ones drawn through the
  * device that passes their messages on; radios in their own part of the circle */
-function signalMap(rows, count) {
+function signalMap(rows, count, host) {
   /* a phone: a tighter drawing, so its words aren't shrunk to nothing */
-  const narrow = ($("sigMap").clientWidth || 800) < 600;
+  const narrow = ($(host || "sigMap").clientWidth || 800) < 600;
   const W = narrow ? 400 : 760, H = narrow ? 400 : 470, cx = W / 2, cy = H / 2, R = narrow ? 118 : 195, r0 = narrow ? 30 : 44;
   const cut = narrow ? 13 : 22;
   const rad = (pos) => r0 + (R - r0) * (1 - pos);
@@ -3545,13 +3587,16 @@ function signalMap(rows, count) {
     a0 += span + gap;
   }
   const byNode = new Map(rows.filter((r) => r.node).map((r) => [r.node, r]));
-  const links = [], marks = [];
-  for (const [r, p] of at) {
+  const links = [], marks = [], boxes = [];
+  /* a label only where it has room: the rest show their name on hover and in the list */
+  const fits = (b) => b.x0 >= 0 && b.x1 <= W && !boxes.some((o) => b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0);
+  boxes.push({ x0: cx - 30, x1: cx + 30, y0: cy - 30, y1: cy + 30 }); /* the hub */
+  for (const [r, p] of [...at].sort((a, b) => a[0].pos - b[0].pos)) { /* weakest first: they get the labels */
     /* through its repeater when that one is on the map too */
     const hop = r.via.length && byNode.get(r.via[r.via.length - 1].id);
     const from = hop && at.get(hop) ? at.get(hop) : { x: cx, y: cy };
     links.push(svg("path", { class: `link s-${r.level} ${r.level}`, d: `M${from.x.toFixed(1)},${from.y.toFixed(1)} L${p.x.toFixed(1)},${p.y.toFixed(1)}` }));
-    const tip = `${r.name}: ${SIG_WORD[r.level]}, ${r.dbm} dBm${r.sub ? "\n" + r.sub : ""}`;
+    const tip = `${r.name}: ${SIG_WORD[r.level]}, ${sigVal(r)}${r.sub ? "\n" + r.sub : ""}`;
     const shape = r.radio === "wifi" ? svg("rect", { x: p.x - 8, y: p.y - 8, width: 16, height: 16, rx: 3 })
       : r.radio === "ble" ? svg("path", { d: `M${p.x},${p.y - 10} L${p.x + 10},${p.y} L${p.x},${p.y + 10} L${p.x - 10},${p.y} Z` })
       : svg("circle", { cx: p.x, cy: p.y, r: 9 });
@@ -3566,9 +3611,15 @@ function signalMap(rows, count) {
     }
     const right = Math.cos(p.ang) >= -0.01, dx = right ? 14 : -14, anchor = right ? "start" : "end";
     const name = r.name.length > cut ? r.name.slice(0, cut - 1) + "…" : r.name;
-    marks.push(shape,
-      svg("text", { class: "lbl", x: p.x + dx, y: p.y - 1, "text-anchor": anchor, text: name }),
-      svg("text", { class: "sub", x: p.x + dx, y: p.y + 13, "text-anchor": anchor, text: `${r.dbm} dBm` }));
+    marks.push(shape);
+    const w = Math.max(name.length, 8) * (narrow ? 7.2 : 6.6), x0 = right ? p.x + dx : p.x + dx - w;
+    const box = { x0, x1: x0 + w, y0: p.y - 13, y1: p.y + 17 };
+    if (fits(box)) {
+      boxes.push(box);
+      marks.push(svg("text", { class: "lbl", x: p.x + dx, y: p.y - 1, "text-anchor": anchor, text: name }),
+        svg("text", { class: "sub", x: p.x + dx, y: p.y + 13, "text-anchor": anchor, text: sigVal(r) }));
+    }
+    if (r.old) shape.setAttribute("opacity", "0.55");
   }
   const hub = rows.find((r) => r.self);
   const centre = [svg("circle", { class: "hub", cx, cy, r: narrow ? 20 : 26 }, svg("title", { text: hub ? `This hub: Wi-Fi ${hub.dbm} dBm` : "This hub" })),

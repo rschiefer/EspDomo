@@ -535,7 +535,9 @@ def main():
     settle()
     res = ctx.eval('document.getElementById("scResults").textContent')
     check("Home network (3)" in res and "Lamp" in res and "TP-Link Kasa device" in res and "Wi-Fi (Kasa local)" in res, f"network table ({res[:160]})")
-    check("Nearby Wi-Fi networks (2)" in res and "this hub" in res and "hidden" in res and "strong" in res and "weak" in res, "Wi-Fi table")
+    check("Nearby Wi-Fi networks (2)" in res and "this hub" in res and "hidden" in res and "Strong" in res and "Weak" in res, "Wi-Fi table")
+    scmap = json.loads(ctx.eval('JSON.stringify(__find(document.getElementById("scMap"), (e) => e.tagName === "TEXT" && (e.attrs.class || "") === "lbl").map((e) => e.textContent))'))
+    check(scmap == ["Home", "hidden network"] or sorted(scmap) == ["Home", "hidden network"], f"the scan's map shows the networks heard ({scmap})")
     check("Bluetooth would not start" in res, "Bluetooth error shown")
     # a Kasa plug found by the scan: Add puts it in EspDomo
     ctx.eval('__api["/api/kasa"] = {plugs: [{id: "kasa_1", name: "", alias: "Lamp", host: "192.168.1.21", online: true, model: "HS100(US)"}]}')
@@ -599,7 +601,7 @@ def main():
     check(any(x["path"] == "/api/mesh/mesh_1/delete" for x in posts()), "Remove light")
     check(ctx.eval('document.getElementById("scStatus").textContent').startswith("Last scan"), "done status says when")
     ctx.eval('document.getElementById("scClose").click()')
-    check(errors() == [], "no errors in scan")
+    _e = errors(); check(_e == [], f"no errors in scan {_e}")
 
     # notifications: the bell counts unread ones, opening it marks them read, push settings save
     now = int(ctx.eval("Math.floor(Date.now() / 1000)"))
@@ -1400,9 +1402,13 @@ def main():
       const ns = __api["/api/nodes"];
       ns[0].radio = Object.assign({}, ns[0].radio, {rssi_avg_dbm: -98, rssi_dbm: -97, rssi_min_dbm: -99, rssi_max_dbm: -95,
                                                     noise_dbm: -101, route: {via: [ns[1].id], speed: "40k", attempts: 2}});
-      ns[1].radio = Object.assign({}, ns[1].radio, {rssi_avg_dbm: -70, noise_dbm: -101, route: {via: [], speed: "100k", attempts: 1}});
+      ns[1].radio = Object.assign({}, ns[1].radio, {rssi_avg_dbm: -70, noise_dbm: -101, route: {via: [], speed: "100k", attempts: 1},
+                                                    restored: true, rx_at: Math.floor(Date.now() / 1000) - 3 * 3600});
+      __api["/api/cams"] = {cameras: [{id: "cam_1", name: "Porch cam", online: true, signal: 48, channel: 4},
+                                      {id: "cam_2", name: "Garage cam", online: true, signal_unsupported: true}]};
       __api["/api/kasa"] = {plugs: [{id: "kasa_1", name: "", alias: "Lamp", host: "h", online: true, rssi: -72}]};
       __api["/api/mesh"] = {running: true, lights: [{id: "mesh_1", name: "Bulb", online: true, rssi: -60}], found: []};
+      window.__meshOff = {running: true, lights: [{id: "mesh_1", name: "Bulb", online: false}], found: []};
     })()''')
     ctx.eval('go("devices/signal")')
     settle()
@@ -1417,11 +1423,18 @@ def main():
     check(any("This hub" in r for r in rows[-1:]), "the hub's own Wi-Fi last")
     links = json.loads(ctx.eval('JSON.stringify(__find(document.getElementById("sigMap"), (e) => e.tagName === "PATH" && (e.attrs.class || "").includes("link")).map((e) => e.attrs.class))'))
     check(len(links) == len(rows) - 1 and any("weak" in c for c in links), f"a line per device on the map, weak ones marked ({links})")
-    check("No reading from:" in ctx.eval('document.getElementById("sigNone").textContent'), "devices without a reading are named")
+    none = ctx.eval('document.getElementById("sigNone").textContent')
+    check("No reading yet:" in none and "doesn't report its signal" in none, f"devices without a reading are named, with why ({none[:160]})")
+    check(any("48%" in r and "OK" in r and "its own report" in r for r in rows), "a camera's own signal, in percent")
+    check(any("as of 3 h ago" in r for r in rows), "a reading from before the restart says how old")
+    check(ctx.eval('Array.from(document.getElementById("sigList").children).some((r) => r.className.includes("old"))'), "an old reading is dimmed")
     ctx.eval('document.getElementById("sigList").children[0].click()')
     settle()
     check(ctx.eval('document.getElementById("entityDlg").classList.contains("show")'), "tapping a device opens its settings")
     ctx.eval('document.getElementById("edCancel").click()')
+    ctx.eval('__api["/api/mesh"] = window.__meshOff; loadSignal()')
+    settle()
+    check("is it switched on?" in ctx.eval('document.getElementById("sigNone").textContent'), "a bulb that doesn't answer says so")
     check(posts() == [], "the signal page changes nothing")
     check(errors() == [], "no errors on the signal page")
     sys.exit(1 if failures else 0)

@@ -420,6 +420,9 @@ static cJSON *node_json(const zw_ctrl_t *c, const zw_node_t *n, bool detail)
         cJSON_AddNumberToObject(rs, "rssi_max_dbm", n->rssi_max);
     }
     if (n->ack_rssi_valid) cJSON_AddNumberToObject(rs, "ack_rssi_dbm", n->ack_rssi);
+    if (n->rx_at) cJSON_AddNumberToObject(rs, "rx_at", (double)n->rx_at);
+    if (n->tx_at) cJSON_AddNumberToObject(rs, "tx_at", (double)n->tx_at);
+    if (n->radio_restored) cJSON_AddTrueToObject(rs, "restored");
     if (n->noise_valid) cJSON_AddNumberToObject(rs, "noise_dbm", n->noise);
     if (n->route_valid) {
         cJSON *r = cJSON_AddObjectToObject(rs, "route");

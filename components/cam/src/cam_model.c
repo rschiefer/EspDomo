@@ -131,6 +131,12 @@ cJSON *cam_list_json(const cam_list_t *l, bool secrets)
             add_opt(o, "firmware", c->firmware);
             add_opt(o, "mac", c->mac);
             add_opt(o, "error", c->error);
+            if (c->signal > 0) {
+                cJSON_AddNumberToObject(o, "signal", c->signal);
+                cJSON_AddNumberToObject(o, "signal_at", (double)c->signal_at);
+                if (c->channel) cJSON_AddNumberToObject(o, "channel", c->channel);
+            }
+            if (c->signal_unsupported) cJSON_AddTrueToObject(o, "signal_unsupported");
         }
         cJSON_AddItemToArray(arr, o);
     }
@@ -196,6 +202,23 @@ static void query_value(const char *text, const char *key, char *out, size_t len
         p = strchr(p, '\n');
         if (p) p++;
     }
+}
+
+bool cam_set_signal(cam_t *c, const char *text, int64_t now)
+{
+    char v[8] = "";
+    query_value(text, "signal_strength", v, sizeof(v));
+    char *end;
+    long sig = strtol(v, &end, 10);
+    if (!v[0] || *end || sig < 1 || sig > 100) return false;
+    bool moved = c->signal == 0 || labs(sig - c->signal) >= 5;
+    c->signal = (int8_t)sig;
+    c->signal_at = now;
+    v[0] = 0;
+    query_value(text, "channel", v, sizeof(v));
+    long ch = strtol(v, &end, 10);
+    if (v[0] && !*end && ch > 0 && ch < 200) c->channel = (uint8_t)ch;
+    return moved;
 }
 
 bool cam_set_info(cam_t *c, const char *text)

@@ -30,6 +30,9 @@ typedef struct {
     zw_value_t vstore[H_MAX_STORE][ZW_MAX_VALUES];
     uint8_t vstore_count[H_MAX_STORE];
     int n_vstore, value_saves;
+    uint16_t radio_id[H_MAX_STORE];
+    zw_radio_snap_t radio[H_MAX_STORE];
+    int n_radio, radio_saves;
     zw_rule_t rstore[ZW_MAX_RULES];
     int n_rstore, rule_saves;
     /* node_deleting hook: last node seen and how many of its values HA discovery exposed */

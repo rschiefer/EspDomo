@@ -837,6 +837,11 @@ Finds what is around the hub and guesses what each thing is and how it talks:
   manufacturer data and services: Apple (iPhone, AirPods, Find My beacons),
   Matter devices waiting to be set up, Tile, BTHome, Xiaomi, Google Fast Pair …
 
+Above the results, the same map as **Signal strength** shows the ten strongest
+Wi-Fi networks (■) and ten strongest Bluetooth devices (◆): closer to the hub
+means a stronger signal, and weak ones are drawn dashed. The Wi-Fi and
+Bluetooth tables give each one bars and Strong / OK / Weak next to its dBm.
+
 Bluetooth (NimBLE, observer only) is switched on only for the scan and off
 after. A full scan takes a minute or two; the lowest free internal RAM seen
 during one is about 27 KB. Zigbee and Thread need an 802.15.4 radio (the

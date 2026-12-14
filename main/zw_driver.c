@@ -711,6 +711,7 @@ esp_err_t zw_driver_start(const zw_driver_app_hooks_t *app)
         .save_node = storage_save_node,
         .delete_node = storage_delete_node,
         .save_values = storage_save_values,
+        .save_radio = storage_save_radio,
         .save_rules = storage_save_rules,
         .recover = on_recover,
         .node_deleting = on_node_deleting,

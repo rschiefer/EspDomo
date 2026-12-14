@@ -114,6 +114,20 @@ typedef struct {
 } zw_node_info_t;
 
 typedef struct zw_ctrl zw_ctrl_t;
+
+/* A node's last radio readings, kept across restarts (see the save_radio hook) */
+#define ZW_RADIO_VERSION 1
+#define ZW_RADIO_RSSI    0x01
+#define ZW_RADIO_ACK     0x02
+#define ZW_RADIO_NOISE   0x04
+#define ZW_RADIO_ROUTE   0x08
+typedef struct {
+    uint8_t version, flags;        /* ZW_RADIO_* */
+    int8_t rssi, rssi_min, rssi_max, ack_rssi, noise;
+    uint8_t route_hops, route[4], route_speed, route_attempts;
+    int16_t rssi_avg4;
+    int64_t rx_at, tx_at;          /* Unix seconds: last frame heard / last report, 0 = not known */
+} zw_radio_snap_t;
 typedef struct zw_node zw_node_t;
 
 typedef enum {
@@ -185,6 +199,10 @@ struct zw_node {
     bool ack_rssi_valid, noise_valid;
     int8_t ack_rssi;               /* dBm of the acknowledgement heard back (from the last hop) */
     int8_t noise;                  /* background noise the stick measured on that channel */
+    int64_t rx_at, tx_at;          /* Unix seconds of the last reading of each kind, 0 = none */
+    bool radio_restored;           /* readings loaded from flash, none new since the restart */
+    bool radio_dirty, radio_saved; /* to persist; saved at least once since start */
+    uint32_t radio_save_at;
     uint8_t interview_stage;
     uint8_t interview_index;
     uint8_t interview_attempts;
@@ -289,6 +307,9 @@ typedef struct {
      * Batched: called at most once a minute per node. Restore with zw_ctrl_restore_values(). */
     void (*save_values)(void *ctx, uint32_t home_id, uint16_t node_id, const zw_value_t *values,
                         uint8_t count);
+    /* A node's last radio readings, so the signal page has them after a restart (optional).
+     * Batched: the first within a minute, then at most every 6 h, and on flush. */
+    void (*save_radio)(void *ctx, uint32_t home_id, uint16_t node_id, const zw_radio_snap_t *r);
     /* Rules changed through the API (optional). */
     void (*save_rules)(void *ctx, uint32_t home_id, const zw_rule_t *rules, uint8_t count);
     /* Controller wants a hard recovery (reopen port / power cycle). */
@@ -417,6 +438,7 @@ void zw_ctrl_restore_node(zw_ctrl_t *c, const zw_node_info_t *info);
 void zw_ctrl_flush_values(zw_ctrl_t *c);
 /* Called from hooks.load_nodes after zw_ctrl_restore_node(). */
 void zw_ctrl_restore_values(zw_ctrl_t *c, uint16_t node_id, const zw_value_t *values, uint8_t count);
+void zw_ctrl_restore_radio(zw_ctrl_t *c, uint16_t node_id, const zw_radio_snap_t *r);
 bool zw_node_has_cc(const zw_node_t *n, uint8_t endpoint, uint8_t cc);
 uint8_t zw_node_cc_version(const zw_node_t *n, uint8_t cc);
 bool zw_node_is_sleeping(const zw_node_t *n);

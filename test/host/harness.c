@@ -43,6 +43,8 @@ static void load_nodes(void *ctx, zw_ctrl_t *c, uint32_t home_id)
         for (int k = 0; k < h->n_vstore; k++) {
             if (h->vstore_id[k] == h->store[i].id) zw_ctrl_restore_values(c, h->vstore_id[k], h->vstore[k], h->vstore_count[k]);
         }
+        for (int k = 0; k < h->n_radio; k++)
+            if (h->radio_id[k] == h->store[i].id) zw_ctrl_restore_radio(c, h->radio_id[k], &h->radio[k]);
     }
     zw_rules_load(c, h->rstore, (uint8_t)h->n_rstore); /* the firmware keeps rules in the registry */
 }
@@ -53,6 +55,20 @@ static void save_rules(void *ctx, uint32_t home_id, const zw_rule_t *r, uint8_t 
     h->rule_saves++;
     memcpy(h->rstore, r, sizeof(*r) * count);
     h->n_rstore = count;
+}
+
+static void save_radio(void *ctx, uint32_t home_id, uint16_t id, const zw_radio_snap_t *r)
+{
+    harness_t *h = ctx;
+    h->radio_saves++;
+    int k = 0;
+    while (k < h->n_radio && h->radio_id[k] != id) k++;
+    if (k == h->n_radio) {
+        if (k >= H_MAX_STORE) return;
+        h->n_radio++;
+    }
+    h->radio_id[k] = id;
+    h->radio[k] = *r;
 }
 
 static void save_values(void *ctx, uint32_t home_id, uint16_t id, const zw_value_t *v, uint8_t count)
@@ -133,6 +149,7 @@ void h_init(harness_t *h)
         .save_node = save_node,
         .delete_node = delete_node,
         .save_values = save_values,
+        .save_radio = save_radio,
         .save_rules = save_rules,
         .recover = recover,
         .node_deleting = node_deleting,

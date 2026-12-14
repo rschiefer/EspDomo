@@ -7,6 +7,7 @@
  * when the queue drains while awake we send Wake Up No More Information.
  */
 #include <string.h>
+#include <time.h>
 
 #include "zw_internal.h"
 
@@ -161,9 +162,63 @@ static size_t build_send_data(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint
  * [4] repeaters, [5] ACK RSSI, [6..9] repeaters' ACK RSSI, [10] ACK channel, [11] TX channel,
  * [12] route scheme, [13..16] repeater ids, [17] speed, [18] attempts, [19..20] failed link,
  * [21] TX power, [22] noise floor. RSSI 125..127 are codes, not readings. */
+int64_t unix_now(void)
+{
+    time_t t = time(NULL);
+    return t > 1600000000 ? (int64_t)t : 0; /* 0 until the clock is set */
+}
+
+#define RADIO_FIRST_SAVE_MS 60000u
+#define RADIO_SAVE_EVERY_MS (6u * 3600u * 1000u)
+
+/* new readings: persist them, soon the first time since start, then now and then */
+void node_radio_changed(zw_ctrl_t *c, zw_node_t *n)
+{
+    n->radio_restored = false;
+    if (!c->hooks.save_radio || n->radio_dirty) return;
+    n->radio_dirty = true;
+    n->radio_save_at = c->now + (n->radio_saved ? RADIO_SAVE_EVERY_MS : RADIO_FIRST_SAVE_MS);
+}
+
+void node_radio_snap(const zw_node_t *n, zw_radio_snap_t *r)
+{
+    memset(r, 0, sizeof(*r));
+    r->version = ZW_RADIO_VERSION;
+    if (n->rssi_valid) {
+        r->flags |= ZW_RADIO_RSSI;
+        r->rssi = n->rssi;
+        r->rssi_min = n->rssi_min;
+        r->rssi_max = n->rssi_max;
+        r->rssi_avg4 = n->rssi_avg4;
+    }
+    if (n->ack_rssi_valid) r->flags |= ZW_RADIO_ACK, r->ack_rssi = n->ack_rssi;
+    if (n->noise_valid) r->flags |= ZW_RADIO_NOISE, r->noise = n->noise;
+    if (n->route_valid) {
+        r->flags |= ZW_RADIO_ROUTE;
+        r->route_hops = n->route_hops;
+        memcpy(r->route, n->route, sizeof(r->route));
+        r->route_speed = n->route_speed;
+        r->route_attempts = n->route_attempts;
+    }
+    r->rx_at = n->rx_at;
+    r->tx_at = n->tx_at;
+}
+
+void node_save_radio(zw_ctrl_t *c, zw_node_t *n)
+{
+    if (!n->radio_dirty) return;
+    n->radio_dirty = false;
+    n->radio_saved = true;
+    if (!c->hooks.save_radio || !c->info.home_id) return;
+    zw_radio_snap_t r;
+    node_radio_snap(n, &r);
+    c->hooks.save_radio(c->hooks.ctx, c->info.home_id, n->info.id, &r);
+}
+
 static void tx_report(zw_node_t *n, const uint8_t *p, size_t len)
 {
     if (len < 19) return;
+    n->tx_at = unix_now();
     n->route_valid = true;
     n->route_hops = p[4] > 4 ? 4 : p[4];
     for (int i = 0; i < 4; i++) n->route[i] = i < n->route_hops ? p[13 + i] : 0;
@@ -192,6 +247,7 @@ static void send_done(void *ctx, zw_status_t st, const zw_frame_t *res, const zw
         n->tx_ok++;
         if (cb->len >= 4) n->last_tx_ms = (uint32_t)(cb->payload[2] << 8 | cb->payload[3]) * 10u;
         tx_report(n, cb->payload, cb->len);
+        node_radio_changed(c, n);
     } else {
         n->tx_failed++;
     }
@@ -261,10 +317,30 @@ void node_check_report(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, uint8_t cc, uint8
     node_kick(c, n);
 }
 
+/* "No More Information" delivered: its transmit report is the one signal reading a sleeping node
+ * gives when it has nothing to send. Only the readings are taken: status and retries stay as they are. */
+static void nmi_done(void *ctx, zw_status_t st, const zw_frame_t *res, const zw_frame_t *cb)
+{
+    (void)res;
+    zw_send_slot_t *slot = ctx;
+    zw_node_t *n = zw_ctrl_node(slot->c, slot->node_id);
+    if (!n || st != ZW_OK || !cb || cb->len < 2 || cb->payload[1] != TX_STATUS_OK) return;
+    tx_report(n, cb->payload, cb->len);
+    node_radio_changed(slot->c, n);
+}
+
 static void send_nmi(zw_ctrl_t *c, zw_node_t *n)
 {
     static const uint8_t nmi[] = {CC_WAKE_UP, WAKEUP_NO_MORE_INFO};
-    node_send_direct(c, n, 0, nmi, sizeof(nmi));
+    zw_request_t req;
+    zw_request_init(&req, FUNC_SEND_DATA);
+    req.len = (uint8_t)build_send_data(c, n, 0, nmi, sizeof(nmi), req.payload);
+    req.cb_id_offset = (int16_t)(req.len - 1);
+    req.expect_callback = true;
+    req.callback_timeout_ms = SEND_DATA_CALLBACK_TIMEOUT_MS;
+    req.done = nmi_done;
+    if (ctrl_submit_slot(c, &req, n->info.id, 0, true) != ZW_OK)
+        node_send_direct(c, n, 0, nmi, sizeof(nmi)); /* the queue is full: as before, no report */
     n->awake = false;
     node_set_status(c, n, ZW_STATUS_ASLEEP);
 }
@@ -332,6 +408,7 @@ void node_save_values(zw_ctrl_t *c, zw_node_t *n)
 void node_poll(zw_ctrl_t *c, zw_node_t *n)
 {
     if (n->values_dirty && time_reached(c->now, n->values_save_at)) node_save_values(c, n);
+    if (n->radio_dirty && time_reached(c->now, n->radio_save_at)) node_save_radio(c, n);
     if (n->waiting_report && time_reached(c->now, n->report_deadline)) {
         zw_cmd_t *cmd = &n->queue[n->q_head];
         if (cmd->kind == ZW_CMD_KIND_NIF) {

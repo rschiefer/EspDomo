@@ -203,6 +203,23 @@ static void load_rules(nvs_handle_t h, zw_ctrl_t *c)
     ESP_LOGI(TAG, "loaded %u automation rule(s)", s_rules.count);
 }
 
+/* a node's last radio readings (key r<id>), for the signal page after a restart */
+void storage_save_radio(void *ctx, uint32_t home_id, uint16_t node_id, const zw_radio_snap_t *r)
+{
+    nvs_handle_t h;
+    if (reg_open(NVS_READWRITE, &h) != ESP_OK) return;
+    uint32_t stored_home = 0;
+    nvs_get_u32(h, "home", &stored_home);
+    if (stored_home == home_id) {
+        char key[8];
+        snprintf(key, sizeof(key), "r%u", node_id);
+        esp_err_t err = nvs_set_blob(h, key, r, sizeof(*r));
+        if (err == ESP_OK) err = nvs_commit(h);
+        if (err != ESP_OK) ESP_LOGW(TAG, "save radio of node %u: %s", node_id, esp_err_to_name(err));
+    }
+    nvs_close(h);
+}
+
 void storage_load_nodes(void *ctx, zw_ctrl_t *c, uint32_t home_id)
 {
     if (fullbackup_load_pending(c, home_id)) return; /* a full backup restore supplies them */
@@ -237,6 +254,11 @@ void storage_load_nodes(void *ctx, zw_ctrl_t *c, uint32_t home_id)
                 s_values.count <= ZW_MAX_VALUES && vlen == 4 + s_values.count * sizeof(zw_value_t)) {
                 zw_ctrl_restore_values(c, blob.info.id, s_values.values, s_values.count);
             }
+            zw_radio_snap_t radio;
+            size_t rlen = sizeof(radio);
+            snprintf(vkey, sizeof(vkey), "r%u", blob.info.id);
+            if (nvs_get_blob(h, vkey, &radio, &rlen) == ESP_OK && rlen == sizeof(radio))
+                zw_ctrl_restore_radio(c, blob.info.id, &radio);
         } else if (info.key[0] == 'n') {
             ESP_LOGW(TAG, "skipping incompatible registry entry %s", info.key);
         }
@@ -272,6 +294,8 @@ void storage_delete_node(void *ctx, uint32_t home_id, uint16_t node_id)
     snprintf(key, sizeof(key), "n%u", node_id);
     nvs_erase_key(h, key);
     snprintf(key, sizeof(key), "v%u", node_id);
+    nvs_erase_key(h, key);
+    snprintf(key, sizeof(key), "r%u", node_id);
     nvs_erase_key(h, key);
     nvs_commit(h);
     nvs_close(h);

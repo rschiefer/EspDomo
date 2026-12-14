@@ -14,6 +14,7 @@ esp_err_t storage_init(void);
 void storage_load_nodes(void *ctx, zw_ctrl_t *c, uint32_t home_id);
 void storage_save_node(void *ctx, uint32_t home_id, const zw_node_info_t *info);
 void storage_delete_node(void *ctx, uint32_t home_id, uint16_t node_id);
+void storage_save_radio(void *ctx, uint32_t home_id, uint16_t node_id, const zw_radio_snap_t *r);
 void storage_save_values(void *ctx, uint32_t home_id, uint16_t node_id, const zw_value_t *values,
                          uint8_t count);
 void storage_save_rules(void *ctx, uint32_t home_id, const zw_rule_t *rules, uint8_t count);
