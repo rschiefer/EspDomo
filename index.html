@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="ESPDomo is a self-contained smart home hub on an ESP32-S3. Z-Wave, Wi-Fi, Bluetooth Mesh, and cameras today. Local only, no cloud, no subscription.">
+<meta name="description" content="ESPDomo is a self-contained smart home hub on an ESP32-S3. Z-Wave, Wi-Fi, Bluetooth Mesh, 433 MHz sensors, and cameras today. Local only, no cloud, no subscription.">
 <link rel="canonical" href="https://espdomo.com/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="ESPDomo: A self-contained smart home hub on an ESP32-S3">
-<meta property="og:description" content="ESPDomo is a self-contained smart home hub on an ESP32-S3. Z-Wave, Wi-Fi, Bluetooth Mesh, and cameras today. Local only, no cloud, no subscription.">
+<meta property="og:description" content="ESPDomo is a self-contained smart home hub on an ESP32-S3. Z-Wave, Wi-Fi, Bluetooth Mesh, 433 MHz sensors, and cameras today. Local only, no cloud, no subscription.">
 <meta property="og:url" content="https://espdomo.com/">
 <meta property="og:image" content="https://espdomo.com/og-image.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="ESPDomo: A self-contained smart home hub on an ESP32-S3">
-<meta name="twitter:description" content="ESPDomo is a self-contained smart home hub on an ESP32-S3. Z-Wave, Wi-Fi, Bluetooth Mesh, and cameras today. Local only, no cloud, no subscription.">
+<meta name="twitter:description" content="ESPDomo is a self-contained smart home hub on an ESP32-S3. Z-Wave, Wi-Fi, Bluetooth Mesh, 433 MHz sensors, and cameras today. Local only, no cloud, no subscription.">
 <meta name="twitter:image" content="https://espdomo.com/og-image.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2313201c'/%3E%3Ctext x='32' y='44' font-family='system-ui,sans-serif' font-size='36' font-weight='700' fill='white' text-anchor='middle'%3EE%3C/text%3E%3C/svg%3E">
 <title>ESPDomo: A self-contained smart home hub on an ESP32-S3</title>
@@ -25,7 +25,7 @@
   gtag('js', new Date());
   gtag('config', 'G-W41E0J4ZW5');
 </script>
-<script type="application/ld+json">[{"@context":"https://schema.org","@type":"SoftwareApplication","name":"ESPDomo","applicationCategory":"HomeApplication","operatingSystem":"ESP-IDF (ESP32-S3)","description":"ESPDomo is a self-contained smart home hub on an ESP32-S3. Z-Wave, Wi-Fi, Bluetooth Mesh, and cameras today. Local only, no cloud, no subscription.","license":"https://opensource.org/licenses/MIT","codeRepository":"https://github.com/rschiefer/EspDomo"},{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Does ESPDomo need Home Assistant?","acceptedAnswer":{"@type":"Answer","text":"No. It is a complete hub on its own, with its own dashboard and automations. If you already run Home Assistant, it can also publish its Z-Wave devices there over MQTT discovery."}},{"@type":"Question","name":"What hardware do I need?","acceptedAnswer":{"@type":"Answer","text":"An ESP32-S3 board (the DevKitC-1 N16R8 is the reference), a Zooz ZST39 Z-Wave stick, and a powered USB hub to connect them. The full setup is in the README."}},{"@type":"Question","name":"Does it work without the internet?","acceptedAnswer":{"@type":"Answer","text":"Yes. Control, automations, and the alarm run locally on the hub. Internet is only used for the clock and for remote access if you turn it on."}},{"@type":"Question","name":"Is Z-Wave S2 security supported?","acceptedAnswer":{"@type":"Answer","text":"Not yet. Devices are included without encryption today, so locks wait for S2, which is on the open status list."}},{"@type":"Question","name":"Which cameras work?","acceptedAnswer":{"@type":"Answer","text":"Sercomm and VistaCam models that speak the API the hub uses, including the VistaCam 700. The tested list is in the README."}},{"@type":"Question","name":"What happens if the board dies?","acceptedAnswer":{"@type":"Answer","text":"The hub backs up its controller and settings to one small file. Restore it onto a spare ESP32-S3 and the house is back, devices included."}}]}]</script>
+<script type="application/ld+json">[{"@context":"https://schema.org","@type":"SoftwareApplication","name":"ESPDomo","applicationCategory":"HomeApplication","operatingSystem":"ESP-IDF (ESP32-S3)","description":"ESPDomo is a self-contained smart home hub on an ESP32-S3. Z-Wave, Wi-Fi, Bluetooth Mesh, 433 MHz sensors, and cameras today. Local only, no cloud, no subscription.","license":"https://opensource.org/licenses/MIT","codeRepository":"https://github.com/rschiefer/EspDomo"},{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Does ESPDomo need Home Assistant?","acceptedAnswer":{"@type":"Answer","text":"No. It is a complete hub on its own, with its own dashboard and automations. If you already run Home Assistant, it can also publish its devices there over MQTT discovery."}},{"@type":"Question","name":"What hardware do I need?","acceptedAnswer":{"@type":"Answer","text":"An ESP32-S3 board (the DevKitC-1 N16R8 is the reference), a Zooz ZST39 Z-Wave stick, and a powered USB hub to connect them. The full setup is in the README."}},{"@type":"Question","name":"Does it work without the internet?","acceptedAnswer":{"@type":"Answer","text":"Yes. Control, automations, and the alarm run locally on the hub. Internet is only used for the clock and for remote access if you turn it on."}},{"@type":"Question","name":"Is Z-Wave S2 security supported?","acceptedAnswer":{"@type":"Answer","text":"Yes. S2 inclusion with a PIN, DSK, or QR code is in, along with SmartStart and Z-Wave Long Range inclusion. Door locks are not supported yet, because there is no Door Lock command class in the code."}},{"@type":"Question","name":"Which cameras work?","acceptedAnswer":{"@type":"Answer","text":"Sercomm and VistaCam models that speak the API the hub uses, including the VistaCam 700. The tested list is in the README."}},{"@type":"Question","name":"What happens if the board dies?","acceptedAnswer":{"@type":"Answer","text":"The hub backs up its controller and settings to one small file. Restore it onto a spare ESP32-S3 and the house is back, devices included."}}]}]</script>
 <style>
 :root{
   --bg:#fafbfc; --bg2:#edf1f6; --panel:#ffffff; --ink:#14284b; --muted:#51637a; --line:#d8e0ea;
@@ -397,12 +397,13 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
         </div>
         <div class="benefit">
           <h3>Many kinds of devices today</h3>
-          <p>Z-Wave, Wi-Fi plugs and switches, Bluetooth Mesh lights, and IP cameras all work today, each as its own provider in one hub. Zigbee, Matter, and Thread are next on the roadmap.</p>
+          <p>Z-Wave, Wi-Fi plugs and switches, Bluetooth Mesh lights, 433 MHz sensors, and IP cameras all work today, each as its own provider in one hub. Zigbee, Matter, and Thread are next on the roadmap.</p>
           <div class="proto-chips" aria-label="Protocol support status">
             <span class="chip"><b>Today</b> Z-Wave</span>
             <span class="chip"><b>Today</b> Sercomm/VistaCam IP cameras</span>
             <span class="chip"><b>Today</b> Wi-Fi plugs and switches (Kasa, Tasmota, Shelly, Tuya)</span>
             <span class="chip"><b>Today</b> Bluetooth Mesh lights</span>
+            <span class="chip"><b>Today</b> 433 MHz Govee leak and door sensors (CC1101 radio)</span>
             <span class="chip road"><b>Roadmap</b> Zigbee</span>
             <span class="chip road"><b>Roadmap</b> Matter</span>
             <span class="chip road"><b>Roadmap</b> Thread</span>
@@ -729,11 +730,12 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
     </section>
 
     <section style="padding-top:6px">
-      <div class="section-head"><h2>What ESPDomo runs today: Z-Wave, Wi-Fi, Bluetooth Mesh, cameras</h2><p>Verified on the real ZST39 stick, unless noted:</p></div>
+      <div class="section-head"><h2>What ESPDomo runs today: Z-Wave, Wi-Fi, Bluetooth Mesh, 433 MHz sensors, cameras</h2><p>Verified on the real ZST39 stick, unless noted:</p></div>
       <ul class="check-list">
-        <li>Full Z-Wave host stack written for ESPDomo, with self-recovery if the stick locks up</li>
+        <li>Full Z-Wave host stack written for ESPDomo, with S2 security, SmartStart, and Long Range, and self-recovery if the stick locks up</li>
         <li>Alarm panel with Away, Home, and Night modes, a PIN, and entry and exit delays</li>
         <li>Wi-Fi plugs and switches from Kasa, Tasmota, Shelly, and Tuya, controlled locally with no cloud accounts</li>
+        <li>Govee leak and door sensors on 433 MHz, heard through a CC1101 radio</li>
         <li>Bluetooth Mesh lights: the hub joins Sengled-style bulbs itself, no Echo needed</li>
         <li>Sercomm and VistaCam IP cameras, with snapshots and motion</li>
         <li>Scenes, helpers, and sunrise and sunset rules</li>
@@ -747,15 +749,15 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
     <section id="home-assistant" style="padding-top:6px">
       <div class="section-head"><h2>Works alongside Home Assistant</h2></div>
       <div class="simple-body">
-        <p>Use ESPDomo on its own, or alongside Home Assistant. Turn on MQTT and its Z-Wave devices can appear in Home Assistant through discovery: switches, dimmers, sensors, meters, and scene buttons, each with availability and diagnostics.</p>
-        <p>That path has now been run against a real broker with a real Home Assistant instance, which discovered the devices and shared them in.</p>
+        <p>Use ESPDomo on its own, or alongside Home Assistant. Turn on MQTT and its devices can appear in Home Assistant through discovery: switches, dimmers, sensors, meters, and scene buttons, each with availability and diagnostics.</p>
+        <p>That path has now been run against a real broker with a real Home Assistant instance, which discovered the devices and shared them in. The hub can also be the broker: it has its own built-in MQTT broker, so Home Assistant can connect straight to ESPDomo.</p>
       </div>
     </section>
 
     <section id="status" style="padding-top:6px">
       <div class="honest">
-        <h3>Honest status: what is not in v0.3.0 yet</h3>
-        <p>S2 security is not done, so devices pair without encryption and locks are not supported yet. SmartStart and Z-Wave Long Range pairing are on the roadmap. MQTT discovery has been run against a real broker with a real Home Assistant instance, which discovered the Z-Wave devices and shared them in. Zigbee, Matter, and Thread are future providers, not features you can use today. Tuya devices on protocol 3.4 or 3.5 are discovered but not controlled yet.</p>
+        <h3>Honest status: where v0.3.0 stands</h3>
+        <p>S2 security, SmartStart, and Z-Wave Long Range inclusion are in, and a real Long Range plug joined by SmartStart and works. Door locks are not supported yet: there is no Door Lock command class in the code. S0 is not done, so devices that only do S0 join without security, and classic mesh S2 has not been tried on a real device yet. MQTT discovery has been run against a real broker with a real Home Assistant instance, which discovered the devices and shared them in, and the hub can run its own built-in broker too. Zigbee, Matter, and Thread are future providers, not features you can use today. Tuya devices on protocol 3.4 or 3.5 are discovered but not controlled yet.</p>
       </div>
     </section>
 
@@ -768,10 +770,10 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
     <section id="faq" style="padding-top:6px">
       <div class="section-head"><h2>Frequently asked questions</h2></div>
       <div class="faq-list">
-        <div class="faq-item"><h3>Does ESPDomo need Home Assistant?</h3><p>No. It is a complete hub on its own, with its own dashboard and automations. If you already run Home Assistant, it can also publish its Z-Wave devices there over MQTT discovery.</p></div>
+        <div class="faq-item"><h3>Does ESPDomo need Home Assistant?</h3><p>No. It is a complete hub on its own, with its own dashboard and automations. If you already run Home Assistant, it can also publish its devices there over MQTT discovery.</p></div>
         <div class="faq-item"><h3>What hardware do I need?</h3><p>An ESP32-S3 board (the DevKitC-1 N16R8 is the reference), a Zooz ZST39 Z-Wave stick, and a powered USB hub to connect them. The full setup is in the README.</p></div>
         <div class="faq-item"><h3>Does it work without the internet?</h3><p>Yes. Control, automations, and the alarm run locally on the hub. Internet is only used for the clock and for remote access if you turn it on.</p></div>
-        <div class="faq-item"><h3>Is Z-Wave S2 security supported?</h3><p>Not yet. Devices are included without encryption today, so locks wait for S2, which is on the open status list.</p></div>
+        <div class="faq-item"><h3>Is Z-Wave S2 security supported?</h3><p>Yes. S2 inclusion with a PIN, DSK, or QR code is in, along with SmartStart and Z-Wave Long Range inclusion. Door locks are not supported yet, because there is no Door Lock command class in the code.</p></div>
         <div class="faq-item"><h3>Which cameras work?</h3><p>Sercomm and VistaCam models that speak the API the hub uses, including the VistaCam 700. The tested list is in the README.</p></div>
         <div class="faq-item"><h3>What happens if the board dies?</h3><p>The hub backs up its controller and settings to one small file. Restore it onto a spare ESP32-S3 and the house is back, devices included.</p></div>
       </div>
