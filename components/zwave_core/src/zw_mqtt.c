@@ -436,6 +436,8 @@ typedef struct {
     const char *key, *component, *name, *field, *unit, *dev_class, *category, *icon;
 } gw_entity_t;
 
+const char *const ZW_MQTT_NOTIFY_TYPES[] = {"notification", "low_battery", "battery_ok", "not_responding", "responding", NULL};
+
 static const gw_entity_t GW[ZW_MQTT_GATEWAY_ENTITIES] = {
     {"uptime", "sensor", "Uptime", "uptime_s", "s", "duration", "diagnostic", NULL},
     {"heap", "sensor", "Free memory", "heap_kb", "KB", NULL, "diagnostic", "mdi:memory"},
@@ -447,6 +449,7 @@ static const gw_entity_t GW[ZW_MQTT_GATEWAY_ENTITIES] = {
     {"stop", "button", "Stop add/remove", NULL, NULL, NULL, NULL, "mdi:stop-circle"},
     {"heal", "button", "Heal network", NULL, NULL, NULL, "config", "mdi:wrench"},
     {"backup", "button", "Back up controller", NULL, NULL, NULL, "config", "mdi:content-save"},
+    {"notify", "event", "Notification", NULL, NULL, NULL, NULL, "mdi:bell"}, /* <prefix>/notify */
 };
 
 void zw_mqtt_gateway_state_topic(const char *prefix, char *buf, size_t len)
@@ -468,7 +471,13 @@ cJSON *zw_mqtt_gateway_discovery(const zw_ctrl_t *c, const char *prefix, const c
     cJSON_AddStringToObject(o, "unique_id", buf);
     snprintf(buf, sizeof(buf), "%s/status", prefix);
     cJSON_AddStringToObject(o, "availability_topic", buf);
-    if (g->field) {
+    if (!strcmp(g->component, "event")) {
+        /* the hub's notifications: {"event_type","title","message","time", "device"?} */
+        snprintf(buf, sizeof(buf), "%s/notify", prefix);
+        cJSON_AddStringToObject(o, "state_topic", buf);
+        cJSON *types = cJSON_AddArrayToObject(o, "event_types");
+        for (int k = 0; ZW_MQTT_NOTIFY_TYPES[k]; k++) cJSON_AddItemToArray(types, cJSON_CreateString(ZW_MQTT_NOTIFY_TYPES[k]));
+    } else if (g->field) {
         zw_mqtt_gateway_state_topic(prefix, buf, sizeof(buf));
         cJSON_AddStringToObject(o, "state_topic", buf);
         snprintf(buf, sizeof(buf), "{{ value_json.%s }}", g->field);

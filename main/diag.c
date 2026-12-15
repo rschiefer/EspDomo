@@ -1,5 +1,6 @@
 #include "diag.h"
 #include "rfprobe.h"
+#include "usbinfo.h"
 #include "rf433.h"
 
 #include <stdarg.h>
@@ -413,6 +414,7 @@ int diag_api(const char *method, const char *path, const char *query, char **out
         if (rf433_running()) return reply(out, 409, cJSON_CreateString("the 433 MHz listener has the radio"));
         return reply(out, 200, rfprobe_run());
     }
+    if (get && !strcmp(path, "/api/diag/usb")) return reply(out, 200, usbinfo_json());
     if (get && !strcmp(path, "/api/diag/rf433")) return reply(out, 200, rf433_json(query && strstr(query, "raw")));
 #if CONFIG_HEAP_TRACING_STANDALONE
     /* which code allocates internal RAM (a debugging build only): ?start, then ?stop */

@@ -13,6 +13,8 @@
 #include "hub_scene.h"
 #include "hub_alarm.h"
 #include "hub_auto.h"
+#include "rf433.h"
+#include "web.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -46,10 +48,16 @@ typedef struct {
 static void export_fn(zw_ctrl_t *c, void *arg)
 {
     export_t *e = arg;
-    cJSON *doc = zw_fullbackup_export(c, e->nvm, e->nvm_len);
-    if (!doc) {
+    cJSON *doc = e->nvm ? zw_fullbackup_export(c, e->nvm, e->nvm_len) : NULL;
+    if (e->nvm && !doc) {
         e->err = "controller not ready";
         return;
+    }
+    if (!doc) { /* no stick: the hub's own settings only */
+        doc = cJSON_CreateObject();
+        cJSON_AddStringToObject(doc, "format", ZW_FULLBACKUP_FORMAT);
+        cJSON_AddNumberToObject(doc, "version", ZW_FULLBACKUP_VERSION);
+        cJSON_AddTrueToObject(doc, "settings_only");
     }
     cJSON_AddStringToObject(doc, "firmware", esp_app_get_description()->version);
     cJSON *p = cJSON_AddObjectToObject(doc, "platform");
@@ -82,6 +90,17 @@ static void export_fn(zw_ctrl_t *c, void *arg)
     char *al = hub_alarm_export(zw_driver_alarm());
     if (al) cJSON_AddItemToObject(p, "alarm", cJSON_Parse(al));
     cJSON_free(al);
+    char *rf = rf433_backup_text();
+    if (rf) cJSON_AddStringToObject(p, "rf433", rf);
+    free(rf);
+    static const char *const blobs[] = {"watch", "energy"}, *const keys2[] = {"alerts", "energy"};
+    for (int i = 0; i < 2; i++) {
+        char *js = storage_load_blob(blobs[i]);
+        cJSON *x = js ? cJSON_Parse(js) : NULL;
+        free(js);
+        if (x) cJSON_AddItemToObject(p, keys2[i], x);
+    }
+    if (storage_get_str("web", "password", buf, sizeof(buf)) == ESP_OK && buf[0]) cJSON_AddStringToObject(p, "web_password", buf);
     e->out = cJSON_PrintUnformatted(doc);
     cJSON_Delete(doc);
     if (!e->out) e->err = "out of memory";
@@ -99,30 +118,33 @@ static void home_fn(zw_ctrl_t *c, void *arg)
     h->current = backup_is_current(c);
 }
 
-char *fullbackup_build(const char **err, char *filename, size_t fn_len)
+char *fullbackup_build(const char **err, const char **need, bool *settings_only, char *filename, size_t fn_len)
 {
+    *need = NULL;
     home_t hm = {0};
     zw_driver_call(home_fn, &hm, 2000);
     uint32_t home = hm.home;
-    if (!home) {
-        *err = "controller not ready";
-        return NULL;
-    }
-    if (!hm.current) {
-        *err = "devices were added or removed since the last controller backup: press Back up controller, "
-               "then download again";
-        return NULL;
-    }
-    char name[40];
-    if (!backup_newest_name(home, name, sizeof(name))) {
-        *err = "no controller backup saved for this network yet: press Back up controller first";
-        return NULL;
-    }
+    *settings_only = !home;
+    uint8_t *nvm = NULL;
     size_t len = 0;
-    uint8_t *nvm = backup_read(name, &len);
-    if (!nvm) {
-        *err = "could not read the saved controller backup";
-        return NULL;
+    char name[40] = "";
+    if (home) {
+        if (!hm.current) {
+            *need = "controller_backup";
+            *err = "devices were added or removed since the last controller backup: press Back up controller, "
+                   "then download again";
+            return NULL;
+        }
+        if (!backup_newest_name(home, name, sizeof(name))) {
+            *need = "controller_backup";
+            *err = "no controller backup saved for this network yet: press Back up controller first";
+            return NULL;
+        }
+        nvm = backup_read(name, &len);
+        if (!nvm) {
+            *err = "could not read the saved controller backup";
+            return NULL;
+        }
     }
     export_t e = {.nvm = nvm, .nvm_len = len};
     if (zw_driver_call(export_fn, &e, 5000) != ESP_OK && !e.err) e.err = "controller busy";
@@ -131,8 +153,9 @@ char *fullbackup_build(const char **err, char *filename, size_t fn_len)
         *err = e.err ? e.err : "failed";
         return NULL;
     }
-    snprintf(filename, fn_len, "espdomo-%08lx-full.json", (unsigned long)home);
-    ESP_LOGI(TAG, "full backup built from %s (%u bytes)", name, (unsigned)strlen(e.out));
+    if (home) snprintf(filename, fn_len, "espdomo-%08lx-full.json", (unsigned long)home);
+    else snprintf(filename, fn_len, "espdomo-settings.json");
+    ESP_LOGI(TAG, "full backup built from %s (%u bytes)", home ? name : "settings only", (unsigned)strlen(e.out));
     return e.out;
 }
 
@@ -166,6 +189,22 @@ static void restore_fn(zw_ctrl_t *c, void *arg)
     r->doc = NULL;
     ESP_LOGW(TAG, "restoring a full backup of home %08lx (%u byte controller image)", (unsigned long)home,
              (unsigned)len);
+}
+
+/* the stick already has the file's network: take the device records from the file without
+ * writing the stick (a restart of the controller loads them through load_nodes) */
+static void reload_fn(zw_ctrl_t *c, void *arg)
+{
+    restore_t *r = arg;
+    if (zw_ctrl_reload(c) != ZW_OK) {
+        r->err = "controller busy (adding or removing a device, or a backup running): try again in a minute";
+        return;
+    }
+    cJSON_Delete(s_pending);
+    s_pending = r->doc;
+    s_pending_until = esp_timer_get_time() / 1000 + PENDING_MS;
+    r->doc = NULL;
+    ESP_LOGW(TAG, "restoring a full backup of the stick's own network: records reloaded, stick untouched");
 }
 
 /* time zone and hub settings: in the driver task (clock_set_tz reads local time there; the
@@ -269,41 +308,81 @@ static void apply_mqtt(const cJSON *p)
     }
 }
 
-int fullbackup_restore(char *json, char *msg, size_t msg_len)
+static bool doc_ok(const cJSON *doc)
 {
+    const cJSON *f = cJSON_GetObjectItemCaseSensitive(doc, "format"), *v = cJSON_GetObjectItemCaseSensitive(doc, "version");
+    return cJSON_IsString(f) && (!strcmp(f->valuestring, ZW_FULLBACKUP_FORMAT) || !strcmp(f->valuestring, "espzwave-backup")) &&
+           cJSON_IsNumber(v) && v->valuedouble == ZW_FULLBACKUP_VERSION;
+}
+
+/* the hub's own settings from the file (HTTP task) */
+static void apply_platform(cJSON *platform)
+{
+    zw_driver_call(platform_fn, platform, 5000);
+    apply_mqtt(platform);
+    const cJSON *place = cJSON_GetObjectItemCaseSensitive(platform, "place"), *unit = cJSON_GetObjectItemCaseSensitive(platform, "unit");
+    if ((cJSON_IsString(place) || cJSON_IsString(unit)) &&
+        weather_set(cJSON_GetStringValue(place), cJSON_GetStringValue(unit)) != NULL) ESP_LOGW(TAG, "weather settings not restored");
+    const cJSON *cams = cJSON_GetObjectItemCaseSensitive(platform, "cameras");
+    if (cJSON_IsArray(cams) && !cam_restore_json(cams)) ESP_LOGW(TAG, "cameras not restored");
+    const cJSON *plugs = cJSON_GetObjectItemCaseSensitive(platform, "kasa");
+    if (cJSON_IsArray(plugs) && !kasa_restore_json(plugs)) ESP_LOGW(TAG, "plugs not restored");
+    const cJSON *tuya = cJSON_GetObjectItemCaseSensitive(platform, "tuya");
+    if (cJSON_IsArray(tuya) && !tuya_restore_json(tuya)) ESP_LOGW(TAG, "Tuya devices not restored");
+    const cJSON *relays = cJSON_GetObjectItemCaseSensitive(platform, "plugs");
+    if (cJSON_IsArray(relays) && !netplug_restore_json(relays)) ESP_LOGW(TAG, "Tasmota / Shelly devices not restored");
+    const cJSON *tracked = cJSON_GetObjectItemCaseSensitive(platform, "presence");
+    if (cJSON_IsArray(tracked) && !presence_restore_json(tracked)) ESP_LOGW(TAG, "tracked devices not restored");
+    const cJSON *nc = cJSON_GetObjectItemCaseSensitive(platform, "notify");
+    if (cJSON_IsObject(nc) && !notify_restore_json(nc)) ESP_LOGW(TAG, "notification settings not restored");
+    const cJSON *rf = cJSON_GetObjectItemCaseSensitive(platform, "rf433");
+    if (cJSON_IsString(rf) && !rf433_restore_text(rf->valuestring)) ESP_LOGW(TAG, "433 MHz sensors not restored");
+    const cJSON *al = cJSON_GetObjectItemCaseSensitive(platform, "alerts"), *en = cJSON_GetObjectItemCaseSensitive(platform, "energy");
+    if ((al || en) && !zw_driver_restore_extras(al, en)) ESP_LOGW(TAG, "alert / energy settings not restored");
+    const cJSON *pw = cJSON_GetObjectItemCaseSensitive(platform, "web_password");
+    if (cJSON_IsString(pw) && web_set_password(pw->valuestring) != ESP_OK) ESP_LOGW(TAG, "web password not restored");
+}
+
+int fullbackup_restore(char *json, bool replace_stick, char *msg, size_t msg_len, const char **need, fullbackup_zw_t *zw)
+{
+    *need = NULL;
+    *zw = FULLBACKUP_ZW_SKIPPED;
     restore_t r = {.doc = cJSON_Parse(json)};
     if (!r.doc) {
         snprintf(msg, msg_len, "not a backup file (invalid JSON)");
         return 400;
     }
+    if (!doc_ok(r.doc)) {
+        cJSON_Delete(r.doc);
+        snprintf(msg, msg_len, "not an EspDomo backup file (or from a newer version)");
+        return 400;
+    }
+    uint32_t fhome = 0;
+    bool has_stick = false;
+    bool named = zw_fullbackup_home(r.doc, &fhome, &has_stick);
+    home_t hm = {0};
+    zw_driver_call(home_fn, &hm, 2000);
+    if (named && has_stick && hm.home && hm.home != fhome && !replace_stick) {
+        cJSON_Delete(r.doc);
+        *need = "replace_stick";
+        snprintf(msg, msg_len, "this file is for Z-Wave network %08lx, but the stick has network %08lx",
+                 (unsigned long)fhome, (unsigned long)hm.home);
+        return 409;
+    }
     cJSON *platform = cJSON_DetachItemFromObjectCaseSensitive(r.doc, "platform");
-    if (zw_driver_call(restore_fn, &r, 5000) != ESP_OK && !r.err) r.err = "controller busy";
+    if (named && has_stick && hm.home) {
+        bool same = hm.home == fhome;
+        if (zw_driver_call(same ? reload_fn : restore_fn, &r, 5000) != ESP_OK && !r.err) r.err = "controller busy";
+        if (!r.err) *zw = same ? FULLBACKUP_ZW_RELOADED : FULLBACKUP_ZW_REPLACED;
+    }
     cJSON_Delete(r.doc); /* NULL if handed over */
     if (r.err) {
         cJSON_Delete(platform);
         snprintf(msg, msg_len, "%s", r.err);
         return strstr(r.err, "busy") || strstr(r.err, "not ready") ? 409 : 400;
     }
-    if (platform) {
-        zw_driver_call(platform_fn, platform, 5000);
-        apply_mqtt(platform);
-        const cJSON *place = cJSON_GetObjectItemCaseSensitive(platform, "place"), *unit = cJSON_GetObjectItemCaseSensitive(platform, "unit");
-        if ((cJSON_IsString(place) || cJSON_IsString(unit)) &&
-            weather_set(cJSON_GetStringValue(place), cJSON_GetStringValue(unit)) != NULL) ESP_LOGW(TAG, "weather settings not restored");
-        const cJSON *cams = cJSON_GetObjectItemCaseSensitive(platform, "cameras");
-        if (cJSON_IsArray(cams) && !cam_restore_json(cams)) ESP_LOGW(TAG, "cameras not restored");
-        const cJSON *plugs = cJSON_GetObjectItemCaseSensitive(platform, "kasa");
-        if (cJSON_IsArray(plugs) && !kasa_restore_json(plugs)) ESP_LOGW(TAG, "plugs not restored");
-        const cJSON *tuya = cJSON_GetObjectItemCaseSensitive(platform, "tuya");
-        if (cJSON_IsArray(tuya) && !tuya_restore_json(tuya)) ESP_LOGW(TAG, "Tuya devices not restored");
-        const cJSON *relays = cJSON_GetObjectItemCaseSensitive(platform, "plugs");
-        if (cJSON_IsArray(relays) && !netplug_restore_json(relays)) ESP_LOGW(TAG, "Tasmota / Shelly devices not restored");
-        const cJSON *tracked = cJSON_GetObjectItemCaseSensitive(platform, "presence");
-        if (cJSON_IsArray(tracked) && !presence_restore_json(tracked)) ESP_LOGW(TAG, "tracked devices not restored");
-        const cJSON *nc = cJSON_GetObjectItemCaseSensitive(platform, "notify");
-        if (cJSON_IsObject(nc) && !notify_restore_json(nc)) ESP_LOGW(TAG, "notification settings not restored");
-        cJSON_Delete(platform);
-    }
+    if (platform) apply_platform(platform);
+    cJSON_Delete(platform);
     snprintf(msg, msg_len, "ok");
     return 200;
 }

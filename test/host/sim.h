@@ -79,6 +79,9 @@ typedef struct sim_node {
     int config_sets;           /* Configuration Sets received */
     int config_sets_at_sw;     /* config_sets when the last Switch Set came */
     bool supervision_used;
+    int sup_gets;              /* supervised commands from the controller */
+    int sup_drop;              /* lose this many of them (no answer, not carried out) */
+    bool sup_no_support;       /* answers No Support and ignores what's inside */
     int rx_count;
     int nmi_count;
     uint8_t last_cmd[64];

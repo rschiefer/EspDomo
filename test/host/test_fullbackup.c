@@ -314,3 +314,48 @@ TEST(fullbackup_from_v4_layout)
     h->pending_full = NULL;
     h_deinit(h);
 }
+
+/* the same stick on another board (or the same board after a wipe): the records come back from
+ * the file without writing the stick */
+TEST(fullbackup_same_network_reload)
+{
+    h_init(&H);
+    harness_t *h = &H;
+    sim_add_switch(&h->sim, 2);
+    CHECK(h_start_ready(h));
+    h_run(h, 15000);
+    zw_ctrl_set_name(&h->ctrl, 2, "Lamp", "Den");
+    cJSON *doc = take_backup(h);
+    CHECK(doc != NULL);
+    uint32_t home = 0;
+    bool stick = false;
+    CHECK(zw_fullbackup_home(doc, &home, &stick));
+    CHECK(stick);
+    CHECK_EQ(home, h->ctrl.info.home_id);
+    wipe_flash(h);
+    int writes = h->sim.nvm_writes;
+    h->pending_full = doc;
+    h->full_loaded = -2;
+    CHECK_EQ(zw_ctrl_reload(&h->ctrl), ZW_OK);
+    CHECK_EQ(h->ctrl.node_count, 0);
+    h_run(h, 15000);
+    CHECK_EQ(h->ctrl.state, ZW_CTRL_READY);
+    CHECK_EQ(h->full_loaded, 1);
+    CHECK_EQ(h->sim.nvm_writes, writes); /* the stick's memory untouched */
+    zw_node_t *a = zw_ctrl_node(&h->ctrl, 2);
+    CHECK(a && !strcmp(a->info.name, "Lamp") && a->info.state == ZW_NODE_READY);
+    CHECK_EQ(h->n_store, 1); /* saved to flash */
+    /* busy: refused */
+    CHECK_EQ(zw_ctrl_start_inclusion(&h->ctrl), ZW_OK);
+    h_run(h, 200);
+    CHECK_EQ(zw_ctrl_reload(&h->ctrl), ZW_ERR_INVALID);
+    zw_ctrl_stop_inclusion(&h->ctrl);
+    h_run(h, 2000);
+    /* a settings-only file names no network */
+    cJSON *bare = cJSON_Parse("{\"format\":\"espdomo-backup\",\"version\":1,\"platform\":{}}");
+    CHECK(!zw_fullbackup_home(bare, &home, &stick) && !stick);
+    cJSON_Delete(bare);
+    h->pending_full = NULL;
+    cJSON_Delete(doc);
+    h_deinit(h);
+}

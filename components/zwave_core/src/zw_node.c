@@ -135,6 +135,55 @@ void node_set_awake(zw_ctrl_t *c, zw_node_t *n, bool awake)
 
 /* ------------------------------------------------------------------------- */
 
+/* first in line: the commands behind it wait */
+static void push_front(zw_node_t *n, const zw_cmd_t *cmd)
+{
+    if (n->q_count >= ZW_NODE_QUEUE_LEN) return;
+    n->q_head = (uint8_t)((n->q_head + ZW_NODE_QUEUE_LEN - 1) % ZW_NODE_QUEUE_LEN);
+    n->queue[n->q_head] = *cmd;
+    n->q_count++;
+}
+
+#define SUP_SUCCESS 0xFF
+#define SUP_WORKING 0x01
+#define SUP_FAIL 0x02
+#define SUP_NO_SUPPORT 0x00
+#define SUP_NONE 0xFE
+
+/* A supervised Set finished: done, refused, not understood, or unanswered */
+static void supervised_done(zw_ctrl_t *c, zw_node_t *n, zw_cmd_t *cmd, zw_cmd_result_t res)
+{
+    uint8_t status = n->sup_status;
+    n->sup_status = SUP_NONE;
+    if (res == ZW_CMD_OK) {
+        if (status == SUP_NO_SUPPORT) {
+            /* it won't run commands sent this way: this one and the rest go plainly */
+            n->sup_off = true;
+            ctrl_log(c, n->info.id, "node %u: it doesn't confirm commands, sending them plainly", n->info.id);
+            zw_cmd_t plain = *cmd;
+            plain.len = cmd->data[3] <= cmd->len - 4 ? cmd->data[3] : (uint8_t)(cmd->len - 4);
+            memmove(plain.data, cmd->data + 4, plain.len);
+            plain.expect_cc = plain.expect_cmd = 0;
+            plain.timeout_ms = 0;
+            push_front(n, &plain);
+        } else if (status == SUP_FAIL) {
+            ctrl_log(c, n->info.id, "node %u: it couldn't carry out the command", n->info.id);
+        }
+        return;
+    }
+    if (cmd->tries == 0) {
+        /* lost on the way (or its answer was): once more, as a new session */
+        ctrl_log(c, n->info.id, "node %u: command not confirmed, sending it again", n->info.id);
+        zw_cmd_t again = *cmd;
+        again.tries = 1;
+        n->sup_tx = (uint8_t)((n->sup_tx + 1) & 0x3F);
+        again.data[2] = n->sup_tx;
+        push_front(n, &again);
+    } else {
+        ctrl_log(c, n->info.id, "node %u: command still not confirmed", n->info.id);
+    }
+}
+
 static void complete_head(zw_ctrl_t *c, zw_node_t *n, zw_cmd_result_t res)
 {
     if (n->q_count == 0) return;
@@ -143,6 +192,9 @@ static void complete_head(zw_ctrl_t *c, zw_node_t *n, zw_cmd_result_t res)
     n->q_count--;
     n->in_flight = false;
     n->waiting_report = false;
+    if (cmd.kind == ZW_CMD_KIND_SEND && cmd.expect_cc == CC_SUPERVISION && cmd.len >= 4 &&
+        cmd.data[0] == CC_SUPERVISION && cmd.data[1] == SUPERVISION_GET && res != ZW_CMD_ABORTED)
+        supervised_done(c, n, &cmd, res);
     if (cmd.done) cmd.done(c, n, res, cmd.arg);
 }
 
@@ -600,6 +652,36 @@ zw_status_t node_send_ex(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *
     cmd.done = done;
     cmd.arg = arg;
     cmd.sec = sec;
+    return node_enqueue(c, n, &cmd);
+}
+
+zw_status_t node_send_supervised(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *data, uint8_t len)
+{
+    /* Supervision goes outside Multi Channel: S2 ( Supervision ( Multi Channel ( Set ) ) ) */
+    uint8_t mc = ep ? 4 : 0;
+    if (!len || 4u + mc + len > ZW_MAX_CMD_LEN) return node_send(c, n, ep, data, len, 0, 0, NULL, NULL);
+    zw_cmd_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.kind = ZW_CMD_KIND_SEND;
+    cmd.endpoint = 0;
+    n->sup_tx = (uint8_t)((n->sup_tx + 1) & 0x3F);
+    uint8_t k = 0;
+    cmd.data[k++] = CC_SUPERVISION;
+    cmd.data[k++] = SUPERVISION_GET;
+    cmd.data[k++] = n->sup_tx; /* no status updates: one answer */
+    cmd.data[k++] = (uint8_t)(mc + len);
+    if (ep) {
+        cmd.data[k++] = CC_MULTI_CHANNEL;
+        cmd.data[k++] = MC_CMD_ENCAP;
+        cmd.data[k++] = 0x00;
+        cmd.data[k++] = ep;
+    }
+    memcpy(&cmd.data[k], data, len);
+    cmd.len = (uint8_t)(k + len);
+    cmd.expect_cc = CC_SUPERVISION;
+    cmd.expect_cmd = SUPERVISION_REPORT;
+    cmd.timeout_ms = ZW_SUPERVISION_TIMEOUT_MS;
+    cmd.sec = ZW_CMD_SEC_AUTO;
     return node_enqueue(c, n, &cmd);
 }
 

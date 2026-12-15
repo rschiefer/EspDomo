@@ -11,6 +11,7 @@
 #include "hub_history.h"
 #include "history.h"
 #include "hub_stats.h"
+#include "hub_watch.h"
 #include "stats.h"
 #include "notify.h"
 #include "hub_notify.h"
@@ -39,6 +40,7 @@
 #include "storage.h"
 #include "usb/cdc_acm_host.h"
 #include "usb/usb_host.h"
+#include "usbinfo.h"
 #include "soc/usb_dwc_struct.h"
 
 static const char *TAG = "zw";
@@ -75,6 +77,7 @@ static EXT_RAM_BSS_ATTR zw_event_log_t s_events;
 static EXT_RAM_BSS_ATTR zw_hub_feed_t s_hub; /* GET /api/hub/changes */
 static hub_registry_t s_reg;                   /* hub settings: names, areas, hidden */
 static EXT_RAM_BSS_ATTR hub_auto_t s_auto;     /* entity automations */
+static EXT_RAM_BSS_ATTR hub_watch_t s_watch;   /* low battery / not responding alerts */
 static EXT_RAM_BSS_ATTR hub_group_t s_group;   /* device groups */
 static EXT_RAM_BSS_ATTR hub_helper_t s_helper; /* helpers: toggles, selects, timers */
 static EXT_RAM_BSS_ATTR hub_scene_t s_scene;   /* scenes */
@@ -192,6 +195,41 @@ static void handle_msg(const msg_t *m)
 static void stats_refresh(void);
 static int32_t utc_offset(time_t now);
 
+/* ---- built-in alerts (hub_watch.h): low batteries, devices not responding ---- */
+
+static void watch_alert(void *ctx, hub_watch_kind_t kind, const char *id, const char *title, const char *msg)
+{
+    static const char *const types[] = {"low_battery", "battery_ok", "not_responding", "responding"};
+    notify_send_event(title, msg, types[kind], id);
+}
+
+/* once a minute, after the first few (devices are still being heard from after a restart) */
+static void watch_tick(void)
+{
+    int64_t up = esp_timer_get_time() / 1000000;
+    static int64_t last;
+    if (up < 180 || up - last < 60) return;
+    last = up;
+    char *js = NULL;
+    if (zw_api_handle(&s_ctrl, &s_api, "GET", "/api/hub/devices", NULL, &js) == 200 && js) {
+        cJSON *o = cJSON_Parse(js);
+        free(js);
+        js = NULL;
+        if (o) hub_watch_scan(&s_watch, cJSON_GetObjectItemCaseSensitive(o, "devices"), up);
+        cJSON_Delete(o);
+    }
+    free(js);
+}
+
+static void watch_save(void)
+{
+    if (!s_watch.dirty) return;
+    s_watch.dirty = false;
+    char *js = hub_watch_export(&s_watch);
+    if (js) storage_save_blob("watch", js);
+    free(js);
+}
+
 /* Local wall clock for time-of-day automations, once SNTP has set the time. */
 static void feed_clock(void)
 {
@@ -202,6 +240,8 @@ static void feed_clock(void)
     last = now;
     hub_helper_tick(&s_helper, (int64_t)now);
     hub_alarm_tick(&s_alarm, (uint32_t)(esp_timer_get_time() / 1000000)); /* not now_ms: that wraps in 49 days */
+    watch_tick();
+    watch_save();
     if (now_ms() - saved_at > 60000) { /* history to flash once a minute */
         saved_at = now_ms();
         history_flush(&s_hist);
@@ -253,6 +293,40 @@ static void feed_clock(void)
         hub_auto_set_sun(&s_auto, rise, set);
     }
     hub_auto_tick(&s_auto, now_ms(), (int64_t)now, day, tm.tm_hour * 60 + tm.tm_min);
+}
+
+/* ---- the one-file backup's alert and energy settings ---- */
+
+typedef struct {
+    const cJSON *alerts, *energy;
+    bool ok;
+} extras_t;
+
+static void restore_extras_fn(zw_ctrl_t *c, void *arg)
+{
+    extras_t *x = arg;
+    x->ok = true;
+    if (cJSON_IsObject(x->alerts)) {
+        char *js = cJSON_PrintUnformatted(x->alerts);
+        hub_watch_t *w = &s_watch;
+        if (js && hub_watch_load(w, js)) w->dirty = true; /* saved within a second */
+        else x->ok = false;
+        cJSON_free(js);
+    }
+    if (cJSON_IsObject(x->energy)) {
+        cJSON_Delete(s_energy);
+        s_energy = cJSON_Duplicate(x->energy, true);
+        char *js = cJSON_PrintUnformatted(s_energy);
+        if (js) storage_save_blob("energy", js);
+        cJSON_free(js);
+        stats_refresh();
+    }
+}
+
+bool zw_driver_restore_extras(const cJSON *alerts, const cJSON *energy)
+{
+    extras_t x = {.alerts = alerts, .energy = energy};
+    return zw_driver_call(restore_extras_fn, &x, 5000) == ESP_OK && x.ok;
 }
 
 /* ---- notifications: an entity's name and state in words ---- */
@@ -739,6 +813,9 @@ static void usb_task(void *arg)
     ESP_ERROR_CHECK(usb_host_install(&host_config));
     xTaskCreate(usb_lib_task, "usb_lib", 4096, NULL, 10, NULL);
     ESP_ERROR_CHECK(cdc_acm_host_install(NULL));
+    /* no notification endpoints: with the C6 radio on the same USB hub, the S3's 8 USB host
+     * channels are just enough for the hub, the stick and the C6 (see the driver's patch) */
+    cdc_acm_host_set_skip_notif(true);
 
     const cdc_acm_host_device_config_t cfg = {
         .connection_timeout_ms = 3000,
@@ -759,8 +836,15 @@ static void usb_task(void *arg)
         ulTaskNotifyValueClear(NULL, UINT32_MAX);
         esp_err_t err = cdc_acm_host_open(ZST39_VID, ZST39_PID, 0, &cfg, &dev);
         if (err != ESP_OK) {
-            /* other 700/800-series sticks: any CDC-ACM device */
-            err = cdc_acm_host_open(CDC_HOST_ANY_VID, CDC_HOST_ANY_PID, 0, &cfg, &dev);
+            /* other 700/800-series sticks: a CDC-ACM device that isn't an ESP32 board (the C6 radio
+             * on the same USB hub must never be sent Z-Wave frames) */
+            usbinfo_dev_t ud[8];
+            int un = usbinfo_list(ud, 8);
+            for (int i = 0; i < un && err != ESP_OK; i++) {
+                if (ud[i].cls == 0x09 || usbinfo_is_espressif_board(ud[i].vid, ud[i].pid)) continue;
+                err = cdc_acm_host_open(ud[i].vid, ud[i].pid, 0, &cfg, &dev);
+                if (err == ESP_OK) ESP_LOGW(TAG, "no ZST39: trying USB device %04x:%04x as the Z-Wave stick", ud[i].vid, ud[i].pid);
+            }
         }
         if (err != ESP_OK) {
             if (!announced) {
@@ -928,6 +1012,12 @@ esp_err_t zw_driver_start(const zw_driver_app_hooks_t *app)
     stats_load(&s_stats);
     s_api.stats = &s_stats;
     s_api.energy_request = energy_request;
+    hub_watch_init(&s_watch);
+    s_watch.alert = watch_alert;
+    saved = storage_load_blob("watch");
+    if (saved && !hub_watch_load(&s_watch, saved)) ESP_LOGW(TAG, "alert settings unreadable, using the defaults");
+    free(saved);
+    s_api.watch = &s_watch;
     saved = storage_load_blob("energy");
     s_energy = saved ? cJSON_Parse(saved) : NULL;
     free(saved);

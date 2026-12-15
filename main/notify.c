@@ -169,7 +169,9 @@ esp_err_t notify_init(void)
     return ESP_OK;
 }
 
-void notify_send(const char *title, const char *message)
+void notify_send(const char *title, const char *message) { notify_send_event(title, message, "notification", NULL); }
+
+void notify_send_event(const char *title, const char *message, const char *event_type, const char *device)
 {
     if (!s_lock || !message || !*message) return;
     lock();
@@ -185,9 +187,11 @@ void notify_send(const char *title, const char *message)
     ESP_LOGI(TAG, "%s: %s", copy.title, copy.message);
     /* MQTT, if it is set up and connected */
     cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "event_type", event_type ? event_type : "notification");
     cJSON_AddStringToObject(o, "title", copy.title);
     cJSON_AddStringToObject(o, "message", copy.message);
     cJSON_AddNumberToObject(o, "time", (double)copy.t);
+    if (device) cJSON_AddStringToObject(o, "device", device);
     char *j = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
     if (j) mqtt_publish_notification(j);

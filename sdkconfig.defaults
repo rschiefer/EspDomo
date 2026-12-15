@@ -122,3 +122,7 @@ CONFIG_LWIP_TCP_RECVMBOX_SIZE=16
 # Software AES: the hardware driver needs an internal-RAM DMA bounce buffer for every TLS record
 # (mbedTLS buffers are in PSRAM), and failed when internal RAM was fragmented (Tailscale DERP)
 # CONFIG_MBEDTLS_HARDWARE_AES is not set
+
+# The ESP32-C6 radio is programmed by the hub over USB, with its own port (main/c6.c)
+CONFIG_SERIAL_FLASHER_PORT_UART=n
+CONFIG_SERIAL_FLASHER_PORT_USB_CDC_ACM=n

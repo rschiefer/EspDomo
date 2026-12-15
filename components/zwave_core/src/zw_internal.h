@@ -9,6 +9,7 @@
 #include "zw_defs.h"
 
 #define ZW_REPORT_TIMEOUT_MS        8000
+#define ZW_SUPERVISION_TIMEOUT_MS   4000 /* a Set's confirmation (Supervision Report) */
 #define ZW_INCLUSION_TIMEOUT_MS     60000
 #define ZW_ADDING_TIMEOUT_MS        60000
 #define ZW_INCL_STOPPING_MS         10000 /* Stop pressed while adding: wait this long for the add to finish */
@@ -100,6 +101,9 @@ zw_status_t node_send_ex(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *
 /* a nonce report came from n: send what waited for it, or again what it couldn't decrypt */
 void node_s2_nonce(zw_ctrl_t *c, zw_node_t *n);
 zw_status_t node_send_direct_sec(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *data, uint8_t len, uint8_t sec);
+/* a Set the device confirms (Supervision): the queue waits for it, sends it again once if no
+ * answer comes, plainly if the device says it doesn't take them */
+zw_status_t node_send_supervised(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *data, uint8_t len);
 zw_status_t node_barrier(zw_ctrl_t *c, zw_node_t *n, zw_cmd_done_fn done, void *arg);
 void node_kick(zw_ctrl_t *c, zw_node_t *n);
 void node_poll(zw_ctrl_t *c, zw_node_t *n);

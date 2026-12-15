@@ -570,6 +570,98 @@ TEST(ctrl_set_binary_switch)
     h_deinit(h);
 }
 
+/* quick on/off/on: each Set is confirmed before the next frame goes, the last one wins */
+TEST(ctrl_supervised_quick_toggle)
+{
+    harness_t *h = setup();
+    sim_node_t *s = sim_add_switch(&h->sim, 2);
+    CHECK(h_start_ready(h));
+    h_run(h, 5000);
+    zw_node_t *n = zw_ctrl_node(&h->ctrl, 2);
+    CHECK_EQ(zw_ctrl_set_value(&h->ctrl, 2, 0, CC_SWITCH_BINARY, 0, 1, 0), ZW_OK);
+    CHECK_EQ(zw_ctrl_set_value(&h->ctrl, 2, 0, CC_SWITCH_BINARY, 0, 0, 0), ZW_OK);
+    CHECK_EQ(zw_ctrl_set_value(&h->ctrl, 2, 0, CC_SWITCH_BINARY, 0, 1, 0), ZW_OK);
+    CHECK_EQ(zw_ctrl_set_value(&h->ctrl, 2, 0, CC_SWITCH_BINARY, 0, 0, 0), ZW_OK);
+    h_run(h, 3000);
+    CHECK_EQ(s->sup_gets, 4);
+    CHECK_EQ(s->sw, 0x00);
+    const zw_value_t *v = zw_node_value(n, 0, CC_SWITCH_BINARY, 0, 0);
+    CHECK(v && v->value == 0);
+    CHECK_EQ(n->q_count, 0);
+    CHECK(!h_has_text(h, "not confirmed"));
+    h_deinit(h);
+}
+
+/* the Set is lost: no confirmation, so it goes once more before the Get reads the result */
+TEST(ctrl_supervised_set_lost_is_sent_again)
+{
+    harness_t *h = setup();
+    sim_node_t *s = sim_add_switch(&h->sim, 2);
+    CHECK(h_start_ready(h));
+    h_run(h, 5000);
+    zw_node_t *n = zw_ctrl_node(&h->ctrl, 2);
+    s->sup_drop = 1;
+    CHECK_EQ(zw_ctrl_set_value(&h->ctrl, 2, 0, CC_SWITCH_BINARY, 0, 1, 0), ZW_OK);
+    h_run(h, 10000);
+    CHECK_EQ(s->sup_gets, 2);
+    CHECK_EQ(s->sw, 0xFF);
+    CHECK(h_has_text(h, "command not confirmed, sending it again"));
+    const zw_value_t *v = zw_node_value(n, 0, CC_SWITCH_BINARY, 0, 0);
+    CHECK(v && v->value == 1);
+    /* lost twice: given up, and the Get still says what it is */
+    s->sup_drop = 2;
+    CHECK_EQ(zw_ctrl_set_value(&h->ctrl, 2, 0, CC_SWITCH_BINARY, 0, 0, 0), ZW_OK);
+    h_run(h, 15000);
+    CHECK_EQ(s->sup_gets, 4);
+    CHECK_EQ(s->sw, 0xFF);
+    CHECK(h_has_text(h, "command still not confirmed"));
+    CHECK(v && v->value == 1);
+    CHECK_EQ(n->q_count, 0);
+    h_deinit(h);
+}
+
+/* it lists Supervision but won't run commands inside it: that one and later ones go plainly */
+TEST(ctrl_supervised_no_support_falls_back)
+{
+    harness_t *h = setup();
+    sim_node_t *s = sim_add_switch(&h->sim, 2);
+    CHECK(h_start_ready(h));
+    h_run(h, 5000);
+    zw_node_t *n = zw_ctrl_node(&h->ctrl, 2);
+    s->sup_no_support = true;
+    CHECK_EQ(zw_ctrl_set_value(&h->ctrl, 2, 0, CC_SWITCH_BINARY, 0, 1, 0), ZW_OK);
+    h_run(h, 3000);
+    CHECK_EQ(s->sw, 0xFF);
+    CHECK(n->sup_off);
+    CHECK(h_has_text(h, "doesn't confirm commands"));
+    CHECK_EQ(zw_ctrl_set_value(&h->ctrl, 2, 0, CC_SWITCH_BINARY, 0, 0, 0), ZW_OK);
+    h_run(h, 3000);
+    CHECK_EQ(s->sup_gets, 1);
+    CHECK_EQ(s->sw, 0x00);
+    const zw_value_t *v = zw_node_value(n, 0, CC_SWITCH_BINARY, 0, 0);
+    CHECK(v && v->value == 0);
+    h_deinit(h);
+}
+
+/* an outlet of a two-outlet plug: Supervision outside, the endpoint inside */
+TEST(ctrl_supervised_endpoint)
+{
+    harness_t *h = setup();
+    sim_node_t *s = sim_add_power_strip(&h->sim, 5);
+    CHECK(h_start_ready(h));
+    h_run(h, 8000);
+    zw_node_t *n = zw_ctrl_node(&h->ctrl, 5);
+    CHECK_EQ(zw_ctrl_set_value(&h->ctrl, 5, 2, CC_SWITCH_BINARY, 0, 1, 0), ZW_OK);
+    h_run(h, 3000);
+    CHECK_EQ(s->sup_gets, 1);
+    CHECK_EQ(s->ep[1].sw, 0xFF);
+    CHECK_EQ(s->ep[0].sw, 0x00);
+    const zw_value_t *v = zw_node_value(n, 2, CC_SWITCH_BINARY, 0, 0);
+    CHECK(v && v->value == 1);
+    CHECK(!h_has_text(h, "not confirmed"));
+    h_deinit(h);
+}
+
 TEST(ctrl_local_toggle_reports_value)
 {
     harness_t *h = setup();

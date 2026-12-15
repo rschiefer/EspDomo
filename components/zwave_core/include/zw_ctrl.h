@@ -173,6 +173,7 @@ typedef struct {
     zw_cmd_done_fn done;
     void *arg;
     uint8_t sec;                   /* ZW_CMD_SEC_* */
+    uint8_t tries;                 /* times sent again (Supervision) */
 } zw_cmd_t;
 #define ZW_CMD_SEC_AUTO  0 /* encrypted if the node is secure and takes the CC only that way */
 #define ZW_CMD_SEC_PLAIN 1
@@ -246,6 +247,9 @@ struct zw_node {
     uint32_t scene_at, sup_at;                       /* when they were seen (c->now) */
     uint32_t wu_min, wu_max, wu_step;                /* Wake Up capabilities (0 = unknown) */
     bool scene_seq_valid, sup_session_valid;
+    uint8_t sup_tx;                /* our last Supervision session id */
+    uint8_t sup_status;            /* what its Supervision Report said (0xFE: nothing) */
+    bool sup_off;                  /* it answered No Support: send its commands plainly */
     uint32_t values_save_at;
     zw_assoc_group_t assoc[ZW_MAX_ASSOC_GROUPS]; /* read on demand (zw_ctrl_assoc_refresh) */
     bool assoc_refreshing;
@@ -575,6 +579,11 @@ zw_status_t zw_ctrl_start_exclusion(zw_ctrl_t *c);
 zw_status_t zw_ctrl_stop_inclusion(zw_ctrl_t *c);
 zw_status_t zw_ctrl_remove_failed(zw_ctrl_t *c, uint16_t node_id);
 zw_status_t zw_ctrl_soft_reset(zw_ctrl_t *c);
+/* Restart the controller and drop the devices held in memory, without touching the stick's
+ * memory: startup loads the device records again (load_nodes), e.g. from a backup file of the
+ * network the stick already has. ZW_ERR_INVALID when no stick is connected or the stick is busy
+ * (inclusion, a backup or restore). */
+zw_status_t zw_ctrl_reload(zw_ctrl_t *c);
 zw_status_t zw_ctrl_set_region(zw_ctrl_t *c, uint8_t region);
 /* Rediscover a node's neighbors (route repair). Mesh nodes only (not Long Range). */
 zw_status_t zw_ctrl_heal_node(zw_ctrl_t *c, uint16_t node_id);

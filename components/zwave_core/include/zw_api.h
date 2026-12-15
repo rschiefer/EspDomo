@@ -64,6 +64,7 @@ struct hub_scene;
 struct hub_alarm;
 struct hub_history;
 struct hub_stats;
+struct hub_watch;
 
 typedef struct {
     zw_event_log_t *events;
@@ -76,6 +77,7 @@ typedef struct {
     struct hub_alarm *alarm;       /* the alarm panel (hub_alarm.h), NULL = none */
     struct hub_history *history;   /* state history (hub_history.h), NULL = none */
     struct hub_stats *stats;       /* long-term statistics (hub_stats.h), NULL = none */
+    struct hub_watch *watch;       /* low battery / not responding alerts (hub_watch.h), NULL = none */
     /* GET / POST /api/hub/energy: returns the HTTP status and sets *out. NULL = none */
     int (*energy_request)(void *ctx, const char *method, const char *query, const struct cJSON *body, char **out);
     const struct hub_provider *const *providers; /* other providers (hub_provider.h) */

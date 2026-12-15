@@ -219,6 +219,14 @@ static bool parse_home(const cJSON *doc, uint32_t *home)
     return true;
 }
 
+bool zw_fullbackup_home(const cJSON *doc, uint32_t *home_id, bool *has_stick)
+{
+    const cJSON *stick = cJSON_GetObjectItemCaseSensitive(doc, "stick");
+    *has_stick = str_of(stick, "nvm") != NULL;
+    *home_id = 0;
+    return parse_home(doc, home_id);
+}
+
 const char *zw_fullbackup_check(const zw_ctrl_t *c, const cJSON *doc, uint8_t **nvm, size_t *nvm_len,
                                 uint32_t *home_id)
 {

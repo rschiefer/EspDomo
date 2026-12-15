@@ -43,6 +43,7 @@
 #include "storage.h"
 #include "zw_driver.h"
 #include "wifi.h"
+#include "c6.h"
 
 static const char *TAG = "web";
 #define NS_WEB "web"
@@ -881,23 +882,32 @@ static esp_err_t full_backup_handler(httpd_req_t *req)
     if (!authorized(req)) return ESP_OK;
     if (!post_type_ok(req, "application/json")) return ESP_OK;
     if (req->method == HTTP_GET && !strcmp(req->uri, "/api/backup/full")) {
-        const char *err = NULL;
+        const char *err = NULL, *need = NULL;
+        bool settings_only = false;
         char fname[48], disp[96];
-        char *out = fullbackup_build(&err, fname, sizeof(fname));
+        char *out = fullbackup_build(&err, &need, &settings_only, fname, sizeof(fname));
         if (!out) {
-            char msg[160];
-            snprintf(msg, sizeof(msg), "{\"error\":\"%s\"}", err);
-            return json_reply(req, "409 Conflict", msg);
+            cJSON *o = cJSON_CreateObject();
+            cJSON_AddStringToObject(o, "error", err);
+            if (need) cJSON_AddStringToObject(o, "need", need);
+            char *js = cJSON_PrintUnformatted(o);
+            cJSON_Delete(o);
+            esp_err_t e = json_reply(req, "409 Conflict", js ? js : "{}");
+            cJSON_free(js);
+            return e;
         }
         snprintf(disp, sizeof(disp), "attachment; filename=\"%s\"", fname);
         httpd_resp_set_type(req, "application/json");
+        httpd_resp_set_hdr(req, "X-Backup-Kind", settings_only ? "settings" : "full");
         httpd_resp_set_hdr(req, "Content-Disposition", disp);
         httpd_resp_set_hdr(req, "Cache-Control", "no-store");
         esp_err_t e = httpd_resp_send(req, out, (ssize_t)strlen(out));
         free(out);
         return e;
     }
-    if (req->method != HTTP_POST || strcmp(req->uri, "/api/backup/full/restore")) {
+    static const char RESTORE[] = "/api/backup/full/restore";
+    if (req->method != HTTP_POST || strncmp(req->uri, RESTORE, sizeof(RESTORE) - 1) ||
+        (req->uri[sizeof(RESTORE) - 1] && req->uri[sizeof(RESTORE) - 1] != '?')) {
         return json_reply(req, "404 Not Found", "{\"error\":\"not found\"}");
     }
     if (req->content_len < 2 || req->content_len > MAX_FULL_BACKUP) {
@@ -920,12 +930,22 @@ static esp_err_t full_backup_handler(httpd_req_t *req)
         return json_reply(req, "400 Bad Request", "{\"error\":\"upload incomplete\"}");
     }
     backup_note_activity();
-    char msg[160];
-    int code = fullbackup_restore(buf, msg, sizeof(msg));
+    char msg[160], q[32] = "";
+    httpd_req_get_url_query_str(req, q, sizeof(q));
+    bool replace = strstr(q, "replace=1") != NULL; /* the user agreed to overwrite the stick's network */
+    const char *need = NULL;
+    fullbackup_zw_t zw;
+    int code = fullbackup_restore(buf, replace, msg, sizeof(msg), &need, &zw);
     free(buf);
     cJSON *o = cJSON_CreateObject();
-    if (code == 200) cJSON_AddStringToObject(o, "result", "ok");
-    else cJSON_AddStringToObject(o, "error", msg);
+    if (code == 200) {
+        cJSON_AddStringToObject(o, "result", "ok");
+        static const char *const zws[] = {"skipped", "reloaded", "replaced"};
+        cJSON_AddStringToObject(o, "zwave", zws[zw]);
+    } else {
+        cJSON_AddStringToObject(o, "error", msg);
+        if (need) cJSON_AddStringToObject(o, "need", need);
+    }
     char *out = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
     esp_err_t e = json_reply(req, status_line(code), out ? out : "{}");
@@ -1108,6 +1128,70 @@ static esp_err_t home_get(httpd_req_t *req)
     return send_page(req, home_gz_start, home_gz_end, etag, sizeof(etag));
 }
 
+/* The ESP32-C6 radio on the USB hub:
+ *   GET  /api/c6[?log]        what it reports: {state, firmware, channels, networks, programming?, log?}
+ *   POST /api/c6/cmd          {"line":"dwell 8000"}: a command to its firmware
+ *   POST /api/c6/flash        application/octet-stream: a merged ESP32-C6 image (written at 0) */
+static esp_err_t c6_handler(httpd_req_t *req)
+{
+    if (!authorized(req)) return ESP_OK;
+    char path[32];
+    size_t ul = strcspn(req->uri, "?");
+    if (ul >= sizeof(path)) return json_reply(req, "404 Not Found", "{\"error\":\"unknown\"}");
+    memcpy(path, req->uri, ul);
+    path[ul] = 0;
+    if (req->method == HTTP_GET && !strcmp(path, "/api/c6")) {
+        cJSON *o = c6_json(strstr(req->uri, "log") != NULL);
+        char *out = cJSON_PrintUnformatted(o);
+        cJSON_Delete(o);
+        esp_err_t e = json_reply(req, "200 OK", out ? out : "{}");
+        free(out);
+        return e;
+    }
+    if (req->method == HTTP_POST && !strcmp(path, "/api/c6/cmd")) {
+        if (!post_type_ok(req, "application/json")) return ESP_OK;
+        char body[128] = "";
+        if (req->content_len >= sizeof(body)) return json_reply(req, "400 Bad Request", "{\"error\":\"body too large\"}");
+        for (size_t got = 0; got < req->content_len;) {
+            int r = httpd_req_recv(req, body + got, req->content_len - got);
+            if (r <= 0) return ESP_FAIL;
+            got += (size_t)r;
+        }
+        cJSON *j = cJSON_Parse(body);
+        const char *line = cJSON_GetStringValue(cJSON_GetObjectItem(j, "line"));
+        esp_err_t e = line && strlen(line) < 48 && !strpbrk(line, "\r\n") ? c6_send(line) : ESP_ERR_INVALID_ARG;
+        cJSON_Delete(j);
+        return e == ESP_OK ? json_reply(req, "200 OK", "{\"result\":\"ok\"}")
+             : json_reply(req, e == ESP_ERR_INVALID_ARG ? "400 Bad Request" : "409 Conflict",
+                          e == ESP_ERR_INVALID_ARG ? "{\"error\":\"line: one short command\"}" : "{\"error\":\"the C6 isn't connected\"}");
+    }
+    if (req->method == HTTP_POST && !strcmp(path, "/api/c6/flash")) {
+        if (!post_type_ok(req, "application/octet-stream")) return ESP_OK;
+        size_t len = req->content_len;
+        if (len < 0x10000 || len > 4 * 1024 * 1024) return json_reply(req, "400 Bad Request", "{\"error\":\"bad image size\"}");
+        uint8_t *img = heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
+        if (!img) return json_reply(req, "507 Insufficient Storage", "{\"error\":\"no room for the image\"}");
+        int timeouts = 0;
+        for (size_t got = 0; got < len;) {
+            int r = httpd_req_recv(req, (char *)img + got, len - got);
+            if (r == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 5) continue;
+            if (r <= 0) {
+                heap_caps_free(img);
+                return ESP_FAIL;
+            }
+            got += (size_t)r;
+        }
+        /* a merged image starts with the bootloader's image header: magic 0xE9, chip id 13 (C6) */
+        if (img[0] != 0xE9 || (img[12] | img[13] << 8) != 13) {
+            heap_caps_free(img);
+            return json_reply(req, "400 Bad Request", "{\"error\":\"not an ESP32-C6 image (merged, starting with the bootloader)\"}");
+        }
+        if (c6_program(img, len) != ESP_OK) return json_reply(req, "409 Conflict", "{\"error\":\"already programming\"}");
+        return json_reply(req, "202 Accepted", "{\"result\":\"programming\"}");
+    }
+    return json_reply(req, "404 Not Found", "{\"error\":\"unknown C6 request\"}");
+}
+
 /* GET /qr.js: the QR code scanner (jsQR, Apache-2.0, + main/web/qrscan.js), only fetched when used.
  * Public like /brand: no secrets in it, and the pages that load it are behind the login anyway. */
 static esp_err_t qr_get(httpd_req_t *req)
@@ -1136,6 +1220,7 @@ esp_err_t web_start(void)
         {.uri = "/home", .method = HTTP_GET, .handler = home_get},
         {.uri = "/brand/*", .method = HTTP_GET, .handler = brand_get},
         {.uri = "/qr.js", .method = HTTP_GET, .handler = qr_get},
+        {.uri = "/api/c6*", .method = HTTP_ANY, .handler = c6_handler},
         {.uri = "/favicon.ico", .method = HTTP_GET, .handler = brand_get},
         {.uri = "/manifest.webmanifest", .method = HTTP_GET, .handler = manifest_get},
         {.uri = "/api/system/ota", .method = HTTP_POST, .handler = ota_handler},

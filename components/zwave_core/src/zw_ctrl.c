@@ -1406,6 +1406,13 @@ void ctrl_restart_fresh(zw_ctrl_t *c)
     ctrl_emit(c, ZW_EVT_CTRL_STATE, 0, NULL, "controller restarting with restored memory (%d node(s) dropped)", n);
 }
 
+zw_status_t zw_ctrl_reload(zw_ctrl_t *c)
+{
+    if (c->state != ZW_CTRL_READY || c->incl_state != ZW_INCL_IDLE || zw_ctrl_nvm_busy(c)) return ZW_ERR_INVALID;
+    ctrl_restart_fresh(c);
+    return ZW_OK;
+}
+
 /* ---- heal ---- */
 
 static bool heal_cb_final(const zw_frame_t *cb) { return cb->len < 2 || cb->payload[1] != NEIGHBOR_UPDATE_STARTED; }

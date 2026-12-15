@@ -8,6 +8,7 @@
 #include "hub_alarm.h"
 #include "hub_history.h"
 #include "hub_stats.h"
+#include "hub_watch.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -1596,6 +1597,16 @@ static int handle_hub(zw_ctrl_t *c, const zw_api_t *api, bool get, bool post, co
         cJSON *j = hub_stats_series_json(api->stats, rest + 11, days, since, (int64_t)time(NULL));
         if (!j) return reply_msg(out, 404, "error", "no statistics for this entity (numeric sensors and energy only)");
         return reply(out, 200, j);
+    }
+    if (!strcmp(rest, "alerts")) {
+        /* the built-in alerts: GET settings and what is active; POST {"battery","offline","low_pct","grace_s"} */
+        if (!api || !api->watch) return reply_msg(out, 404, "error", "no alerts");
+        if (!get) {
+            if (!post) return reply_msg(out, 405, "error", "use GET or POST");
+            const char *bad = hub_watch_configure(api->watch, body);
+            if (bad) return reply_msg(out, 400, "error", bad);
+        }
+        return reply(out, 200, hub_watch_json(api->watch));
     }
     if (!strcmp(rest, "energy")) {
         if (!api || !api->energy_request) return reply_msg(out, 404, "error", "no energy");

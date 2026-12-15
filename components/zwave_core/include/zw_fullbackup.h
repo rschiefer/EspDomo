@@ -20,6 +20,7 @@
  */
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -42,6 +43,10 @@ struct cJSON *zw_fullbackup_export(const zw_ctrl_t *c, const uint8_t *nvm, size_
  * *nvm (malloc'd, caller frees) / *nvm_len / *home_id; otherwise a reason for the user. */
 const char *zw_fullbackup_check(const zw_ctrl_t *c, const struct cJSON *doc, uint8_t **nvm, size_t *nvm_len,
                                 uint32_t *home_id);
+
+/* The network a document is for (false: none, e.g. a settings-only file) and whether it carries
+ * a stick image. */
+bool zw_fullbackup_home(const struct cJSON *doc, uint32_t *home_id, bool *has_stick);
 
 /* From the load_nodes hook, instead of the flash registry, once a restore has restarted the
  * controller: when doc is for home_id, restores the device records (if their layout matches),

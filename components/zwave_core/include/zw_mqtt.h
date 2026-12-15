@@ -73,7 +73,9 @@ struct cJSON *zw_mqtt_node_diag(const zw_node_t *n);
  * <prefix>/gateway/state (JSON) and buttons on <prefix>/gateway/<cmd>/set
  * (include, exclude, stop, heal, backup). Entity i of ZW_MQTT_GATEWAY_ENTITIES: fills topic
  * and returns the config (caller deletes), NULL past the end. */
-#define ZW_MQTT_GATEWAY_ENTITIES 10
+#define ZW_MQTT_GATEWAY_ENTITIES 11
+/* the event types of the gateway's Notification event entity, NULL-terminated */
+extern const char *const ZW_MQTT_NOTIFY_TYPES[];
 struct cJSON *zw_mqtt_gateway_discovery(const zw_ctrl_t *c, const char *prefix, const char *disc_prefix, int i,
                                         const char *sw_version, char *topic, size_t topic_len);
 void zw_mqtt_gateway_state_topic(const char *prefix, char *buf, size_t len);

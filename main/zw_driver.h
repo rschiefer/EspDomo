@@ -43,6 +43,8 @@ void zw_driver_set_providers(const struct hub_provider *const *list, int n);
 #define ZW_PROVIDER_DEVICE  1
 #define ZW_PROVIDER_REMOVED 2
 esp_err_t zw_driver_provider_changed(const char *device_id, int what);
+/* the one-file backup's alert settings (hub_watch export) and energy settings; NULL = leave */
+bool zw_driver_restore_extras(const struct cJSON *alerts, const struct cJSON *energy);
 
 esp_err_t zw_driver_call(zw_driver_fn fn, void *arg, uint32_t timeout_ms);
 

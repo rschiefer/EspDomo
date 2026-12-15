@@ -26,6 +26,7 @@
 #include "wifisniff.h"
 #include "weather.h"
 #include "rf433.h"
+#include "c6.h"
 #include "clock.h"
 #include "diag.h"
 #include "backup.h"
@@ -316,6 +317,7 @@ void app_main(void)
         if (hubscan_auto_start() != ESP_OK) ESP_LOGE(TAG, "automatic device discovery failed to start");
         if (wifisniff_start() != ESP_OK) ESP_LOGE(TAG, "Wi-Fi listening failed to start");
         if (weather_start() != ESP_OK) ESP_LOGE(TAG, "weather failed to start");
+        c6_start();
         esp_err_t rf = rf433_start();
         if (rf != ESP_OK && rf != ESP_ERR_NOT_FOUND) ESP_LOGE(TAG, "433 MHz radio failed to start");
         err = web_start();

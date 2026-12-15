@@ -17,3 +17,6 @@ const hub_provider_t *rf433_init(void); /* the Govee sensors heard, as hub devic
 esp_err_t rf433_start(void);  /* ESP_ERR_NOT_FOUND: no radio wired */
 bool rf433_running(void);
 cJSON *rf433_json(bool raw);  /* status and the last signals heard (raw: latest pulse train) */
+/* the known sensors, for the one-file backup: their saved text (malloc'd, NULL = none) and back */
+char *rf433_backup_text(void);
+bool rf433_restore_text(const char *text);

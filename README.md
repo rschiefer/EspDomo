@@ -71,14 +71,26 @@ Working today (v0.3.0), verified on the real ZST39 unless noted:
   stick's radio back on (and closes its memory).
 - One-file backup: Settings → Backup and updates → Download backup gives one JSON file
   with the newest saved stick backup, every device record (so devices need no
-  new interview after a restore), names, rooms, automations, the time zone and
-  the MQTT settings (including the MQTT password: keep the file private).
-  Restore backup… writes it to the stick (same Z-Wave firmware version
-  needed) and brings the rest back when the controller restarts, so it also
-  rebuilds the hub on a spare ESP32. The download refuses while devices were
-  added or removed since the last controller backup. Download and the checks
-  that refuse a wrong file were verified on the board; the restore itself is
-  tested against the simulator only. WiFi settings are not in the file.
+  new interview after a restore), names, rooms, automations, scenes, groups,
+  helpers, the alarm, cameras, plugs, Tuya and Tasmota/Shelly devices, tracked
+  phones, the 433 MHz sensors, alert, energy and notification settings, the
+  time zone, location, weather, MQTT settings and the app password (with the
+  passwords and keys: keep the file private). When devices were added or
+  removed since the last controller backup, the page makes a fresh one first
+  (the stick's radio is off for a few seconds). With no stick ready the file
+  has the hub's settings only (`espdomo-settings.json`).
+  Restore backup… on the same or another ESP32:
+  - the stick already has the file's network (the same stick, moved to a new
+    board, or this board after a wipe): the stick is left as it is; the
+    controller restarts and takes the device records from the file;
+  - the stick has another network (a spare stick): the page asks again before
+    writing the file's network to it (same Z-Wave firmware version needed);
+  - no stick, or a settings-only file: only the hub's settings come back.
+  Not in the file: Wi-Fi (set it up first, on the hub's setup network),
+  Tailscale (sign the new board in again) and Bluetooth mesh lights (their keys
+  live in the mesh stack: pair them again on a new board). The download and the
+  refusals were verified on the board; the restore paths are tested against the
+  simulator.
 - NVM restore: Z-Wave settings → Restore backup… writes a backup back to the stick and
   restarts the controller. Tested against the simulator only (it uses the same
   open/close sequence as the verified backup). The backup must come from a
@@ -333,8 +345,8 @@ One page for the hub itself, in tabs:
 - **Z-Wave and radios**: a page per protocol with what it is doing: **Z-Wave** (stick,
   region, devices, and a link to the Z-Wave settings), **Bluetooth** (Mesh
   lights), **Wi-Fi devices** (Kasa, Tasmota / Shelly, cameras), and
-  **Thread** and **Matter**, not available yet (Thread needs an 802.15.4 radio:
-  an ESP32-C6, planned).
+  **Thread** and **Matter**, not available yet (Thread needs the 802.15.4 radio:
+  the ESP32-C6 below, surveying for now).
 - **Backup and updates**: the one-file backup (download / restore) and
   firmware update. A new firmware is kept once it has run for 60 s, or when
   you restart or change Wi-Fi yourself; a crash before then boots the
@@ -472,8 +484,20 @@ less (or the device says it is low), or when a device stops responding (all
 its entities unavailable: a dead Z-Wave node, a battery sensor that missed
 two wake-ups, an offline camera, plug or light), with when it was last heard;
 the device's card says the same. On Devices, the **Batteries** chip lists every battery device,
-lowest first. For a warning elsewhere, add an automation on a device's
-*Battery low* entity with a Notify action.
+lowest first.
+
+The hub also sends these as **notifications** by itself (🔔 › *Tell me about*):
+once when a battery goes low (at or below 20 %, or the device says so), once
+when it is back above 30 % (a new battery), once when a device has not been
+responding for 10 minutes and once when it answers again. The threshold and
+the wait can be changed there, and each kind turned off. It checks once a
+minute, from three minutes after a start, and remembers what it has already
+said across restarts.
+
+```
+GET  /api/hub/alerts   {"battery","offline","low_pct","grace_s","active":[{id,low,down}]}
+POST /api/hub/alerts   {"battery"?: bool, "offline"?: bool, "low_pct"?: 5..80, "grace_s"?: 60..86400}
+```
 
 ### Notifications (the 🔔 in the header, or Activity › Notifications)
 
@@ -489,7 +513,27 @@ subscribe to a topic name only you know (it works like a password) and put
 `https://ntfy.sh/<that name>` under **Send to my phone** (a self-hosted ntfy
 works too); or give any web hook, which gets `{"title","message","time"}`.
 The address is never shown back. With MQTT set up they also go to
-`<prefix>/notify`.
+`<prefix>/notify` as `{"event_type","title","message","time","device"?}`,
+where `event_type` is `notification` (automations, tests), `low_battery`,
+`battery_ok`, `not_responding` or `responding`; with discovery on, Home
+Assistant shows them as the *EspDomo controller*'s **Notification** event
+entity. To get them on a phone through the Home Assistant companion app
+(replace `mobile_app_my_phone` with your phone's notify service, listed under
+Developer tools › Actions once the app is signed in):
+
+```yaml
+automation:
+  - alias: EspDomo notifications to my phone
+    triggers:
+      - trigger: state
+        entity_id: event.espdomo_controller_notification
+        not_from: unavailable
+    actions:
+      - action: notify.mobile_app_my_phone
+        data:
+          title: "{{ trigger.to_state.attributes.title }}"
+          message: "{{ trigger.to_state.attributes.message }}"
+```
 
 ```
 GET  /api/notify                     {"seq","unread","notifications":[{id,t,title,message,read}],"push":{kind,target,error?,last_ok?}}
@@ -945,6 +989,38 @@ GET  /api/diag/rf433[?raw]      {"running","rssi_dbm","noise_floor_dbm","state",
 POST /api/diag/rfprobe          looks for a CC1101 on the free pins and reports where it is (409 while listening)
 ```
 
+### 802.15.4 radio (ESP32-C6, optional, on the USB hub)
+
+An ESP32-C6 plugged into the USB hub next to the Z-Wave stick gives the hub
+an 802.15.4 radio, the one Zigbee and Thread use. For now it runs a
+**survey** firmware (`c6/`): it sweeps channels 11-26, measures the energy on
+each, counts the Zigbee, Thread and other frames it hears, and sends a beacon
+request on each channel to list the networks that answer. The hub reads its
+reports over USB (one JSON line each) and keeps the latest per channel. Zigbee
+or Thread device support comes next, once there is a device to pair.
+
+The hub programs the C6 itself: post a merged image (`esptool.py --chip
+esp32c6 merge_bin` of the `c6/` build, starting with the bootloader). The
+hub puts the C6 in its boot loader over USB, writes the image and restarts
+it; no button presses. A blank C6 (it restarts over and over) can be
+programmed the same way.
+
+The S3's USB host has 8 channels and the hub, the stick and the C6 use all
+of them: another USB device on the hub won't open. USB buffers have to be in
+internal RAM, so the C6's are one packet each way (512 bytes out while
+programming); when the C6 restarts and opening it fails for want of RAM, the
+hub tries again every 1.5 s and counts it (`open_failures`).
+
+```
+GET  /api/c6[?log]        {"state","firmware":{t:"hello",fw,ieee,dwell_ms,only},"lines","last_line_s_ago",
+                           "sweeps","open_failures"?,"last_open_error"?,"channels":[{ch,ed,frames,rssi_max,zigbee,thread,other}],
+                           "networks":[...],"programming"?:{percent,done,failed,message},"log"? (with ?log)}
+POST /api/c6/cmd          {"line":"dwell 30000" | "only 15" | "only 0" | "hello"}: time per channel (ms),
+                          one channel or all; 409 when the C6 isn't connected
+POST /api/c6/flash        merged image (application/octet-stream): 202 programming; watch /api/c6
+GET  /api/diag/usb        [{addr,id:"vid:pid",class,speed,hub_port?,maker?,product?,kind?}]: what is on the USB hub
+```
+
 ### Signal strength (Devices › Signal)
 
 How well the hub hears each device, to find the ones with a weak link. A map puts the hub
@@ -1004,8 +1080,8 @@ Bluetooth tables give each one bars and Strong / OK / Weak next to its dBm.
 
 Bluetooth (NimBLE, observer only) is switched on only for the scan and off
 after. A full scan takes a minute or two; the lowest free internal RAM seen
-during one is about 27 KB. Zigbee and Thread need an 802.15.4 radio (the
-ESP32-C6, planned).
+during one is about 27 KB. Zigbee and Thread need the 802.15.4 radio (the
+ESP32-C6, below).
 
 ```
 POST /api/scan   {"network","wifi","bluetooth": true|false (default true)}   starts one (409 while one runs)
@@ -1234,8 +1310,12 @@ POST /api/controller/soft-reset       POST /api/controller/region {"region":9}
 POST /api/controller/nvm-backup       then GET /api/controller/nvm-backup.bin
 GET  /api/backups                     backups saved on the ESP32 flash
 GET  /api/backups/{name}              download one; POST .../{name}/restore | .../{name}/delete
-GET  /api/backup/full                 everything in one JSON file (see "One-file backup")
-POST /api/backup/full/restore         that file back (application/json): stick + records + settings
+GET  /api/backup/full                 everything in one JSON file (see "One-file backup"); header X-Backup-Kind
+                                      full | settings; 409 {"error","need":"controller_backup"} when the saved
+                                      controller backup is out of date
+POST /api/backup/full/restore[?replace=1]  that file back (application/json): 200 {"result":"ok","zwave":
+                                      "reloaded"|"replaced"|"skipped"}; 409 {"need":"replace_stick"} when the stick
+                                      has another network and replace=1 wasn't given
 GET  /api/events?since=N              activity log
 GET  /api/rules                       automations
 POST /api/rules                       {"name","trigger":{"node","ep","cc","prop","prop2","op","value","for_s"},

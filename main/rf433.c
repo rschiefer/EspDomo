@@ -273,16 +273,15 @@ static void govee_save_fn(zw_ctrl_t *c, void *arg)
     storage_set_str(NS, "govee", buf);
 }
 
-static void govee_load(void)
+/* "id,contact,wet,battery;..." into list: the count, or -1 if it isn't that */
+static int govee_parse(const char *p, govee_dev_t *list)
 {
-    char buf[MAX_GOVEE * 20 + 1];
-    if (storage_get_str(NS, "govee", buf, sizeof(buf)) != ESP_OK) return;
-    const char *p = buf;
-    while (*p && s_ngovee < MAX_GOVEE) {
+    int n = 0;
+    while (*p && n < MAX_GOVEE) {
         unsigned id;
         int contact, wet, batt, used = 0;
-        if (sscanf(p, "%x,%d,%d,%d;%n", &id, &contact, &wet, &batt, &used) != 4 || !used) break;
-        govee_dev_t *d = &s_govee[s_ngovee++];
+        if (sscanf(p, "%x,%d,%d,%d;%n", &id, &contact, &wet, &batt, &used) != 4 || !used || id > 0xffff) return -1;
+        govee_dev_t *d = &list[n++];
         memset(d, 0, sizeof(*d));
         d->id = (uint16_t)id;
         d->contact = contact;
@@ -291,6 +290,43 @@ static void govee_load(void)
         d->rssi = -127;
         p += used;
     }
+    return *p ? -1 : n;
+}
+
+static void govee_load(void)
+{
+    char buf[MAX_GOVEE * 20 + 1];
+    if (storage_get_str(NS, "govee", buf, sizeof(buf)) != ESP_OK) return;
+    int n = govee_parse(buf, s_govee);
+    s_ngovee = n < 0 ? 0 : n;
+}
+
+char *rf433_backup_text(void)
+{
+    char buf[MAX_GOVEE * 20 + 1];
+    return storage_get_str(NS, "govee", buf, sizeof(buf)) == ESP_OK && buf[0] ? strdup(buf) : NULL;
+}
+
+bool rf433_restore_text(const char *text)
+{
+    if (!s_govee || !s_lock || !text || strlen(text) > MAX_GOVEE * 20) return false;
+    govee_dev_t *tmp = heap_caps_calloc(MAX_GOVEE, sizeof(govee_dev_t), MALLOC_CAP_SPIRAM);
+    if (!tmp) return false;
+    int n = govee_parse(text, tmp);
+    if (n >= 0) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        memcpy(s_govee, tmp, sizeof(govee_dev_t) * MAX_GOVEE);
+        s_ngovee = n;
+        xSemaphoreGive(s_lock);
+        storage_set_str(NS, "govee", text);
+        char dev[32];
+        for (int i = 0; i < n; i++) {
+            govee_dev_id(tmp[i].id, dev, sizeof(dev));
+            zw_driver_provider_changed(dev, ZW_PROVIDER_DEVICE);
+        }
+    }
+    free(tmp);
+    return n >= 0;
 }
 
 static void govee_changed(uint16_t id, bool is_new)

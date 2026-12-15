@@ -331,7 +331,7 @@ TEST(mqtt_gateway_device)
     h_run(h, 8000);
     char topic[128], hid[32];
     snprintf(hid, sizeof(hid), "espdomo_%08lx", (unsigned long)h->ctrl.info.home_id);
-    int buttons = 0, sensors = 0;
+    int buttons = 0, sensors = 0, events = 0;
     for (int i = 0; i < ZW_MQTT_GATEWAY_ENTITIES; i++) {
         cJSON *o = zw_mqtt_gateway_discovery(&h->ctrl, "zwave", "homeassistant", i, "0.3.0", topic, sizeof(topic));
         CHECK(o != NULL);
@@ -340,7 +340,11 @@ TEST(mqtt_gateway_device)
         cJSON *dev = cJSON_GetObjectItem(o, "device");
         CHECK(!strcmp(cJSON_GetArrayItem(cJSON_GetObjectItem(dev, "identifiers"), 0)->valuestring, hid));
         CHECK(!strcmp(str(o, "availability_topic"), "zwave/status"));
-        if (!strncmp(topic, "homeassistant/button/", 21)) {
+        if (!strncmp(topic, "homeassistant/event/", 20)) {
+            events++;
+            CHECK(!strcmp(str(o, "state_topic"), "zwave/notify"));
+            CHECK_EQ(cJSON_GetArraySize(cJSON_GetObjectItem(o, "event_types")), 5);
+        } else if (!strncmp(topic, "homeassistant/button/", 21)) {
             buttons++;
             CHECK(!strncmp(str(o, "command_topic"), "zwave/gateway/", 14));
         } else {
@@ -352,6 +356,7 @@ TEST(mqtt_gateway_device)
     }
     CHECK_EQ(buttons, 5);
     CHECK_EQ(sensors, 5);
+    CHECK_EQ(events, 1);
     CHECK(zw_mqtt_gateway_discovery(&h->ctrl, "zwave", "homeassistant", ZW_MQTT_GATEWAY_ENTITIES, NULL, topic,
                                     sizeof(topic)) == NULL);
     /* nodes hang off the gateway device */

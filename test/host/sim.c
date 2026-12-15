@@ -193,6 +193,7 @@ sim_node_t *sim_add_power_strip(sim_t *s, uint16_t id)
     add_cc(n, CC_ZWAVEPLUS_INFO, 2);
     add_cc(n, CC_SWITCH_BINARY, 1);
     add_cc(n, CC_MULTI_CHANNEL, 4);
+    add_cc(n, CC_SUPERVISION, 1);
     add_cc(n, CC_MULTI_CHANNEL_ASSOCIATION, 3);
     add_cc(n, CC_ASSOCIATION, 2);
     add_cc(n, CC_METER, 3);
@@ -841,6 +842,17 @@ static void node_handle(sim_t *s, sim_node_t *n, uint8_t ep, const uint8_t *d, u
         break;
     case CC_SUPERVISION:
         if (cmd == SUPERVISION_REPORT) n->supervision_used = true;
+        if (cmd == SUPERVISION_GET && len >= 4) {
+            n->sup_gets++;
+            if (n->sup_drop > 0) { n->sup_drop--; break; }
+            uint8_t il = d[3] <= len - 4 ? d[3] : (uint8_t)(len - 4);
+            if (!n->sup_no_support) {
+                node_handle(s, n, ep, d + 4, il, delay);
+                n->rx_count--;
+            }
+            r[0] = CC_SUPERVISION; r[1] = SUPERVISION_REPORT; r[2] = d[2] & 0x3F;
+            r[3] = n->sup_no_support ? 0x00 : 0xFF; r[4] = 0; rl = 5;
+        }
         break;
     default:
         break;

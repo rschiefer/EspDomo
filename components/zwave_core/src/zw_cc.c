@@ -315,6 +315,15 @@ void cc_handle(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *d, size_t 
 
     case CC_SUPERVISION:
         if (cmd == SUPERVISION_GET) handle_supervision_get(c, n, ep, d, len);
+        else if (cmd == SUPERVISION_REPORT && len >= 4 && n->q_count && n->in_flight) {
+            /* the answer to the supervised Set we're waiting on (same session) */
+            const zw_cmd_t *q = &n->queue[n->q_head];
+            if (q->kind == ZW_CMD_KIND_SEND && q->expect_cc == CC_SUPERVISION && q->len >= 3 &&
+                (q->data[2] & 0x3F) == (d[2] & 0x3F)) {
+                n->sup_status = d[3];
+                node_check_report(c, n, q->endpoint, CC_SUPERVISION, SUPERVISION_REPORT);
+            }
+        }
         return;
 
     case CC_SECURITY_2:
@@ -658,7 +667,13 @@ zw_status_t zw_ctrl_set_value(zw_ctrl_t *c, uint16_t node_id, uint8_t ep, uint8_
     default:
         return ZW_ERR_INVALID;
     }
-    zw_status_t st = node_send(c, n, ep, cmd, len, 0, 0, NULL, NULL);
+    /* on/off, level and colour: the device confirms it carried the Set out (Supervision), so a
+     * Set lost on the way (S2 frames crossing when toggled quickly) goes again rather than the
+     * Get behind it overtaking it */
+    bool supervise = (cc == CC_BASIC || cc == CC_SWITCH_BINARY || cc == CC_SWITCH_MULTILEVEL ||
+                      cc == CC_COLOR_SWITCH) && !n->sup_off && zw_node_has_cc(n, 0, CC_SUPERVISION);
+    zw_status_t st = supervise ? node_send_supervised(c, n, ep, cmd, len)
+                               : node_send(c, n, ep, cmd, len, 0, 0, NULL, NULL);
     if (st != ZW_OK) return st;
     /* confirm */
     if (cc == CC_COLOR_SWITCH) {

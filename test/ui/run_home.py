@@ -225,9 +225,27 @@ def main():
     ctx.eval(tap)
     settle()
     check(ctx.eval(state) == "Off", "accepted: the new state stays while the device answers")
+    hub_state = (f'(st) => {{ for (const d of __api["/api/hub/devices"].devices) for (const e of d.entities)'
+                 f' if (e.entity_id === "{sw}") e.state = st; }}')
+    ctx.eval(f'({hub_state})("on"); __gets.splice(0)')
     ctx.eval("__runTimers()")
     settle()
-    check(ctx.eval(state) == "On", f"no word from the device: back to what the hub last knew ({ctx.eval(state)})")
+    check("/api/hub/devices" in json.loads(ctx.eval("JSON.stringify(__gets.splice(0))")),
+          "no word from the device: the hub is asked what it knows now")
+    check(ctx.eval(state) == "On", f"no word from the device: the hub's state shows ({ctx.eval(state)})")
+    posts()
+    # the switch took it but sent no change (it said what the hub already had): the hub's answer wins,
+    # not what the tile showed before the tap
+    ctx.eval('__timers = []')
+    ctx.eval(tap)
+    settle()
+    ctx.eval(f'({hub_state})("off")')
+    ctx.eval("__runTimers()")
+    settle()
+    check(ctx.eval(state) == "Off", f"re-read after a quiet tap: the hub says off, the tile says off ({ctx.eval(state)})")
+    ctx.eval(f'({hub_state})("on")')
+    ctx.eval("__runTimers(); loadDevices()")
+    settle()
     posts()
 
     # rooms dialog: add
@@ -611,12 +629,22 @@ def main():
     settle()
     check(ctx.eval('document.getElementById("bellCount").textContent') == "1" and
           "show" in ctx.eval('document.getElementById("bellCount").className'), "bell shows 1 unread")
+    ctx.eval('__api["/api/hub/alerts"] = {battery: true, offline: true, low_pct: 20, grace_s: 600, active: []}')
     posts()
+    ctx.eval('document.getElementById("btnBell").click()')
+    settle()
+    check(ctx.eval('[document.getElementById("alBatt").checked, document.getElementById("alPct").value, document.getElementById("alMin").value].join()') == "true,20,10",
+          "alert settings shown")
+    ctx.eval('document.getElementById("alMin").value = "30"; document.getElementById("alMin").fire("change")')
+    settle()
+    bell_posts = posts()
+    p = [x for x in bell_posts if x["path"] == "/api/hub/alerts"]
+    check(p and p[-1]["body"] == {"battery": True, "offline": True, "low_pct": 20, "grace_s": 1800}, f"alert settings saved -> {p}")
     ctx.eval('document.getElementById("btnBell").click()')
     settle()
     nl = ctx.eval('document.getElementById("notesList").textContent')
     check("Back door is open" in nl, f"notification listed ({nl[:80]})")
-    check(any(x["path"] == "/api/notify/read" for x in posts()), "opening the bell marks them read")
+    check(any(x["path"] == "/api/notify/read" for x in bell_posts + posts()), "opening the bell marks them read")
     check("ntfy.sh/…" in ctx.eval('document.getElementById("pushState").textContent'), "push target shown")
     check(ctx.eval('document.getElementById("pushUrl").value') == "", "the saved address isn't shown back")
     ctx.eval('document.getElementById("pushUrl").value = "https://ntfy.sh/abc"; document.getElementById("pushSave").click()')
@@ -1147,6 +1175,36 @@ def main():
     p = posts()
     check(p and p[0]["path"] == "/api/backup/full/restore" and p[0]["body"].get("format") == "espdomo-backup"
           and p[0]["ctype"] == "application/json", f"full restore -> {p}")
+    # the stick has another network: asked again, then sent with replace=1
+    ctx.eval("""__postReplies["/api/backup/full/restore"] = { __status: 409, need: "replace_stick", error: "this file is for Z-Wave network 1a2b3c4d, but the stick has network 00c0ffee" };
+      __postReplies["/api/backup/full/restore?replace=1"] = { result: "ok", zwave: "replaced" };
+      document.getElementById("btnFullRestore").click()""")
+    for _ in range(3):
+        settle()
+    p = [x["path"] for x in posts()]
+    check(p == ["/api/backup/full/restore", "/api/backup/full/restore?replace=1"], f"replace asked for -> {p}")
+    t = ctx.eval('document.getElementById("toast").textContent')
+    check("restarting with the file's network" in t, f"replace result shown -> {t}")
+    ctx.eval("""__postReplies["/api/backup/full/restore"] = { result: "ok", zwave: "reloaded" };
+      document.getElementById("btnFullRestore").click()""")
+    for _ in range(3):
+        settle()
+    check(len(posts()) == 1 and "stick was left" in ctx.eval('document.getElementById("toast").textContent'), "same network: stick kept")
+    # the saved controller backup is out of date: one is made, then the download goes ahead
+    ctx.eval("""__downloads.length = 0; var __savedStatus = __api["/api/status"];
+      __api["/api/backup/full"] = { __status: 409, need: "controller_backup", error: "devices were added" };
+      __api["/api/status"] = { controller: { state: "ready", nvm_backup: { state: "done" } } };
+      document.getElementById("btnFullDownload").click()""")
+    settle()
+    ctx.eval("""__api["/api/backup/full"] = { format: "espdomo-backup" };""")
+    for _ in range(4):
+        ctx.eval("__runTimers()")
+        settle()
+    p = [x["path"] for x in posts()]
+    dl = ctx.eval("JSON.stringify(__downloads)")
+    check(p == ["/api/controller/nvm-backup"] and dl == '["espdomo-00c0ffee-full.json"]', f"fresh controller backup, then download -> {p} {dl}")
+    ctx.eval('__api["/api/status"] = __savedStatus; delete __postReplies["/api/backup/full/restore"]')
+    _e = errors(); check(_e == [], f"no errors in backup {_e}")
     ctx.eval("""(() => { const $ = (i) => document.getElementById(i);
       $("otaFile").files = [{ name: "espdomo.bin", size: 2400000 }]; $("btnOta").click(); })()""")
     settle()

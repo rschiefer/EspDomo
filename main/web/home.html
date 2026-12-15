@@ -678,6 +678,13 @@ header :focus-visible, .sidenav :focus-visible { outline-color: #8FA9C4; }
     <h3 style="display:flex;align-items:center;gap:10px"><span class="pt">Notifications</span> <span class="spacer"></span>
       <button id="notesClear">Clear all</button></h3>
     <div class="loglist" id="notesList"></div>
+    <div class="sep">Tell me about</div>
+    <label class="chk"><input type="checkbox" id="alBatt"> Low batteries, at or below
+      <input type="number" id="alPct" min="5" max="80" step="5" style="width:4.5em">%</label>
+    <label class="chk"><input type="checkbox" id="alDown"> Devices that stop responding, after
+      <input type="number" id="alMin" min="1" max="1440" style="width:4.5em"> minutes</label>
+    <div class="dev">Once when it happens and once when it is fixed. They show here, on your phone if set up below,
+      and in Home Assistant (the EspDomo controller's Notification event).</div>
     <div class="sep">Send to my phone</div>
     <div class="dev">Install the free <b>ntfy</b> app, subscribe to a topic name only you know (it acts as a password),
       and put <code>https://ntfy.sh/&lt;that name&gt;</code> here. Or use any web hook (JSON POST).</div>
@@ -831,7 +838,7 @@ header :focus-visible, .sidenav :focus-visible { outline-color: #8FA9C4; }
 
     <div class="stab" id="stMaint">
       <h4>Backup</h4>
-      <div class="dev">Everything in one file: the Z-Wave stick's network, devices, names, rooms, automations, cameras, plugs, time zone and MQTT settings (with their passwords: keep the file safe).</div>
+      <div class="dev">Everything in one file, to restore later on this hub or set up a new one: the Z-Wave stick's network and devices, names, rooms, automations, scenes, cameras, plugs, 433 MHz sensors, alerts, energy, time zone, MQTT and the app password (with their passwords and keys: keep the file safe). Not in it: Wi-Fi, Tailscale and Bluetooth mesh lights (pair those again on a new hub).</div>
       <div class="actions"><button id="btnFullDownload">Download backup</button></div>
       <label>Restore from a file <input type="file" id="fullFile" accept=".json,application/json"></label>
       <div class="actions"><button class="danger" id="btnFullRestore">Restore backup…</button></div>
@@ -1324,7 +1331,9 @@ function toggle(e, onData, ask) {
     const ok = await call(e, `${e.domain}.${i.checked ? "turn_on" : "turn_off"}`, i.checked && onData ? onData() : undefined);
     const undo = () => { if (e.guess === guess) { e.state = guess.was; e.guess = null; render(); } };
     if (!ok) undo();
-    else setTimeout(undo, 10000); /* the device never said: show what the hub last knew */
+    /* no change came back (the device may have said what it already was): ask the hub what it
+     * knows now rather than trust either the tap or what was shown before it */
+    else setTimeout(() => { if (e.guess === guess) { e.guess = null; loadDevices().catch(() => { e.state = guess.was; render(); }); } }, 8000);
   });
   w.append(i, el("span"));
   return w;
@@ -3486,9 +3495,25 @@ $("btnNotes").addEventListener("click", async () => {
   $("pushUrl").setAttribute("placeholder", p.target ? `${p.target} (saved: leave empty to keep)` : "https://ntfy.sh/your-secret-topic");
   $("pushUrlWrap").style.display = p.kind ? "" : "none";
   renderNotes();
+  loadAlerts();
   $("notesDlg").classList.add("show");
   if (notes.unread) { try { setNotes(await api("POST", "/api/notify/read")); } catch (e) { /* stays unread */ } }
 });
+/* the built-in alerts (/api/hub/alerts): low batteries, devices not responding */
+function showAlerts(a) {
+  if (!a || typeof a.low_pct !== "number") return;
+  $("alBatt").checked = a.battery; $("alPct").value = a.low_pct;
+  $("alDown").checked = a.offline; $("alMin").value = Math.round(a.grace_s / 60);
+}
+async function loadAlerts() { try { showAlerts(await api("GET", "/api/hub/alerts")); } catch (e) { /* older hub */ } }
+async function saveAlerts() {
+  const pct = Math.min(80, Math.max(5, parseInt($("alPct").value, 10) || 20));
+  const min = Math.min(1440, Math.max(1, parseInt($("alMin").value, 10) || 10));
+  try { showAlerts(await api("POST", "/api/hub/alerts", { battery: $("alBatt").checked, offline: $("alDown").checked,
+    low_pct: pct, grace_s: min * 60 })); toast("Saved"); }
+  catch (e) { toast(e.message); loadAlerts(); }
+}
+for (const id of ["alBatt", "alPct", "alDown", "alMin"]) $(id).addEventListener("change", saveAlerts);
 $("pushKind").addEventListener("change", () => { $("pushUrlWrap").style.display = $("pushKind").value ? "" : "none"; });
 $("btnSetPush").addEventListener("click", () => go("activity/notifications"));
 $("alNotify").addEventListener("click", () => {
@@ -4339,31 +4364,68 @@ $("btnLocHere").addEventListener("click", () => {
 });
 $("btnWebPass").addEventListener("click", () =>
   setPost("/api/system/password", { password: $("webPass").value }, $("webPass").value ? "Password set (user: admin)" : "Password removed"));
+/* the one-file backup: a fresh controller backup first when the saved one is out of date */
+async function freshControllerBackup() {
+  toast("Backing up the Z-Wave stick first (its radio is off for a few seconds)…");
+  const r = await fetch("/api/controller/nvm-backup", { method: "POST" });
+  if (!r.ok) throw new Error(((await r.json().catch(() => null)) || {}).error || "controller backup didn't start");
+  for (let i = 0; i < 60; i++) {
+    await new Promise((ok) => setTimeout(ok, 2000));
+    const st = await api("GET", "/api/status").catch(() => null);
+    const nb = (st && st.controller && st.controller.nvm_backup) || {};
+    if (nb.state === "failed") throw new Error("controller backup failed: " + (nb.error || "?"));
+    if (nb.state && nb.state !== "running") return;
+  }
+  throw new Error("controller backup took too long");
+}
+async function downloadFull() {
+  let r = await fetch("/api/backup/full");
+  if (r.status === 409) {
+    const j = (await r.json().catch(() => null)) || {};
+    if (j.need !== "controller_backup") throw new Error(j.error || "HTTP 409");
+    await freshControllerBackup();
+    r = await fetch("/api/backup/full");
+  }
+  if (!r.ok) throw new Error(((await r.json().catch(() => null)) || {}).error || "HTTP " + r.status);
+  const blob = await r.blob();
+  const m = (r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+  const a = el("a", { href: URL.createObjectURL(blob), download: m ? m[1] : "espdomo-full.json" });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast(r.headers.get("X-Backup-Kind") === "settings" ? "Saved. The Z-Wave stick wasn't ready, so the file has the hub's settings only."
+    : "Saved. Keep the file somewhere safe: it has your passwords and keys.");
+}
 $("btnFullDownload").addEventListener("click", async () => {
-  try {
-    const r = await busyFetch(() => fetch("/api/backup/full"));
-    if (!r.ok) throw new Error(((await r.json().catch(() => null)) || {}).error || "HTTP " + r.status);
-    const blob = await r.blob();
-    const m = (r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
-    const a = el("a", { href: URL.createObjectURL(blob), download: m ? m[1] : "espdomo-full.json" });
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  } catch (e) { toast("Backup failed: " + e.message); }
+  try { await busyFetch(downloadFull); } catch (e) { toast("Backup failed: " + e.message); }
 });
+const RESTORED = {
+  reloaded: "Restored. Z-Wave devices were reloaded from the file; the stick was left as it was.",
+  replaced: "Restored. The Z-Wave stick is restarting with the file's network.",
+  skipped: "Restored the hub's settings. Z-Wave was left as it is.",
+};
 $("btnFullRestore").addEventListener("click", async () => {
   const f = $("fullFile").files[0];
   if (!f) return toast("Choose a backup file (.json) first");
-  if (!confirm(`Restore everything from ${f.name}?\n\n` +
-               "This REPLACES the Z-Wave stick's network (devices, home ID) with the backup's, and the device names, " +
-               "rooms, automations, time zone and MQTT settings with the file's. The stick must run the same " +
-               "Z-Wave firmware version as the one the backup was taken from. The hub restarts the stick afterwards.")) return;
+  if (!confirm(`Restore from ${f.name}?\n\n` +
+               "The hub's names, rooms, automations, scenes, cameras, plugs, sensors, alerts, MQTT and other settings " +
+               "are replaced with the file's. If the Z-Wave stick already has the file's network it is left as it is " +
+               "and only the device details are reloaded.")) return;
   $("btnFullRestore").disabled = true;
   try {
-    const r = await busyFetch(async () => fetch("/api/backup/full/restore", { method: "POST", headers: { "Content-Type": "application/json" }, body: await f.text() }));
-    if (!r.ok) throw new Error(((await r.json().catch(() => null)) || {}).error || "HTTP " + r.status);
-    toast("Restoring…");
+    const body = await f.text();
+    const send = (q) => busyFetch(() => fetch("/api/backup/full/restore" + q, { method: "POST", headers: { "Content-Type": "application/json" }, body }));
+    let r = await send("");
+    let j = (await r.json().catch(() => null)) || {};
+    if (r.status === 409 && j.need === "replace_stick") {
+      if (!confirm(`Careful: ${j.error}.\n\nReplace the stick's network with the file's? The devices now on the stick ` +
+                   "are dropped from it. The stick must run the same Z-Wave firmware version as the one the backup came from.")) return;
+      r = await send("?replace=1");
+      j = (await r.json().catch(() => null)) || {};
+    }
+    if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+    toast(RESTORED[j.zwave] || "Restored");
   } catch (e) { toast("Restore failed: " + e.message); }
   finally { $("btnFullRestore").disabled = false; }
 });
@@ -5205,6 +5267,7 @@ const GOTO = [
   ["Energy", "power electricity kwh watts cost bill usage", "activity/energy"],
   ["Notifications", "alerts messages bell", "activity/notifications"],
   ["Push notifications to my phone", "ntfy webhook phone push", "activity/notifications"],
+  ["Low battery and not responding alerts", "battery low alert offline not responding dead", "activity/notifications"],
   ["All devices", "device list remove delete rename", "devices"],
   ["Rooms", "areas room order move put", "devices/rooms"],
   ["Groups", "group all doors lights", "devices/groups"],

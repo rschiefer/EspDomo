@@ -1,6 +1,11 @@
 dependencies:
   idf: ">=5.3"
   # ZST39 (1a86:55d4) enumerates as a standard CDC-ACM device
-  espressif/usb_host_cdc_acm: "^2"
+  espressif/usb_host_cdc_acm:
+    version: "^2"
+    # a copy with one patch (no notification endpoints: see its ESPDOMO_PATCH.md)
+    override_path: "../components/usb_host_cdc_acm"
+  # the hub programs the ESP32-C6 radio on its USB hub (Apache-2.0)
+  espressif/esp-serial-flasher: "^2.1"
   # http://espdomo.local
   espressif/mdns: "^1"
