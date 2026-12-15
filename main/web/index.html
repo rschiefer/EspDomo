@@ -136,6 +136,10 @@ header label.top { color: #D5DEE8; }
     <div class="form" style="margin-top:8px">
       <label for="ssCode">Code</label><input id="ssCode" type="text" placeholder="90… or 12345-12345-…">
       <label for="ssName">Name</label><input id="ssName" type="text" maxlength="31" placeholder="e.g. Back door sensor">
+      <label for="ssProto">Radio</label><select id="ssProto">
+        <option value="">Automatic (from the QR code; a DSK alone: mesh)</option>
+        <option value="long_range">Long Range</option>
+        <option value="mesh">Mesh (normal Z-Wave)</option></select>
     </div>
     <div class="actions"><button class="primary" id="ssAdd">Add to the list</button></div>
     <div id="ssList"></div>
@@ -554,7 +558,9 @@ async function refreshSmart() {
 $("ssAdd").addEventListener("click", async () => {
   const code = $("ssCode").value.trim();
   if (!code) { toast("Scan or type the device's code first"); return; }
-  if (await action("POST", "/api/smartstart", { code, name: $("ssName").value.trim() }, "Added to the SmartStart list")) {
+  const body = { code, name: $("ssName").value.trim() };
+  if ($("ssProto").value) body.protocol = $("ssProto").value;
+  if (await action("POST", "/api/smartstart", body, "Added to the SmartStart list")) {
     $("ssCode").value = ""; $("ssName").value = "";
     refreshSmart();
   }

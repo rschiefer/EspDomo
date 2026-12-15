@@ -784,7 +784,10 @@ static int handle_smartstart(zw_ctrl_t *c, bool get, bool post, const char *sub,
             }
             memcpy(e.dsk, q.dsk, 16);
             e.classes = q.classes & (S2_CLASS_UNAUTH | S2_CLASS_AUTH | S2_CLASS_ACCESS);
-            e.protocol = (q.protocols & 0x02) && lr_ok && !(proto && !strcmp(proto, "mesh")) ? 1 : 0;
+            /* the QR code says whether it does Long Range; a choice given wins */
+            if (proto && !strcmp(proto, "mesh")) e.protocol = 0;
+            else if (proto && !strcmp(proto, "long_range")) e.protocol = 1;
+            else e.protocol = (q.protocols & 0x02) && lr_ok ? 1 : 0;
             if (q.have_product) {
                 e.manufacturer_id = q.manufacturer_id;
                 e.product_type = q.product_type;

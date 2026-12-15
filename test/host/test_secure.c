@@ -692,6 +692,14 @@ TEST(sec_api_smartstart_list)
     CHECK_EQ(st, 200);
     CHECK_STR(jstr(j, "protocol"), "mesh");
     cJSON_Delete(j);
+    /* ... and for Long Range */
+    snprintf(body, sizeof(body), "{\"code\":\"%s\",\"protocol\":\"long_range\"}", dsk);
+    j = call(h, "POST", "/api/smartstart", body, &st);
+    CHECK_EQ(st, 200);
+    CHECK_STR(jstr(j, "protocol"), "long_range");
+    cJSON_Delete(j);
+    CHECK_EQ(h->ctrl.prov[0].protocol, 1);
+    CHECK_EQ(h->ctrl.prov[0].classes, S2_CLASS_AUTH | S2_CLASS_ACCESS); /* Long Range: no Unauthenticated */
     h_deinit(h);
 }
 

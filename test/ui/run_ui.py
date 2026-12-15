@@ -724,6 +724,11 @@ def main():
     ctx.eval("0")
     p = posts()
     check(p and p[0]["path"] == "/api/smartstart" and p[0]["body"] == {"code": "9001", "name": "Porch"}, f"SmartStart add -> {p}")
+    ctx.eval('document.getElementById("ssCode").value = "12345-12345-12345-12345-12345-12345-12345-12345"; '
+             'document.getElementById("ssProto").value = "long_range"; document.getElementById("ssAdd").click()')
+    ctx.eval("0")
+    p = posts()
+    check(p and p[0]["body"].get("protocol") == "long_range", f"a DSK added for Long Range -> {p}")
     ssbtn = lambda t: f'__find(document.getElementById("ssList"), (e) => e.tagName === "BUTTON" && e.textContent === {json.dumps(t)})[0]'
     ctx.eval(f'{ssbtn("Pause")}.click()')
     ctx.eval("0")
