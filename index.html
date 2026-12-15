@@ -748,14 +748,14 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
       <div class="section-head"><h2>Works alongside Home Assistant</h2></div>
       <div class="simple-body">
         <p>Use ESPDomo on its own, or alongside Home Assistant. Turn on MQTT and its Z-Wave devices can appear in Home Assistant through discovery: switches, dimmers, sensors, meters, and scene buttons, each with availability and diagnostics.</p>
-        <p>That path is host-tested and passed a loopback self-test on the board. A run against a real broker over Wi-Fi is still the next test.</p>
+        <p>That path has now been run against a real broker with a real Home Assistant instance, which discovered the devices and shared them in.</p>
       </div>
     </section>
 
     <section id="status" style="padding-top:6px">
       <div class="honest">
         <h3>Honest status: what is not in v0.3.0 yet</h3>
-        <p>S2 security is not done, so devices pair without encryption and locks are not supported yet. SmartStart and Z-Wave Long Range pairing are on the roadmap. MQTT discovery is host-tested and passed a loopback self-test on the board, but it has not yet run against a real broker over Wi-Fi. Zigbee, Matter, and Thread are future providers, not features you can use today. Tuya devices on protocol 3.4 or 3.5 are discovered but not controlled yet.</p>
+        <p>S2 security is not done, so devices pair without encryption and locks are not supported yet. SmartStart and Z-Wave Long Range pairing are on the roadmap. MQTT discovery has been run against a real broker with a real Home Assistant instance, which discovered the Z-Wave devices and shared them in. Zigbee, Matter, and Thread are future providers, not features you can use today. Tuya devices on protocol 3.4 or 3.5 are discovered but not controlled yet.</p>
       </div>
     </section>
 
@@ -1223,7 +1223,7 @@ footer{border-top:1px solid var(--line);padding:28px 0 36px;color:var(--muted);f
   if(mqttBtn) mqttBtn.addEventListener('click',function(){
     state.mqtt=!state.mqtt; mqttBtn.setAttribute('aria-checked', state.mqtt?'true':'false'); mqttBtn.textContent='MQTT: '+(state.mqtt?'On':'Off');
     addLog('MQTT '+(state.mqtt?'enabled in the demo: Home Assistant discovery would be published for all devices.':'turned off in the demo: the old status topic would publish offline so HA marks entities unavailable.'),'sys');
-    toast('settingsToast', state.mqtt?'MQTT on in the demo. Remember: a real external broker has not been run yet in v0.3.0.':'MQTT off in the demo.');
+    toast('settingsToast', state.mqtt?'MQTT on in the demo. MQTT discovery has been run against a real broker with a real Home Assistant instance.':'MQTT off in the demo.');
   });
   var clearBtn=document.getElementById('clearLogBtn'); if(clearBtn) clearBtn.addEventListener('click',function(){logList.innerHTML=''; addLog('Demo log cleared. Actions you take will appear here.','sys');});
   var newBtn=document.getElementById('newSensorBtn');
