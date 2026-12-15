@@ -130,6 +130,20 @@ static void node_deleting(void *ctx, const zw_ctrl_t *c, const zw_node_t *n)
     }
 }
 
+static void save_prov(void *ctx, const zw_prov_t *list, uint8_t count)
+{
+    harness_t *h = ctx;
+    h->prov_saves++;
+    h->prov_saved_count = count;
+}
+
+static void save_s2_keys(void *ctx, const uint8_t pnk[S2_KEY_COUNT][16], uint8_t mask)
+{
+    harness_t *h = ctx;
+    h->key_saves++;
+    h->key_saved_mask = mask;
+}
+
 static void recover(void *ctx, int level)
 {
     harness_t *h = ctx;
@@ -153,6 +167,8 @@ void h_init(harness_t *h)
         .save_rules = save_rules,
         .recover = recover,
         .node_deleting = node_deleting,
+        .save_prov = save_prov,
+        .save_s2_keys = save_s2_keys,
         .ctx = h,
     };
     zw_ctrl_init(&h->ctrl, &port, &hooks);
@@ -218,3 +234,13 @@ bool h_has_text(const harness_t *h, const char *needle)
 }
 
 void h_clear_events(harness_t *h) { h->n_events = 0; }
+
+void h_s2_keys(harness_t *h)
+{
+    uint8_t seed[32], pnk[S2_KEY_COUNT][16];
+    for (int i = 0; i < 32; i++) seed[i] = (uint8_t)(i * 13 + 7);
+    for (int k = 0; k < S2_KEY_COUNT; k++)
+        for (int i = 0; i < 16; i++) pnk[k][i] = (uint8_t)(0x10 * (k + 1) + i);
+    zw_ctrl_s2_seed(&h->ctrl, seed);
+    zw_ctrl_s2_set_keys(&h->ctrl, (const uint8_t(*)[16])pnk, 0x1F);
+}

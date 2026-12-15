@@ -109,8 +109,13 @@ devices in the host test suite. On real hardware, the stick link is verified
 on the ZST39, and three Z-Wave door sensors and a Z-Wave siren are paired
 and running, with a simple automation tested end to end (December 2026).
 
-Not done yet: S0/S2 security (devices are included without encryption),
-SmartStart and Long Range inclusion, NVM conversion between firmware versions.
+Security 2 (S2) inclusion with PIN or DSK, encrypted control and reports,
+SmartStart and Z-Wave Long Range inclusion are in, tested against simulated
+S2 devices (and the crypto against published test vectors). They haven't
+been tried with a real S2 or Long Range device yet. Not done: S0 (devices
+that only do S0 are added without security), S2 multicast, and NVM
+conversion between stick firmware versions.
+
 After a reboot, listening devices are re-read. Sleeping devices show their
 last known values, dimmed, until they report again. Those values are saved
 to flash at most once a minute per device, and before any deliberate reboot.
@@ -122,13 +127,13 @@ to flash at most once a minute per device, and before any deliberate reboot.
 | 0 | Dev container builds + flashes via usbipd ✅ |
 | 1 | ZST39 enumerates over USB host (via powered hub, `CONFIG_USB_HOST_HUBS_SUPPORTED`), descriptors + raw traffic captured in `test/fixtures/` ✅ |
 | 2 | Serial API transaction engine: framing codec, ACK/NAK/CAN timers (1600 ms, ≤3 retx), response vs callback correlation, callback-ID wrap, controller-lockup recovery (soft reset → port reopen); host-testable with mock transport + virtual time ✅ |
-| 2.5 | **S2 feasibility spike**: Curve25519 + AES-CCM + CTR_DRBG on mbedTLS against published test vectors; settle libs2-vs-reimplement (license!) |
+| 2.5 | S2 crypto: AES-CMAC/CCM, CTR_DRBG, X25519, written from the spec (no Silicon Labs code), checked against NIST/RFC test vectors ✅ |
 | 3 | Startup sequence (region → LR query → 16-bit node IDs); SendData + Binary Switch CC, non-secure inclusion ✅ |
-| 4 | Management UI (inclusion/exclusion, node status) ✅ — DSK/PIN entry waits for S2 |
-| 5 | Node lifecycle, resumable interviews, sleeping nodes (Wake Up CC, per-node queues), lifeline associations, Supervision CC ✅ — S2 bootstrap pending |
+| 4 | Management UI (inclusion/exclusion, node status, DSK/PIN entry) ✅ |
+| 5 | Node lifecycle, resumable interviews, sleeping nodes (Wake Up CC, per-node queues), lifeline associations, Supervision CC, S2 bootstrap ✅ |
 | 6 | Backup/restore: controller NVM + host registry/keys, bound to Home ID — NVM backup ✅ (manual + automatic, kept on flash), restore ✅ (simulator-tested), names/rules export ✅ |
 | 7 | App layer: web UI ✅, authenticated admin ✅ (basic auth), automation rules (value + time of day) ✅, associations ✅, MQTT + HA discovery ✅ |
-| 8 | SmartStart + Z-Wave Long Range (16-bit node IDs already in place) |
+| 8 | SmartStart + Z-Wave Long Range ✅ (simulator-tested; waiting for a real device) |
 | 9 | Hardening: OTA ✅, task watchdog ✅, network heal ✅, metrics ✅ (serial counters, heap, per-device radio stats) |
 
 Cross-cutting from the start: `uint16_t` node IDs everywhere, deterministic
@@ -143,8 +148,8 @@ unit tests (injected transport/clock/RNG, frame fuzzing), memory budgets
 - **Behavioral reference** (startup, LR, lockup recovery, S2): Z-Wave JS (MIT)
   — `packages/serial/src/serialapi/**`, `lib/driver/Driver.ts`,
   `packages/core/src/security/Manager2.ts`.
-- **S2 crypto**: Silicon Labs `libs2` (in SiliconLabs/zipgateway) — same MSLA
-  caveat; AES core is public domain.
+- **S2**: written from the Z-Wave spec (SDS13783), with Z-Wave JS (MIT) as the
+  behavioural reference. Silicon Labs `libs2` (MSLA) is not used.
 - **Spec**: Z-Wave Alliance public spec (z-wavealliance.org) + Silicon Labs
   Serial API Host App Programming Guide (docs.silabs.com); PDF mirror at
   github.com/zwave-js/specs.
@@ -245,6 +250,44 @@ own; Add and Remove device are greyed out while one of them runs.
 
 A device that's broken or gone shows as *dead*. Open its details and use
 **Remove failed**.
+
+#### Secure devices (Security 2)
+
+Devices that support Security 2 (most made since 2017: locks, garage
+doors, sensors, switches) are added encrypted. The hub makes its network
+keys on first start (random, kept in flash and in the backup file, never
+shown) and gives each device the keys it asks for.
+
+- **Unauthenticated**: nothing to do; it's encrypted once added.
+- **Authenticated / Access Control** (locks, garage doors, most new
+  devices): after it is added, the hub asks for the device's **PIN**: the
+  first 5 digits of the code printed on the device or its box (the DSK,
+  40 digits in 8 groups; the prompt shows the rest so you can check it is
+  the right label). You have 4 minutes. A wrong PIN, a skipped PIN or a
+  device that stops answering leaves it added **without security**: it
+  works, unencrypted, and says so. Remove it and add it again to secure it.
+- To skip the prompt, type the PIN, the whole DSK or the QR code text
+  (starting `90`) in **Device PIN or QR code** before **Start**. With a
+  whole DSK or QR code the hub also checks that the device that joined is
+  that one.
+
+Each device's details show its level (🔒 S2 Authenticated, …), its DSK,
+and the command classes it takes encrypted. The hub sends those encrypted
+and ignores unencrypted reports for them: a frame from someone else's
+radio can't open the alarm or switch the lights. Devices that only do S0
+(older locks) are added without security. While a device is getting its
+keys, **Add device** waits.
+
+#### SmartStart and Long Range
+
+On the Z-Wave page, **SmartStart** takes the QR code text of a SmartStart
+device (or its DSK). The device then joins by itself, securely, as soon as
+it's powered: no button, no PIN. A QR code that says the device does
+**Z-Wave Long Range** puts it on Long Range when the stick's region has it
+(USA Long Range here). Those devices talk to the stick directly over up to
+a mile or so, get node IDs from 256, and use separate Long Range keys
+(Authenticated or Access Control only). Entries can be paused, and the list
+is kept in flash and in the backup file.
 
 ### 3. Web UI
 
@@ -1134,6 +1177,18 @@ POST /api/network/heal
 POST /api/nodes/{id}/name             {"name":"Lamp","location":"Den"}
 POST /api/nodes/{id}/raw              {"data":"2501FF","ep":0}
 POST /api/inclusion/start|stop        POST /api/exclusion/start|stop
+                                       start takes an optional {"code": PIN, DSK or QR text}
+POST /api/inclusion/pin               {"pin":"12345"} while controller.security.bootstrap = "pin"
+POST /api/inclusion/security/cancel   stop the key exchange (the device stays, unencrypted)
+                                       status: controller.security {keys, bootstrap, node, left_s,
+                                       requested, granting, dsk_hint, last:{ok,node,granted,why},
+                                       smartstart:{listening, entries, waiting}}
+                                       nodes: security {level, secure, classes, dsk,
+                                       secure_command_classes, decrypt_failures, plain_dropped}
+GET  /api/smartstart                  the SmartStart list
+POST /api/smartstart                  {"code": QR text or DSK, "name"?, "protocol"?: "mesh"|"long_range"}
+POST /api/smartstart/active|remove    {"dsk": "...", "active": false}
+GET  /api/security/selftest           {"ok":true}: CMAC and X25519 known answers, run on the chip
 POST /api/controller/soft-reset       POST /api/controller/region {"region":9}
 POST /api/controller/nvm-backup       then GET /api/controller/nvm-backup.bin
 GET  /api/backups                     backups saved on the ESP32 flash
@@ -1306,7 +1361,11 @@ test/host/build/tests ctrl_  # only tests whose name starts with ctrl_
 
 The simulated stick reproduces the real ZST39's capability replies (see
 `test/fixtures/`). The simulated devices are a switch, a dimmer, a sleeping
-sensor, a two-endpoint power strip and a thermostat.
+sensor, a two-endpoint power strip and a thermostat. Any of them can do
+Security 2 (the joining side of the key exchange, then encrypted traffic),
+SmartStart and Long Range. The crypto is checked against FIPS-197, SP 800-38A,
+RFC 4493, RFC 3610, NIST CTR_DRBG and RFC 7748 vectors. `TEST_TRACE=1` prints
+each test's name as it starts.
 
 The web UI has its own check. It runs the page's JavaScript in V8, with a
 minimal DOM, against API responses from the simulator, and clicks the main

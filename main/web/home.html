@@ -2143,6 +2143,31 @@ function renderAdd() {
   $("adAgain").disabled = !!r.running || zwBusy;
   renderAddZw();
 }
+/* Security 2: the key exchange after a device joins (PIN prompt), and how it ended */
+function secCard(z) {
+  const s = z.sec;
+  if (s && s.bootstrap === "pin") {
+    const pin = el("input", { type: "text", inputmode: "numeric", maxlength: "5", placeholder: "5 digits", "aria-label": "Device PIN" });
+    const ok = el("button", { class: "primary", text: "Confirm" });
+    const skip = el("button", { text: "Without security" });
+    ok.addEventListener("click", async () => {
+      if (!/^\d{5}$/.test(pin.value.trim())) { toast("Type the 5 digits printed on the device or its QR code label"); return; }
+      ok.disabled = true;
+      try { await api("POST", "/api/inclusion/pin", { pin: pin.value.trim() }); z.sec = { bootstrap: "echo" }; renderAddZw(); }
+      catch (e) { toast(e.message); ok.disabled = false; }
+    });
+    skip.addEventListener("click", async () => { try { await api("POST", "/api/inclusion/security/cancel"); } catch (e) { toast(e.message); } });
+    return addCard("🔐", "Enter the device's PIN",
+      `For a secure connection (${(s.granting || []).join(", ") || "S2"}): the first 5 digits of the code on the device or its box, ` +
+      `ending …${(s.dsk_hint || "").slice(6, 17)}.${s.left_s ? ` ${Math.ceil(s.left_s / 60)} min left.` : ""}`,
+      el("div", { class: "fields" }, pin), ok, skip);
+  }
+  if (s) return addCard("🔐", "Securing the connection…", "Exchanging keys with the device (Security 2). Keep it near the hub.");
+  const l = z.secLast;
+  if (!l) return null;
+  return l.ok ? addCard("🔒", "Secure", `Talks to the hub encrypted: ${(l.granted || []).join(", ")}.`)
+    : addCard("⚠️", "Added without security", `${l.why || "The key exchange didn't finish"}. It works, unencrypted; to secure it, remove it and add it again.`);
+}
 function renderAddZw() {
   const z = addZw || {};
   let text = "Press Start, then press the button on your device (often 3 quick presses). Keep it near the hub.";
@@ -2150,18 +2175,27 @@ function renderAddZw() {
   else if (z.result === "added") text = "Added. Name it above; it may take a minute to show everything it can do.";
   else if (z.result === "timeout") text = "No device answered. If it was used with another hub before, remove it from that hub first (or with “Remove a device” in the Z-Wave settings), then try again.";
   else if (z.result === "failed") text = "Adding it failed. Bring it closer to the hub and try again.";
+  /* no new add while the last device is still getting its keys */
   const b = el("button", { class: z.busy ? "" : "primary", text: z.busy ? "Stop" : z.result ? "Try again" : "Start" });
+  if (z.sec) b.style.display = "none";
+  /* a secure device's PIN, DSK or QR code text, if at hand: then no prompt */
+  const code = z.busy || z.sec ? null : el("input", { type: "text", id: "adZwCode", value: z.code || "",
+    placeholder: "Device PIN or QR code (optional)", "aria-label": "Device PIN, DSK or QR code (optional)" });
   b.addEventListener("click", async () => {
     b.disabled = true;
     try {
       if (z.busy) await api("POST", "/api/inclusion/stop");
-      else { await api("POST", "/api/inclusion/start"); addZw = { busy: true, since: Date.now(), seen: false }; }
+      else {
+        const c = code ? code.value.trim() : "";
+        await api("POST", "/api/inclusion/start", c ? { code: c } : undefined);
+        addZw = { busy: true, since: Date.now(), seen: false, code: c };
+      }
     } catch (e) { toast(e.message); }
     renderAddZw();
     pollAdd();
   });
-  $("adZw").replaceChildren(addCard("📡", "Z-Wave device", text, b,
-    z.result === "timeout" ? el("a", { class: "btn", href: "/zwave", text: "Z-Wave settings" }) : null));
+  $("adZw").replaceChildren(addCard("📡", "Z-Wave device", text, code ? el("div", { class: "fields" }, code) : null, b,
+    z.result === "timeout" ? el("a", { class: "btn", href: "/zwave", text: "Z-Wave settings" }) : null), ...[secCard(z)].filter(Boolean));
 }
 async function pollAdd() {
   clearTimeout(addTimer);
@@ -2169,22 +2203,29 @@ async function pollAdd() {
   try { addScan = await api("GET", "/api/scan"); } catch (e) { /* keep the last */ }
   const meshWas = addMesh && addMesh.adding && addMesh.adding.active;
   try { addMesh = await api("GET", "/api/mesh"); } catch (e) { addMesh = null; }
-  if (addZw && addZw.busy) {
+  /* after "added" a secure device still exchanges keys: watch for that a few seconds */
+  const secWatch = addZw && !addZw.busy && addZw.secUntil && Date.now() < addZw.secUntil;
+  if (addZw && (addZw.busy || addZw.sec || secWatch)) {
     try {
       const c = (await api("GET", "/api/status")).controller || {};
-      addZw.left = c.inclusion_left_s;
-      if (["including", "adding", "stopping"].includes(c.inclusion)) addZw.seen = true;
-      /* the controller may not have started yet right after Start */
-      else if (addZw.seen || Date.now() - addZw.since > 5000) {
-        addZw = { busy: false, result: c.inclusion_result || "stopped" };
-        if (addZw.result === "added") await afterAdd();
+      const sec = c.security || {};
+      if (addZw.busy) {
+        addZw.left = c.inclusion_left_s;
+        if (["including", "adding", "stopping"].includes(c.inclusion)) addZw.seen = true;
+        /* the controller may not have started yet right after Start */
+        else if (addZw.seen || Date.now() - addZw.since > 5000) {
+          addZw = { busy: false, result: c.inclusion_result || "stopped", secUntil: Date.now() + 6000 };
+          if (addZw.result === "added") await afterAdd();
+        }
       }
+      if (sec.bootstrap && sec.bootstrap !== "idle") addZw.sec = sec;
+      else if (addZw.sec) { addZw.sec = null; addZw.secUntil = 0; addZw.secLast = sec.last || null; await afterAdd(); }
     } catch (e) { /* try again next time */ }
   }
   if (meshWas && !(addMesh && addMesh.adding && addMesh.adding.active)) await afterAdd();
   renderAdd();
   const m = addMesh || {};
-  if ((addScan && addScan.running) || (addZw && addZw.busy) || m.starting || (m.adding && m.adding.active) ||
+  if ((addScan && addScan.running) || (addZw && (addZw.busy || addZw.sec || (addZw.secUntil && Date.now() < addZw.secUntil))) || m.starting || (m.adding && m.adding.active) ||
       (m.running && !(m.found || []).length && (addScan && (addScan.bluetooth || []).some((b) => b.add === "mesh_light"))))
     addTimer = setTimeout(pollAdd, 2000);
 }

@@ -70,6 +70,9 @@
 #define ADD_NODE_STOP                 0x05
 #define ADD_NODE_OPT_HIGH_POWER       0x80
 #define ADD_NODE_OPT_NETWORK_WIDE     0x40
+#define ADD_NODE_OPT_LONG_RANGE       0x20 /* SmartStart: include over Z-Wave Long Range */
+#define ADD_NODE_SMART_START_DSK      0x08 /* include the SmartStart device with this NWI/auth home id */
+#define ADD_NODE_SMART_START_LISTEN   0x09 /* listen for SmartStart requests (no callback) */
 
 #define ADD_STATUS_READY              0x01
 #define ADD_STATUS_NODE_FOUND         0x02
@@ -90,6 +93,9 @@
 
 /* ApplicationUpdate statuses */
 #define UPDATE_NODE_INFO_RECEIVED     0x84
+#define UPDATE_SMART_START_HOME_ID    0x85 /* a SmartStart device asks to join */
+#define UPDATE_SMART_START_NIF        0x86 /* an included SmartStart device powered up */
+#define UPDATE_SMART_START_LR_HOME_ID 0x87 /* the same, over Long Range */
 #define UPDATE_NODE_INFO_REQ_DONE     0x82
 #define UPDATE_NODE_INFO_REQ_FAILED   0x81
 #define UPDATE_ROUTING_PENDING        0x80

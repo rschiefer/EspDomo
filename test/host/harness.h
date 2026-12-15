@@ -40,6 +40,8 @@ typedef struct {
     uint16_t deleting_id;
     int deleting_topics;
     bool verbose;
+    int prov_saves, prov_saved_count, key_saves;
+    uint8_t key_saved_mask;
     /* a one-file backup being restored: load_nodes takes the records from it (as the firmware) */
     struct cJSON *pending_full;
     int full_loaded;
@@ -58,3 +60,5 @@ bool h_start_ready(harness_t *h);
 int h_count_events(const harness_t *h, zw_event_type_t type, uint16_t node_id);
 bool h_has_text(const harness_t *h, const char *needle);
 void h_clear_events(harness_t *h);
+/* Give the controller S2 keys (fixed test keys, all five slots) and seed it. */
+void h_s2_keys(harness_t *h);

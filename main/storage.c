@@ -238,12 +238,15 @@ void storage_load_nodes(void *ctx, zw_ctrl_t *c, uint32_t home_id)
     nvs_iterator_t it = NULL;
     esp_err_t err = nvs_entry_find(s_reg_part, NS_REG, NVS_TYPE_BLOB, &it);
     EXT_RAM_BSS_ATTR static node_blob_t blob; /* runs in driver task only */
+    EXT_RAM_BSS_ATTR static zw_node_info_t up;
     while (err == ESP_OK) {
         nvs_entry_info_t info;
         nvs_entry_info(it, &info);
         size_t len = sizeof(blob);
-        if (info.key[0] == 'n' && nvs_get_blob(h, info.key, &blob, &len) == ESP_OK &&
-            len == sizeof(blob) && blob.version == ZW_NODE_INFO_VERSION && blob.size == sizeof(blob.info)) {
+        /* an older layout is read as is and upgraded (the new fields start zeroed) */
+        if (info.key[0] == 'n' && nvs_get_blob(h, info.key, &blob, &len) == ESP_OK && len >= 4 &&
+            blob.size == len - 4 && zw_node_info_upgrade(&up, &blob.info, blob.size, blob.version)) {
+            blob.info = up;
             zw_ctrl_restore_node(c, &blob.info);
             loaded++;
             char vkey[8];
@@ -663,4 +666,91 @@ void storage_save_groups(void *ctx, const char *json)
         nvs_close(h);
     }
     if (err != ESP_OK) ESP_LOGE(TAG, "groups not saved: %s", esp_err_to_name(err));
+}
+
+/* ---- Security 2 keys and the SmartStart list ---- */
+#define NS_SEC "zwsec"
+
+typedef struct {
+    uint8_t version, mask, pad[2];
+    uint8_t keys[S2_KEY_COUNT][16];
+} s2_keys_blob_t;
+
+bool storage_load_s2_keys(uint8_t pnk[S2_KEY_COUNT][16], uint8_t *mask)
+{
+    nvs_handle_t h;
+    if (nvs_open_from_partition(s_reg_part, NS_SEC, NVS_READONLY, &h) != ESP_OK) return false;
+    s2_keys_blob_t b;
+    size_t len = sizeof(b);
+    bool ok = nvs_get_blob(h, "keys", &b, &len) == ESP_OK && len == sizeof(b) && b.version == 1 && b.mask;
+    nvs_close(h);
+    if (ok) {
+        memcpy(pnk, b.keys, sizeof(b.keys));
+        *mask = b.mask;
+    }
+    memset(&b, 0, sizeof(b));
+    return ok;
+}
+
+void storage_save_s2_keys(void *ctx, const uint8_t pnk[S2_KEY_COUNT][16], uint8_t mask)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open_from_partition(s_reg_part, NS_SEC, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "save S2 keys: %s", esp_err_to_name(err));
+        return;
+    }
+    s2_keys_blob_t b = {.version = 1, .mask = mask};
+    memcpy(b.keys, pnk, sizeof(b.keys));
+    err = nvs_set_blob(h, "keys", &b, sizeof(b));
+    if (err == ESP_OK) err = nvs_commit(h);
+    memset(&b, 0, sizeof(b));
+    nvs_close(h);
+    if (err != ESP_OK) ESP_LOGE(TAG, "save S2 keys: %s", esp_err_to_name(err));
+}
+
+typedef struct {
+    uint16_t version, size;
+    uint8_t count, pad[3];
+    zw_prov_t list[ZW_MAX_PROV];
+} prov_blob_t;
+
+int storage_load_prov(zw_prov_t *list, int max)
+{
+    nvs_handle_t h;
+    if (nvs_open_from_partition(s_reg_part, NS_SEC, NVS_READONLY, &h) != ESP_OK) return 0;
+    prov_blob_t *b = calloc(1, sizeof(*b));
+    int n = 0;
+    size_t len = sizeof(*b);
+    if (b && nvs_get_blob(h, "prov", b, &len) == ESP_OK && b->version == ZW_PROV_VERSION &&
+        b->size == sizeof(zw_prov_t) && b->count <= ZW_MAX_PROV && len == 8 + b->count * sizeof(zw_prov_t)) {
+        n = b->count < max ? b->count : max;
+        memcpy(list, b->list, (size_t)n * sizeof(zw_prov_t));
+    }
+    free(b);
+    nvs_close(h);
+    return n;
+}
+
+void storage_save_prov(void *ctx, const zw_prov_t *list, uint8_t count)
+{
+    nvs_handle_t h;
+    if (count > ZW_MAX_PROV) count = ZW_MAX_PROV;
+    esp_err_t err = nvs_open_from_partition(s_reg_part, NS_SEC, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "save SmartStart list: %s", esp_err_to_name(err));
+        return;
+    }
+    prov_blob_t *b = calloc(1, sizeof(*b));
+    if (b) {
+        b->version = ZW_PROV_VERSION;
+        b->size = sizeof(zw_prov_t);
+        b->count = count;
+        memcpy(b->list, list, count * sizeof(zw_prov_t));
+        err = nvs_set_blob(h, "prov", b, 8 + count * sizeof(zw_prov_t));
+        if (err == ESP_OK) err = nvs_commit(h);
+        free(b);
+    }
+    nvs_close(h);
+    if (err != ESP_OK) ESP_LOGE(TAG, "save SmartStart list: %s", esp_err_to_name(err));
 }

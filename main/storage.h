@@ -20,6 +20,13 @@ void storage_save_values(void *ctx, uint32_t home_id, uint16_t node_id, const zw
 void storage_save_rules(void *ctx, uint32_t home_id, const zw_rule_t *rules, uint8_t count);
 esp_err_t storage_clear_nodes(void);
 
+/* Security 2 network keys (secret) and the SmartStart list. They belong to the hub, not to one
+ * Z-Wave network, so they live apart from the registry and survive a network change. */
+bool storage_load_s2_keys(uint8_t pnk[S2_KEY_COUNT][16], uint8_t *mask);
+void storage_save_s2_keys(void *ctx, const uint8_t pnk[S2_KEY_COUNT][16], uint8_t mask);
+int storage_load_prov(zw_prov_t *list, int max);
+void storage_save_prov(void *ctx, const zw_prov_t *list, uint8_t count);
+
 esp_err_t storage_get_str(const char *ns, const char *key, char *buf, size_t len);
 esp_err_t storage_set_str(const char *ns, const char *key, const char *value);
 esp_err_t storage_erase_key(const char *ns, const char *key);

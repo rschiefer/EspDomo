@@ -92,8 +92,108 @@ cJSON *zw_fullbackup_export(const zw_ctrl_t *c, const uint8_t *nvm, size_t nvm_l
         add_b64(n, "info", in, sizeof(*in));
         cJSON_AddItemToArray(nodes, n);
     }
+    /* Security 2: the network keys (secret, like the rest of this file) and SmartStart list */
+    if (c->s2_key_mask) {
+        cJSON *keys = cJSON_AddArrayToObject(o, "s2_keys");
+        for (int i = 0; i < S2_KEY_COUNT; i++) {
+            if (!(c->s2_key_mask & (1u << i))) {
+                cJSON_AddItemToArray(keys, cJSON_CreateNull());
+                continue;
+            }
+            char h[33];
+            for (int j = 0; j < 16; j++) snprintf(h + 2 * j, 3, "%02x", c->s2_pnk[i][j]);
+            cJSON_AddItemToArray(keys, cJSON_CreateString(h));
+            zw_wipe(h, sizeof(h));
+        }
+    }
+    if (c->prov_count) {
+        cJSON *pl = cJSON_AddArrayToObject(o, "smartstart");
+        for (int i = 0; i < c->prov_count; i++) {
+            const zw_prov_t *e = &c->prov[i];
+            cJSON *x = cJSON_CreateObject();
+            char dsk[48];
+            zw_dsk_to_str(e->dsk, dsk);
+            cJSON_AddStringToObject(x, "dsk", dsk);
+            cJSON_AddNumberToObject(x, "classes", e->classes);
+            cJSON_AddNumberToObject(x, "protocol", e->protocol);
+            cJSON_AddBoolToObject(x, "active", e->active);
+            cJSON_AddNumberToObject(x, "node", e->node_id);
+            cJSON_AddNumberToObject(x, "manufacturer_id", e->manufacturer_id);
+            cJSON_AddNumberToObject(x, "product_type", e->product_type);
+            cJSON_AddNumberToObject(x, "product_id", e->product_id);
+            cJSON_AddStringToObject(x, "name", e->name);
+            cJSON_AddItemToArray(pl, x);
+        }
+    }
     cJSON_AddItemToObject(o, "settings", zw_api_export_json(c));
     return o;
+}
+
+static int hexval(char ch)
+{
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
+}
+
+static bool hex16(const char *s, uint8_t out[16])
+{
+    if (!s || strlen(s) != 32) return false;
+    for (int i = 0; i < 16; i++) {
+        int a = hexval(s[2 * i]), b = hexval(s[2 * i + 1]);
+        if (a < 0 || b < 0) return false;
+        out[i] = (uint8_t)(a << 4 | b);
+    }
+    return true;
+}
+
+static double num_of(const cJSON *o, const char *key, double def);
+static const char *str_of(const cJSON *o, const char *key);
+
+/* the S2 keys and SmartStart list from a backup file (if it has them) */
+static void load_security(zw_ctrl_t *c, const cJSON *doc)
+{
+    const cJSON *keys = cJSON_GetObjectItemCaseSensitive(doc, "s2_keys");
+    if (cJSON_IsArray(keys)) {
+        uint8_t pnk[S2_KEY_COUNT][16];
+        uint8_t mask = 0;
+        for (int i = 0; i < S2_KEY_COUNT; i++) {
+            const cJSON *k = cJSON_GetArrayItem(keys, i);
+            if (cJSON_IsString(k) && hex16(k->valuestring, pnk[i])) mask |= (uint8_t)(1u << i);
+        }
+        if (mask) {
+            zw_ctrl_s2_set_keys(c, (const uint8_t(*)[16])pnk, mask);
+            if (c->hooks.save_s2_keys) c->hooks.save_s2_keys(c->hooks.ctx, (const uint8_t(*)[16])pnk, mask);
+        }
+        zw_wipe(pnk, sizeof(pnk));
+    }
+    const cJSON *pl = cJSON_GetObjectItemCaseSensitive(doc, "smartstart");
+    if (!cJSON_IsArray(pl)) return;
+    zw_prov_t *list = calloc(ZW_MAX_PROV, sizeof(zw_prov_t));
+    if (!list) return;
+    uint8_t n = 0;
+    const cJSON *x;
+    cJSON_ArrayForEach(x, pl)
+    {
+        if (n >= ZW_MAX_PROV) break;
+        zw_prov_t *e = &list[n];
+        if (!zw_dsk_parse(str_of(x, "dsk") ? str_of(x, "dsk") : "", e->dsk)) continue;
+        e->classes = (uint8_t)num_of(x, "classes", 0);
+        e->protocol = num_of(x, "protocol", 0) == 1 ? 1 : 0;
+        e->active = cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(x, "active")) ? 0 : 1;
+        double node = num_of(x, "node", 0);
+        e->node_id = node >= 1 && node <= 4000 ? (uint16_t)node : 0;
+        e->manufacturer_id = (uint16_t)num_of(x, "manufacturer_id", 0);
+        e->product_type = (uint16_t)num_of(x, "product_type", 0);
+        e->product_id = (uint16_t)num_of(x, "product_id", 0);
+        const char *nm = str_of(x, "name");
+        if (nm) zw_utf8_copy(e->name, sizeof(e->name), nm);
+        n++;
+    }
+    zw_ctrl_prov_restore(c, list, n);
+    if (c->hooks.save_prov) c->hooks.save_prov(c->hooks.ctx, c->prov, c->prov_count);
+    free(list);
 }
 
 static const char *str_of(const cJSON *o, const char *key)
@@ -160,8 +260,11 @@ int zw_fullbackup_load(zw_ctrl_t *c, const cJSON *doc, uint32_t home_id)
     uint32_t home;
     if (!parse_home(doc, &home) || home != home_id) return -1;
     const cJSON *ni = cJSON_GetObjectItemCaseSensitive(doc, "node_info");
-    bool same_layout = num_of(ni, "version", -1) == ZW_NODE_INFO_VERSION &&
-                       num_of(ni, "size", -1) == (double)sizeof(zw_node_info_t);
+    double ni_ver = num_of(ni, "version", -1), ni_size = num_of(ni, "size", -1);
+    /* this layout, or the one before S2 (upgraded) */
+    bool same_layout = (ni_ver == ZW_NODE_INFO_VERSION && ni_size == (double)sizeof(zw_node_info_t)) ||
+                       (ni_ver == 4 && ni_size == (double)ZW_NODE_INFO_V4_SIZE);
+    load_security(c, doc);
     const cJSON *settings = cJSON_GetObjectItemCaseSensitive(doc, "settings");
     const cJSON *names = cJSON_GetObjectItemCaseSensitive(settings, "nodes");
     int restored = 0;
@@ -175,9 +278,8 @@ int zw_fullbackup_load(zw_ctrl_t *c, const cJSON *doc, uint32_t home_id)
         size_t len = 0;
         const char *b64 = str_of(it, "info");
         uint8_t *raw = same_layout && b64 ? zw_base64_decode(b64, &len) : NULL;
-        if (raw && len == sizeof(info)) {
-            memcpy(&info, raw, sizeof(info));
-        } else {
+        if (!(raw && len == (size_t)ni_size && zw_node_info_upgrade(&info, raw, len, (unsigned)ni_ver))) {
+            memset(&info, 0, sizeof(info));
             /* another firmware's layout: keep the device's name and room, interview it again */
             info.state = ZW_NODE_NEW;
             const cJSON *nm;

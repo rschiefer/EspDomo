@@ -383,6 +383,111 @@ static cJSON *value_json(const zw_node_t *n, const zw_value_t *v, uint32_t now_s
     return o;
 }
 
+static void class_list(cJSON *o, const char *key, uint8_t classes)
+{
+    cJSON *l = cJSON_AddArrayToObject(o, key);
+    if (classes & S2_CLASS_ACCESS) cJSON_AddItemToArray(l, cJSON_CreateString("S2 Access Control"));
+    if (classes & S2_CLASS_AUTH) cJSON_AddItemToArray(l, cJSON_CreateString("S2 Authenticated"));
+    if (classes & S2_CLASS_UNAUTH) cJSON_AddItemToArray(l, cJSON_CreateString("S2 Unauthenticated"));
+    if (classes & S2_CLASS_S0) cJSON_AddItemToArray(l, cJSON_CreateString("S0"));
+}
+
+/* how a device talks to the hub: "S2 Authenticated" (its highest key), "none" or "failed" */
+static cJSON *security_json(const zw_node_t *n, bool detail)
+{
+    const zw_node_info_t *in = &n->info;
+    cJSON *o = cJSON_CreateObject();
+    const char *level = "none";
+    if (in->s2_granted & S2_CLASS_ACCESS) level = "S2 Access Control";
+    else if (in->s2_granted & S2_CLASS_AUTH) level = "S2 Authenticated";
+    else if (in->s2_granted & S2_CLASS_UNAUTH) level = "S2 Unauthenticated";
+    else if (in->sec_flags & ZW_SEC_FAILED) level = "failed";
+    cJSON_AddStringToObject(o, "level", level);
+    cJSON_AddBoolToObject(o, "secure", in->s2_granted != 0);
+    if (!detail) return o;
+    class_list(o, "classes", in->s2_granted);
+    if (in->sec_flags & ZW_SEC_DSK) {
+        char dsk[48];
+        zw_dsk_to_str(in->dsk, dsk);
+        cJSON_AddStringToObject(o, "dsk", dsk);
+    }
+    if (in->sec_flags & ZW_SEC_LIST) {
+        cJSON *l = cJSON_AddArrayToObject(o, "secure_command_classes");
+        for (int i = 0; i < in->sec_cc_count; i++) cJSON_AddItemToArray(l, cJSON_CreateNumber(in->sec_ccs[i]));
+    }
+    cJSON_AddNumberToObject(o, "decrypt_failures", n->s2_rx_fail);
+    cJSON_AddNumberToObject(o, "plain_dropped", n->s2_plain_dropped);
+    return o;
+}
+
+static const char *boot_state_str(uint8_t st)
+{
+    static const char *names[] = {"idle", "kex", "public_key", "pin", "echo", "keys", "verify"};
+    return st < sizeof(names) / sizeof(names[0]) ? names[st] : "?";
+}
+
+static cJSON *prov_json(const zw_prov_t *e)
+{
+    cJSON *x = cJSON_CreateObject();
+    char dsk[48];
+    zw_dsk_to_str(e->dsk, dsk);
+    cJSON_AddStringToObject(x, "dsk", dsk);
+    cJSON_AddStringToObject(x, "name", e->name);
+    class_list(x, "classes", e->classes);
+    cJSON_AddNumberToObject(x, "class_bits", e->classes);
+    cJSON_AddStringToObject(x, "protocol", e->protocol == 1 ? "long_range" : "mesh");
+    cJSON_AddBoolToObject(x, "active", e->active != 0);
+    cJSON_AddNumberToObject(x, "node", e->node_id);
+    if (e->manufacturer_id || e->product_type || e->product_id) {
+        char hex[8];
+        snprintf(hex, sizeof(hex), "0x%04x", e->manufacturer_id);
+        cJSON_AddStringToObject(x, "manufacturer_id", hex);
+        const char *m = zw_manufacturer_name(e->manufacturer_id);
+        if (m) cJSON_AddStringToObject(x, "manufacturer", m);
+        snprintf(hex, sizeof(hex), "0x%04x", e->product_type);
+        cJSON_AddStringToObject(x, "product_type", hex);
+        snprintf(hex, sizeof(hex), "0x%04x", e->product_id);
+        cJSON_AddStringToObject(x, "product_id", hex);
+    }
+    return x;
+}
+
+/* the Security 2 part of /api/status */
+static cJSON *sec_status_json(const zw_ctrl_t *c)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "keys", c->s2_key_mask != 0);
+    const zw_s2_boot_t *b = &c->boot;
+    cJSON_AddStringToObject(o, "bootstrap", boot_state_str(b->state));
+    if (b->state != ZW_BOOT_IDLE) {
+        cJSON_AddNumberToObject(o, "node", b->node);
+        int32_t left = (int32_t)(b->deadline - c->now);
+        cJSON_AddNumberToObject(o, "left_s", left > 0 ? (left + 999) / 1000 : 0);
+        class_list(o, "requested", b->kex[3]);
+        class_list(o, "granting", b->granted);
+        if (b->state == ZW_BOOT_PIN) {
+            char dsk[48];
+            zw_ctrl_s2_prompt_dsk(c, dsk);
+            cJSON_AddStringToObject(o, "dsk_hint", dsk);
+        }
+    }
+    cJSON_AddBoolToObject(o, "code_ready", b->next_set);
+    if (b->result != ZW_BOOT_RES_NONE) {
+        cJSON *r = cJSON_AddObjectToObject(o, "last");
+        cJSON_AddBoolToObject(r, "ok", b->result == ZW_BOOT_RES_OK);
+        cJSON_AddNumberToObject(r, "node", b->result_node);
+        class_list(r, "granted", b->result_granted);
+        if (b->why[0]) cJSON_AddStringToObject(r, "why", b->why);
+    }
+    cJSON *ss = cJSON_AddObjectToObject(o, "smartstart");
+    cJSON_AddBoolToObject(ss, "listening", c->smart_listen);
+    cJSON_AddNumberToObject(ss, "entries", c->prov_count);
+    int waiting = 0;
+    for (int i = 0; i < c->prov_count; i++) waiting += c->prov[i].active && !c->prov[i].node_id;
+    cJSON_AddNumberToObject(ss, "waiting", waiting);
+    return o;
+}
+
 static cJSON *node_json(const zw_ctrl_t *c, const zw_node_t *n, bool detail)
 {
     uint32_t now_s = zw_ctrl_uptime_s(c);
@@ -398,6 +503,7 @@ static cJSON *node_json(const zw_ctrl_t *c, const zw_node_t *n, bool detail)
     }
     cJSON_AddBoolToObject(o, "sleeping", zw_node_is_sleeping(n));
     cJSON_AddBoolToObject(o, "long_range", in->id >= 256);
+    cJSON_AddItemToObject(o, "security", security_json(n, detail));
     cJSON_AddStringToObject(o, "device_class", zw_generic_class_name(in->generic));
     char hex[8];
     snprintf(hex, sizeof(hex), "0x%04x", in->manufacturer_id);
@@ -495,6 +601,7 @@ static cJSON *status_json(zw_ctrl_t *c, const zw_api_t *api)
         int32_t left = (int32_t)(c->incl_deadline - c->now);
         cJSON_AddNumberToObject(ct, "inclusion_left_s", left > 0 ? (left + 999) / 1000 : 0);
     }
+    cJSON_AddItemToObject(ct, "security", sec_status_json(c));
     cJSON_AddStringToObject(ct, "version", in->version);
     snprintf(hex, sizeof(hex), "%08lx", (unsigned long)in->home_id);
     cJSON_AddStringToObject(ct, "home_id", hex);
@@ -608,6 +715,7 @@ static const char *incl_refusal(const zw_ctrl_t *c)
     if (c->state != ZW_CTRL_READY) return "controller not ready (starting or disconnected)";
     if (zw_ctrl_nvm_busy(c)) return "controller backup in progress (radio off): try again in a few seconds";
     if (c->incl_state != ZW_INCL_IDLE) return "add/remove device is already running";
+    if (c->boot.state != ZW_BOOT_IDLE) return "the device just added is still setting up security: enter its PIN or skip that first";
     return NULL;
 }
 
@@ -643,6 +751,78 @@ static const char *json_str(cJSON *body, const char *key)
 {
     cJSON *x = body ? cJSON_GetObjectItemCaseSensitive(body, key) : NULL;
     return cJSON_IsString(x) ? x->valuestring : NULL;
+}
+
+/* GET /api/smartstart, POST /api/smartstart {code, name?, protocol?: "mesh"|"long_range"},
+ * POST /api/smartstart/remove {dsk}, POST /api/smartstart/active {dsk, active} */
+static int handle_smartstart(zw_ctrl_t *c, bool get, bool post, const char *sub, cJSON *body, char **out)
+{
+    if (get && !*sub) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON *l = cJSON_AddArrayToObject(o, "devices");
+        for (int i = 0; i < c->prov_count; i++) cJSON_AddItemToArray(l, prov_json(&c->prov[i]));
+        cJSON_AddBoolToObject(o, "listening", c->smart_listen);
+        cJSON_AddBoolToObject(o, "long_range", c->info.rf_region == RF_REGION_US_LR || c->info.rf_region == RF_REGION_EU_LR);
+        cJSON_AddNumberToObject(o, "max", ZW_MAX_PROV);
+        return reply(out, 200, o);
+    }
+    if (!post) return reply_msg(out, 405, "error", "use GET or POST");
+    if (!*sub) {
+        const char *code = json_str(body, "code");
+        if (!code) return reply_msg(out, 400, "error", "code (the QR code text or the DSK) is required");
+        zw_prov_t e;
+        memset(&e, 0, sizeof(e));
+        e.active = 1;
+        zw_qr_info_t q;
+        const char *why = NULL;
+        bool lr_ok = c->info.rf_region == RF_REGION_US_LR || c->info.rf_region == RF_REGION_EU_LR;
+        const char *proto = json_str(body, "protocol");
+        if (zw_qr_parse(code, &q, &why)) {
+            if (!q.smart_start) {
+                return reply_msg(out, 400, "error",
+                                 "this QR code is for Add device, not SmartStart: use it there instead");
+            }
+            memcpy(e.dsk, q.dsk, 16);
+            e.classes = q.classes & (S2_CLASS_UNAUTH | S2_CLASS_AUTH | S2_CLASS_ACCESS);
+            e.protocol = (q.protocols & 0x02) && lr_ok && !(proto && !strcmp(proto, "mesh")) ? 1 : 0;
+            if (q.have_product) {
+                e.manufacturer_id = q.manufacturer_id;
+                e.product_type = q.product_type;
+                e.product_id = q.product_id;
+            }
+        } else if (zw_dsk_parse(code, e.dsk)) {
+            /* a DSK alone: grant what it asks for */
+            e.classes = (uint8_t)json_int(body, "classes", S2_CLASS_UNAUTH | S2_CLASS_AUTH | S2_CLASS_ACCESS);
+            e.protocol = proto && !strcmp(proto, "long_range") ? 1 : 0;
+        } else {
+            return reply_msg(out, 400, "error", why && code[0] == '9' ? why : "not a Z-Wave QR code or DSK");
+        }
+        if (e.protocol == 1 && !lr_ok) return reply_msg(out, 409, "error", "the stick's region has no Long Range");
+        const char *name = json_str(body, "name");
+        if (name) zw_utf8_copy(e.name, sizeof(e.name), name);
+        zw_status_t st = zw_ctrl_prov_add(c, &e);
+        if (st == ZW_ERR_QUEUE_FULL) return reply_msg(out, 409, "error", "the SmartStart list is full");
+        if (st != ZW_OK) return reply_status(out, st);
+        return reply(out, 200, prov_json(&e));
+    }
+    uint8_t dsk[16];
+    const char *d = json_str(body, "dsk");
+    if (!d || !zw_dsk_parse(d, dsk)) return reply_msg(out, 400, "error", "dsk is required");
+    if (!strcmp(sub, "remove")) {
+        zw_status_t st = zw_ctrl_prov_remove(c, dsk);
+        return st == ZW_OK ? reply_msg(out, 200, "result", "ok") : reply_msg(out, 404, "error", "not on the list");
+    }
+    if (!strcmp(sub, "active")) {
+        for (int i = 0; i < c->prov_count; i++) {
+            if (memcmp(c->prov[i].dsk, dsk, 16)) continue;
+            zw_prov_t e = c->prov[i];
+            e.active = json_bool(body, "active", true);
+            zw_ctrl_prov_add(c, &e);
+            return reply_msg(out, 200, "result", "ok");
+        }
+        return reply_msg(out, 404, "error", "not on the list");
+    }
+    return reply_msg(out, 404, "error", "unknown SmartStart request");
 }
 
 static cJSON *assoc_json(const zw_node_t *n)
@@ -1525,7 +1705,35 @@ int zw_api_handle(zw_ctrl_t *c, const zw_api_t *api, const char *method, const c
     } else if (!strcmp(path, "/api/import") && post) {
         rc = import_json(c, body, out);
     } else if (!strcmp(path, "/api/inclusion/start") && post) {
-        rc = reply_incl(out, c, zw_ctrl_start_inclusion(c));
+        /* optional: the device's PIN, DSK or QR code, so no PIN prompt is needed */
+        const char *code = json_str(body, "code");
+        if (code && *code && incl_refusal(c)) {
+            rc = reply_msg(out, 409, "error", incl_refusal(c));
+        } else if (zw_ctrl_s2_preset(c, code) != ZW_OK) {
+            rc = reply_msg(out, 400, "error", "not a 5-digit PIN, DSK or Z-Wave QR code");
+        } else {
+            zw_status_t st = zw_ctrl_start_inclusion(c);
+            if (st != ZW_OK) zw_ctrl_s2_preset(c, NULL);
+            rc = reply_incl(out, c, st);
+        }
+    } else if (!strcmp(path, "/api/inclusion/pin") && post) {
+        const char *pin = json_str(body, "pin");
+        if (c->boot.state != ZW_BOOT_PIN) {
+            rc = reply_msg(out, 409, "error", "no device is waiting for a PIN");
+        } else if (zw_ctrl_s2_pin(c, pin) != ZW_OK) {
+            rc = reply_msg(out, 400, "error", "enter the 5 digits printed on the device (the start of its DSK)");
+        } else {
+            rc = reply_msg(out, 200, "result", "ok");
+        }
+    } else if (!strcmp(path, "/api/inclusion/security/cancel") && post) {
+        rc = zw_ctrl_s2_cancel(c) == ZW_OK ? reply_msg(out, 200, "result", "ok")
+                                           : reply_msg(out, 409, "error", "no key exchange is running");
+    } else if (!strcmp(path, "/api/security/selftest") && get) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddBoolToObject(o, "ok", zw_crypto_selftest());
+        rc = reply(out, 200, o);
+    } else if (!strcmp(path, "/api/smartstart") || !strncmp(path, "/api/smartstart/", 16)) {
+        rc = handle_smartstart(c, get, post, path[15] == '/' ? path + 16 : "", body, out);
     } else if (!strcmp(path, "/api/inclusion/stop") && post) {
         rc = reply_status(out, zw_ctrl_stop_inclusion(c));
     } else if (!strcmp(path, "/api/exclusion/start") && post) {

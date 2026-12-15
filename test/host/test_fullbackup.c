@@ -182,3 +182,135 @@ TEST(fullbackup_other_layout_keeps_names)
     cJSON_Delete(doc);
     h_deinit(h);
 }
+
+/* records saved by the firmware before S2 (layout 4) still load: the new fields start empty */
+TEST(node_info_v4_upgrade)
+{
+    zw_node_info_t in, out;
+    memset(&in, 0, sizeof(in));
+    in.id = 7;
+    snprintf(in.name, sizeof(in.name), "Hall");
+    in.cc_count = 3;
+    uint8_t raw[ZW_NODE_INFO_V4_SIZE];
+    memset(raw, 0xAA, sizeof(raw)); /* the old padding: whatever was there */
+    memcpy(raw, &in, ZW_NODE_INFO_V4_DATA);
+    CHECK(zw_node_info_upgrade(&out, raw, sizeof(raw), 4));
+    CHECK_EQ(out.id, 7);
+    CHECK_STR(out.name, "Hall");
+    CHECK_EQ(out.cc_count, 3);
+    CHECK_EQ(out.s2_granted, 0);
+    CHECK_EQ(out.sec_flags, 0);
+    CHECK(!zw_node_info_upgrade(&out, raw, sizeof(raw) - 1, 4));
+    CHECK(!zw_node_info_upgrade(&out, raw, sizeof(raw), 3));
+    CHECK(zw_node_info_upgrade(&out, &in, sizeof(in), ZW_NODE_INFO_VERSION));
+    CHECK(!zw_node_info_upgrade(&out, &in, sizeof(in), 4));
+}
+
+/* the S2 keys and SmartStart list travel in the file: a spare board talks to secure devices */
+TEST(fullbackup_security)
+{
+    h_init(&H);
+    harness_t *h = &H;
+    h_s2_keys(h);
+    sim_node_t *s = sim_add_switch(&h->sim, 0);
+    sim_s2_enable(&h->sim, s, S2_CLASS_UNAUTH);
+    CHECK(h_start_ready(h));
+    zw_ctrl_start_inclusion(&h->ctrl);
+    h_run(h, 500);
+    sim_press_button(&h->sim, s);
+    h_run(h, 10000);
+    zw_node_t *n = zw_ctrl_node(&h->ctrl, s->id);
+    CHECK(n && n->info.s2_granted == S2_CLASS_UNAUTH);
+    zw_prov_t e;
+    memset(&e, 0, sizeof(e));
+    for (int i = 0; i < 16; i++) e.dsk[i] = (uint8_t)(i * 9 + 1);
+    e.classes = S2_CLASS_AUTH;
+    e.protocol = 1;
+    e.active = 1;
+    snprintf(e.name, sizeof(e.name), "Gate");
+    zw_ctrl_prov_add(&h->ctrl, &e);
+    uint8_t keys[S2_KEY_COUNT][16];
+    memcpy(keys, h->ctrl.s2_pnk, sizeof(keys));
+
+    cJSON *doc = take_backup(h);
+    CHECK_EQ(cJSON_GetArraySize(cJSON_GetObjectItem(doc, "s2_keys")), S2_KEY_COUNT);
+    CHECK_EQ(cJSON_GetArraySize(cJSON_GetObjectItem(doc, "smartstart")), 1);
+
+    /* a spare board: other keys, no list */
+    uint8_t other[S2_KEY_COUNT][16];
+    memset(other, 0x5C, sizeof(other));
+    zw_ctrl_s2_set_keys(&h->ctrl, (const uint8_t(*)[16])other, 0x1F);
+    h->ctrl.prov_count = 0;
+    wipe_flash(h);
+    uint8_t *nvm = NULL;
+    size_t nvm_len = 0;
+    uint32_t home;
+    CHECK(zw_fullbackup_check(&h->ctrl, doc, &nvm, &nvm_len, &home) == NULL);
+    h->pending_full = doc;
+    h->full_loaded = -2;
+    int saves = h->key_saves;
+    CHECK_EQ(zw_ctrl_nvm_restore(&h->ctrl, nvm, nvm_len), ZW_OK);
+    free(nvm);
+    h_run(h, 15000);
+    CHECK_EQ(h->full_loaded, 1);
+    CHECK_EQ(h->key_saves, saves + 1);
+    CHECK_EQ(h->key_saved_mask, 0x1F);
+    CHECK(memcmp(h->ctrl.s2_pnk, keys, sizeof(keys)) == 0);
+    CHECK_EQ(h->ctrl.prov_count, 1);
+    CHECK_STR(h->ctrl.prov[0].name, "Gate");
+    CHECK_EQ(h->ctrl.prov[0].protocol, 1);
+    CHECK(memcmp(h->ctrl.prov[0].dsk, e.dsk, 16) == 0);
+    n = zw_ctrl_node(&h->ctrl, s->id);
+    CHECK(n && n->info.s2_granted == S2_CLASS_UNAUTH);
+    /* and it still talks to the device */
+    zw_ctrl_set_value(&h->ctrl, s->id, 0, CC_SWITCH_BINARY, 0, 1, 0);
+    h_run(h, 3000);
+    CHECK_EQ(s->sw, 0xFF);
+    cJSON_Delete(doc);
+    h->pending_full = NULL;
+    h_deinit(h);
+}
+
+/* a file from the firmware before S2 (layout 4): records come back without a new interview */
+TEST(fullbackup_from_v4_layout)
+{
+    h_init(&H);
+    harness_t *h = &H;
+    sim_add_switch(&h->sim, 2);
+    CHECK(h_start_ready(h));
+    h_run(h, 8000);
+    zw_ctrl_set_name(&h->ctrl, 2, "Lamp", "Den");
+    cJSON *doc = take_backup(h);
+    cJSON *ni = cJSON_GetObjectItem(doc, "node_info");
+    cJSON_ReplaceItemInObject(ni, "version", cJSON_CreateNumber(4));
+    cJSON_ReplaceItemInObject(ni, "size", cJSON_CreateNumber(ZW_NODE_INFO_V4_SIZE));
+    cJSON *it;
+    cJSON_ArrayForEach(it, cJSON_GetObjectItem(doc, "nodes"))
+    {
+        size_t len;
+        uint8_t *raw = zw_base64_decode(cJSON_GetObjectItem(it, "info")->valuestring, &len);
+        uint8_t old[ZW_NODE_INFO_V4_SIZE];
+        memset(old, 0, sizeof(old));
+        memcpy(old, raw, ZW_NODE_INFO_V4_DATA);
+        free(raw);
+        char *b64 = zw_base64_encode(old, sizeof(old));
+        cJSON_ReplaceItemInObject(it, "info", cJSON_CreateString(b64));
+        free(b64);
+    }
+    wipe_flash(h);
+    uint8_t *nvm = NULL;
+    size_t nvm_len = 0;
+    uint32_t home;
+    CHECK(zw_fullbackup_check(&h->ctrl, doc, &nvm, &nvm_len, &home) == NULL);
+    h->pending_full = doc;
+    h->full_loaded = -2;
+    CHECK_EQ(zw_ctrl_nvm_restore(&h->ctrl, nvm, nvm_len), ZW_OK);
+    free(nvm);
+    h_run(h, 15000);
+    zw_node_t *n = zw_ctrl_node(&h->ctrl, 2);
+    CHECK(n && n->info.state == ZW_NODE_READY && !strcmp(n->info.name, "Lamp"));
+    CHECK(!h_has_text(h, "names only"));
+    cJSON_Delete(doc);
+    h->pending_full = NULL;
+    h_deinit(h);
+}

@@ -17,7 +17,7 @@ CJSON    := $(or $(IDF_PATH),/opt/esp/idf)/components/json/cJSON
 BUILD    := build
 
 CC       ?= gcc
-CFLAGS   := -std=c11 -g -O1 -Wall -Wextra -Werror -Wno-unused-parameter \
+CFLAGS   := -MMD -MP -std=c11 -g -O1 -Wall -Wextra -Werror -Wno-unused-parameter \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             -D_DEFAULT_SOURCE -DZW_HOST_BUILD \
             -I$(CORE)/include -I$(CORE)/src -I$(HUB)/include -I$(CAM)/include -I$(NETSCAN)/include -I$(KASA)/include -I$(PRESENCE)/include -I$(MESHL)/include -I$(NETPLUG)/include -I$(TUYA)/include -I$(WEATHER)/include -I$(CJSON) -I.
@@ -106,3 +106,6 @@ run: $(BUILD)/tests
 
 clean:
 	rm -rf $(BUILD)
+
+# header dependencies from -MMD: a changed header rebuilds every file that includes it
+-include $(OBJS:.o=.d)

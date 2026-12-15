@@ -194,6 +194,23 @@ int main(void)
     cJSON *cams = cJSON_CreateObject();
     cJSON_AddItemToObject(cams, "cameras", cam_list_json(&CAMS, false));
     cJSON_AddItemToObject(all, "/api/cams", cams);
+    /* Security 2 for the pages: keys, the lamp shown as securely included, a SmartStart entry */
+    h_s2_keys(&H);
+    zw_node_t *lamp = zw_ctrl_node(&H.ctrl, 2);
+    lamp->info.s2_granted = S2_CLASS_AUTH | S2_CLASS_UNAUTH;
+    lamp->info.sec_flags = ZW_SEC_KNOWN | ZW_SEC_DSK | ZW_SEC_LIST;
+    for (int i = 0; i < 16; i++) lamp->info.dsk[i] = (uint8_t)(0x31 * i + 7);
+    lamp->info.sec_ccs[0] = 0x25;
+    lamp->info.sec_cc_count = 1;
+    zw_prov_t pe;
+    memset(&pe, 0, sizeof(pe));
+    for (int i = 0; i < 16; i++) pe.dsk[i] = (uint8_t)(0x11 * i + 3);
+    pe.classes = S2_CLASS_AUTH;
+    pe.protocol = 1;
+    pe.active = 1;
+    snprintf(pe.name, sizeof(pe.name), "Garage sensor");
+    zw_ctrl_prov_add(&H.ctrl, &pe);
+    add(all, "/api/smartstart");
     add(all, "/api/rules");
     add(all, "/api/status");
     add(all, "/api/nodes");

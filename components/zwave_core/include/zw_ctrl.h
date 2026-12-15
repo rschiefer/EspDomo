@@ -6,9 +6,11 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "zw_serialapi.h"
+#include "zw_s2.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -86,7 +88,11 @@ typedef struct {
 } zw_endpoint_t;
 
 /* Everything here is persisted; keep it plain data. Bump ZW_NODE_INFO_VERSION on layout change. */
-#define ZW_NODE_INFO_VERSION 4
+#define ZW_NODE_INFO_VERSION 5
+/* Records from before S2 (version 4): 444 bytes stored, of which the fields before s2_granted
+ * are the data and the rest was padding. zw_node_info_upgrade() reads either layout. */
+#define ZW_NODE_INFO_V4_SIZE 444u
+#define ZW_NODE_INFO_V4_DATA offsetof(zw_node_info_t, s2_granted)
 #define ZW_MAX_EP_ONLY_CCS 16
 typedef struct {
     uint16_t id;
@@ -111,7 +117,19 @@ typedef struct {
     uint8_t ep_only_versions[ZW_MAX_EP_ONLY_CCS];
     char name[ZW_NAME_LEN];
     char location[ZW_NAME_LEN];
+    /* v5: Security 2. s2_granted: the S2_CLASS_* keys it holds (0 = not securely included).
+     * sec_ccs: the command classes it takes only encrypted (S2 Commands Supported Report). */
+    uint8_t s2_granted;
+    uint8_t sec_flags;             /* ZW_SEC_* */
+    uint8_t sec_cc_count;
+    uint8_t sec_ccs[ZW_MAX_CCS];
+    uint8_t dsk[16];               /* its DSK (first 16 bytes of its public key), if bootstrapped */
+    uint8_t pad5_[1];
 } zw_node_info_t;
+#define ZW_SEC_KNOWN   0x01 /* the bootstrap ran (granted or not) */
+#define ZW_SEC_LIST    0x02 /* sec_ccs came from the device */
+#define ZW_SEC_DSK     0x04 /* dsk is set */
+#define ZW_SEC_FAILED  0x08 /* it asked for S2 but the bootstrap failed: included without security */
 
 typedef struct zw_ctrl zw_ctrl_t;
 
@@ -154,7 +172,11 @@ typedef struct {
     uint32_t timeout_ms;
     zw_cmd_done_fn done;
     void *arg;
+    uint8_t sec;                   /* ZW_CMD_SEC_* */
 } zw_cmd_t;
+#define ZW_CMD_SEC_AUTO  0 /* encrypted if the node is secure and takes the CC only that way */
+#define ZW_CMD_SEC_PLAIN 1
+#define ZW_CMD_SEC_TEMP  2 /* the bootstrap's temporary key */
 
 #define ZW_MAX_ASSOC_GROUPS 8
 #define ZW_MAX_ASSOC_MEMBERS 10
@@ -227,6 +249,15 @@ struct zw_node {
     uint32_t values_save_at;
     zw_assoc_group_t assoc[ZW_MAX_ASSOC_GROUPS]; /* read on demand (zw_ctrl_assoc_refresh) */
     bool assoc_refreshing;
+    /* Security 2: the head command waits for the node's nonce; the last encrypted command, to
+     * send again once if the node answers it with a Nonce Report (it couldn't decrypt it) */
+    bool s2_nonce_wait;
+    uint8_t s2_last[ZW_MAX_CMD_LEN];
+    uint8_t s2_last_len, s2_last_ep, s2_last_sec;
+    bool s2_last_retried;
+    uint32_t s2_last_at;
+    uint32_t s2_rx_fail;           /* frames it sent that couldn't be decrypted */
+    uint32_t s2_plain_dropped;     /* plain frames for its secure CCs, not believed */
 };
 
 typedef enum {
@@ -300,6 +331,20 @@ typedef struct {
     int32_t time_day;     /* TIME rules: local day it last ran (never twice a day) */
 } zw_rule_state_t;
 
+/* ---- SmartStart: devices that join by themselves, known by their DSK ---- */
+#define ZW_MAX_PROV 16
+#define ZW_PROV_VERSION 1
+typedef struct {
+    uint8_t dsk[16];
+    uint8_t classes;          /* S2_CLASS_* to grant */
+    uint8_t protocol;         /* 0 Z-Wave, 1 Z-Wave Long Range */
+    uint8_t active;           /* 0: ignore its requests */
+    uint8_t pad_;
+    uint16_t node_id;         /* once included */
+    uint16_t manufacturer_id, product_type, product_id;
+    char name[32];
+} zw_prov_t;
+
 typedef struct {
     /* Event sink (UI, logs). */
     void (*event)(void *ctx, const zw_event_t *ev);
@@ -322,6 +367,10 @@ typedef struct {
     /* A node is about to leave the registry (excluded, removed, re-included, gone from the
      * stick): n and its values are still valid here (optional). */
     void (*node_deleting)(void *ctx, const zw_ctrl_t *c, const zw_node_t *n);
+    /* The SmartStart provisioning list changed (optional). */
+    void (*save_prov)(void *ctx, const zw_prov_t *list, uint8_t count);
+    /* The S2 network keys were replaced (restore from a backup file): keep them (optional). */
+    void (*save_s2_keys)(void *ctx, const uint8_t pnk[S2_KEY_COUNT][16], uint8_t mask);
     void *ctx;
 } zw_ctrl_hooks_t;
 
@@ -350,6 +399,54 @@ typedef struct {
     uint8_t node_id_type;      /* 1 = 8-bit, 2 = 16-bit */
     bool tx_status_report;
 } zw_ctrl_info_t;
+
+/* ---- Security 2 bootstrap (key exchange right after a device joins) ---- */
+typedef enum {
+    ZW_BOOT_IDLE = 0,
+    ZW_BOOT_KEX_REPORT,   /* KEX Get sent, waiting for what it asks for */
+    ZW_BOOT_PUBKEY,       /* keys granted, waiting for its public key */
+    ZW_BOOT_PIN,          /* waiting for the user to type the PIN */
+    ZW_BOOT_ECHO,         /* temporary key made, waiting for its KEX Set echo */
+    ZW_BOOT_KEYS,         /* sending it the network keys */
+    ZW_BOOT_VERIFY,       /* key sent, waiting for it to prove it has it */
+} zw_boot_state_t;
+
+typedef enum {
+    ZW_BOOT_RES_NONE = 0,
+    ZW_BOOT_RES_OK,
+    ZW_BOOT_RES_FAILED,   /* included, but without security */
+} zw_boot_result_t;
+
+typedef struct {
+    uint8_t state;            /* zw_boot_state_t */
+    uint16_t node;
+    uint32_t deadline;        /* ms (c->now) */
+    uint8_t kex[4];           /* its KEX Report: flags, schemes, curves, keys */
+    uint8_t granted;          /* S2_CLASS_* we gave it */
+    uint8_t pending;          /* granted keys not yet sent and verified */
+    uint8_t current;          /* the key being sent */
+    uint8_t priv[32], pub[32], node_pub[32];
+    bool smart_start;
+    bool have_dsk;            /* the full DSK is known (QR code / SmartStart / typed): no prompt */
+    uint8_t dsk[16];
+    bool have_pin;
+    uint16_t pin;
+    uint8_t allowed;          /* SmartStart: the classes the provisioning entry grants (0 = any) */
+    /* its KEX Set echo, when it came while we waited for the PIN: read once the PIN is in */
+    uint8_t held[48];
+    uint8_t held_len;
+    /* the outcome of the last bootstrap, for the UI */
+    uint8_t result;           /* zw_boot_result_t */
+    uint16_t result_node;
+    uint8_t result_granted;
+    char why[80];
+    /* entered before Add device: used by the next classic inclusion */
+    bool next_set;
+    bool next_full;           /* next_dsk is a whole DSK, else only next_pin */
+    uint8_t next_dsk[16];
+    uint16_t next_pin;
+} zw_s2_boot_t;
+
 
 struct zw_ctrl {
     zw_engine_t engine;
@@ -427,6 +524,19 @@ struct zw_ctrl {
     zw_rule_state_t rule_state[ZW_MAX_RULES];
     uint8_t rule_count;
     int32_t clock_key;    /* last minute seen by zw_ctrl_set_clock (day*1440+min), -1 = none */
+
+    /* Security 2 */
+    zw_s2_t s2;
+    bool s2_ready;                        /* seeded */
+    uint8_t s2_pnk[S2_KEY_COUNT][16];     /* network keys (secret) */
+    uint8_t s2_key_mask;                  /* bit n: slot n set */
+    zw_s2_boot_t boot;
+
+    /* SmartStart */
+    zw_prov_t prov[ZW_MAX_PROV];
+    uint8_t prov_count;
+    bool smart_listen;                    /* listening for SmartStart requests */
+    int8_t incl_prov;                     /* the entry being included, -1 none */
 };
 
 /* ---- lifecycle ---- */
@@ -444,6 +554,9 @@ uint32_t zw_ctrl_next_timeout(zw_ctrl_t *c, uint32_t now);
 /* ---- registry ---- */
 zw_node_t *zw_ctrl_node(zw_ctrl_t *c, uint16_t id);
 /* Called from hooks.load_nodes. */
+/* Turn a stored node record of any known layout into the current one (true), or refuse it.
+ * Older records get the fields they lacked zeroed. */
+bool zw_node_info_upgrade(zw_node_info_t *out, const void *raw, size_t len, unsigned version);
 void zw_ctrl_restore_node(zw_ctrl_t *c, const zw_node_info_t *info);
 /* Save pending sleeping-node values now (before a reboot). */
 void zw_ctrl_flush_values(zw_ctrl_t *c);
@@ -466,6 +579,30 @@ zw_status_t zw_ctrl_set_region(zw_ctrl_t *c, uint8_t region);
 zw_status_t zw_ctrl_heal_node(zw_ctrl_t *c, uint16_t node_id);
 /* Heal every listening mesh node in turn. */
 zw_status_t zw_ctrl_heal_network(zw_ctrl_t *c);
+
+/* ---- Security 2 ----
+ * Seed once at start (32 bytes of real randomness), and give the network keys (secret: keep
+ * them in flash and in backups, or securely included devices must be paired again).
+ * mask: bit n = slot n (zw_s2_slot_t) is set. Without keys devices are included without S2. */
+void zw_ctrl_s2_seed(zw_ctrl_t *c, const uint8_t entropy[32]);
+void zw_ctrl_s2_set_keys(zw_ctrl_t *c, const uint8_t pnk[S2_KEY_COUNT][16], uint8_t mask);
+/* For the next Add device: the device's 5-digit PIN or its whole DSK (QR code / label), so no
+ * prompt is needed. NULL or "" clears it. ZW_ERR_INVALID if it is neither. */
+zw_status_t zw_ctrl_s2_preset(zw_ctrl_t *c, const char *pin_or_dsk);
+/* While boot.state is ZW_BOOT_PIN: the PIN printed on the device (first 5 digits of its DSK). */
+zw_status_t zw_ctrl_s2_pin(zw_ctrl_t *c, const char *pin);
+/* Stop the bootstrap: the device stays included, without security. */
+zw_status_t zw_ctrl_s2_cancel(zw_ctrl_t *c);
+/* The device's DSK with the first group hidden ("xxxxx-12345-..."), for the PIN prompt. */
+void zw_ctrl_s2_prompt_dsk(const zw_ctrl_t *c, char out[48]);
+const char *zw_s2_class_names(uint8_t classes, char *buf, size_t size);
+
+/* ---- SmartStart ---- */
+/* Add or update (same DSK) an entry; listening starts. */
+zw_status_t zw_ctrl_prov_add(zw_ctrl_t *c, const zw_prov_t *e);
+zw_status_t zw_ctrl_prov_remove(zw_ctrl_t *c, const uint8_t dsk[16]);
+/* At start, from flash (no save hook call). */
+void zw_ctrl_prov_restore(zw_ctrl_t *c, const zw_prov_t *list, uint8_t count);
 
 /* Set a value: cc = BASIC/SWITCH_BINARY/SWITCH_MULTILEVEL (value 0..99/255, 0/1),
  * CONFIGURATION (prop = param, size), WAKE_UP (interval s). Queues a Get to confirm. */

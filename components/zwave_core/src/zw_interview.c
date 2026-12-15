@@ -1,7 +1,7 @@
 /*
  * Node interview (non-secure).
  *
- * protocol info -> node info (NIF) -> manufacturer -> version -> CC versions -> Z-Wave+ ->
+ * protocol info -> node info (NIF) -> [S2 secure CCs] -> manufacturer -> version -> CC versions -> Z-Wave+ ->
  * endpoints -> endpoint capabilities -> wake-up setup -> lifeline association -> values -> done
  *
  * Each stage enqueues commands on the node queue followed by a barrier whose callback
@@ -16,7 +16,7 @@ static void run_stage(zw_ctrl_t *c, zw_node_t *n);
 
 const char *zw_interview_stage_str(uint8_t stage)
 {
-    static const char *names[] = {"protocol info", "node info",  "manufacturer", "version",
+    static const char *names[] = {"protocol info", "node info",  "security", "manufacturer", "version",
                                   "cc versions",   "z-wave+",    "endpoints",    "endpoint caps",
                                   "endpoint cc versions",       "wake up",      "lifeline",
                                   "values",        "done"};
@@ -235,6 +235,14 @@ static void run_stage(zw_ctrl_t *c, zw_node_t *n)
                 zw_cmd_t cmd = {.kind = ZW_CMD_KIND_NIF, .done = nif_done};
                 node_enqueue(c, n, &cmd);
             }
+            return;
+        case IV_SECURITY:
+            if (!n->info.s2_granted) break;
+            {
+                uint8_t cmd[] = {CC_SECURITY_2, S2_CMDS_SUPPORTED_GET};
+                node_send(c, n, 0, cmd, 2, CC_SECURITY_2, S2_CMDS_SUPPORTED_REPORT, NULL, NULL);
+            }
+            finish_stage(c, n);
             return;
         case IV_MANUFACTURER:
             if (!zw_node_has_cc(n, 0, CC_MANUFACTURER_SPECIFIC)) break;

@@ -20,6 +20,7 @@ void sim_init(sim_t *s)
     s->node_id_type = 1;
     s->region = RF_REGION_US;
     s->next_node_id = 2;
+    s->next_lr_id = 256;
     s->nvm_size = sizeof(s->nvm);
     for (size_t i = 0; i < sizeof(s->nvm); i++) s->nvm[i] = (uint8_t)(i * 7 + 3);
 }
@@ -254,31 +255,29 @@ sim_node_t *sim_add_bulb(sim_t *s, uint16_t id)
     return n;
 }
 
+/* CCs a securely included device still takes without encryption */
+static bool plain_ok(uint8_t cc)
+{
+    return cc == CC_SECURITY_2 || cc == 0x5E /* Z-Wave Plus Info */ || cc == 0x55 /* Transport Service */;
+}
+
 static size_t build_nif(const sim_node_t *n, uint8_t *b)
 {
     b[0] = n->basic;
     b[1] = n->generic;
     b[2] = n->specific;
-    memcpy(b + 3, n->ccs, n->n_ccs);
-    return 3u + n->n_ccs;
+    size_t k = 3;
+    for (int i = 0; i < n->n_ccs; i++)
+        if (!n->s2.joined || plain_ok(n->ccs[i])) b[k++] = n->ccs[i];
+    return k;
 }
 
-/* Deliver a command from node to host (ApplicationCommandHandler or bridge variant). */
-static void deliver(sim_t *s, sim_node_t *n, uint8_t ep, const uint8_t *cmd, uint8_t len, uint32_t delay)
-{
-    uint8_t full[64];
-    uint8_t fl = 0;
-    if (ep > 0) {
-        full[0] = CC_MULTI_CHANNEL;
-        full[1] = MC_CMD_ENCAP;
-        full[2] = ep;
-        full[3] = 0;
-        fl = 4;
-    }
-    memcpy(full + fl, cmd, len);
-    fl = (uint8_t)(fl + len);
+static void s2_send(sim_t *s, sim_node_t *n, zw_s2_slot_t slot, const uint8_t *plain, uint8_t len, uint32_t delay);
 
-    uint8_t pl[96];
+/* Put a frame from node to host on the wire (ApplicationCommandHandler or bridge variant). */
+static void deliver_raw(sim_t *s, sim_node_t *n, const uint8_t *full, uint8_t fl, uint32_t delay)
+{
+    uint8_t pl[128];
     size_t k = 0;
     pl[k++] = 0x00; /* rx status */
     if (s->use_bridge_cmd) {
@@ -292,6 +291,262 @@ static void deliver(sim_t *s, sim_node_t *n, uint8_t ep, const uint8_t *cmd, uin
     pl[k++] = 0xC4;                        /* rssi */
     push_frame(s, ZW_TYPE_REQ, s->use_bridge_cmd ? FUNC_BRIDGE_APPLICATION_CMD : FUNC_APPLICATION_COMMAND,
                pl, k, delay);
+}
+
+/* A command from node to host: Multi Channel wrapped for an endpoint, then encrypted when the
+ * device is securely included (except the few CCs it keeps plain). */
+static void deliver(sim_t *s, sim_node_t *n, uint8_t ep, const uint8_t *cmd, uint8_t len, uint32_t delay)
+{
+    uint8_t full[64];
+    uint8_t fl = 0;
+    if (ep > 0) {
+        full[0] = CC_MULTI_CHANNEL;
+        full[1] = MC_CMD_ENCAP;
+        full[2] = ep;
+        full[3] = 0;
+        fl = 4;
+    }
+    memcpy(full + fl, cmd, len);
+    fl = (uint8_t)(fl + len);
+    if (n->s2.joined && !plain_ok(full[0])) {
+        s2_send(s, n, zw_s2_highest_slot(n->id, n->s2.joined), full, fl, delay);
+        return;
+    }
+    deliver_raw(s, n, full, fl, delay);
+}
+
+/* ---- Security 2, device side ---- */
+
+static void s2_sync(sim_t *s, sim_node_t *n) { zw_s2_set_network(&n->s2.st, s->home_id, n->id); }
+
+static void s2_send(sim_t *s, sim_node_t *n, zw_s2_slot_t slot, const uint8_t *plain, uint8_t len, uint32_t delay)
+{
+    sim_s2_t *x = &n->s2;
+    uint8_t out[96];
+    s2_sync(s, n);
+    int r = x->n_pend ? S2_NEED_NONCE : zw_s2_encap(&x->st, 1, slot, plain, len, out, sizeof(out));
+    memcpy(x->last, plain, len);
+    x->last_len = len;
+    x->last_slot = (uint8_t)slot;
+    x->last_resent = false;
+    if (r > 0) {
+        deliver_raw(s, n, out, (uint8_t)r, delay);
+        return;
+    }
+    if (r != S2_NEED_NONCE || x->n_pend >= 4) return;
+    memcpy(x->pend[x->n_pend], plain, len);
+    x->pend_len[x->n_pend] = len;
+    x->pend_slot[x->n_pend] = (uint8_t)slot;
+    if (x->n_pend++ == 0) {
+        size_t k = zw_s2_nonce_get(&x->st, 1, out, sizeof(out));
+        x->nonce_gets++;
+        deliver_raw(s, n, out, (uint8_t)k, delay);
+    }
+}
+
+static void s2_flush(sim_t *s, sim_node_t *n, uint32_t delay)
+{
+    sim_s2_t *x = &n->s2;
+    int cnt = x->n_pend;
+    x->n_pend = 0;
+    for (int i = 0; i < cnt; i++) {
+        uint8_t out[96];
+        int r = zw_s2_encap(&x->st, 1, (zw_s2_slot_t)x->pend_slot[i], x->pend[i], x->pend_len[i], out, sizeof(out));
+        if (r > 0) deliver_raw(s, n, out, (uint8_t)r, delay + (uint32_t)i * 5);
+    }
+    if (!cnt && x->last_len && !x->last_resent) {
+        /* the host lost the SPAN: what it couldn't read goes again, once */
+        uint8_t out[96];
+        x->last_resent = true;
+        int r = zw_s2_encap(&x->st, 1, (zw_s2_slot_t)x->last_slot, x->last, x->last_len, out, sizeof(out));
+        if (r > 0) {
+            x->resends++;
+            deliver_raw(s, n, out, (uint8_t)r, delay);
+        }
+    }
+}
+
+static void s2_next_key(sim_t *s, sim_node_t *n, uint32_t delay)
+{
+    sim_s2_t *x = &n->s2;
+    if (x->keys_left) {
+        uint8_t k = (uint8_t)(x->keys_left & -x->keys_left); /* lowest first */
+        const uint8_t get[] = {CC_SECURITY_2, S2_NET_KEY_GET, k};
+        s2_send(s, n, S2_KEY_TEMP, get, sizeof(get), delay);
+        return;
+    }
+    const uint8_t end[] = {CC_SECURITY_2, S2_TRANSFER_END, 0x01};
+    s2_send(s, n, S2_KEY_TEMP, end, sizeof(end), delay);
+    x->joined = x->held;
+    x->join = SIM_JOIN_DONE;
+}
+
+static void node_handle(sim_t *s, sim_node_t *n, uint8_t ep, const uint8_t *d, uint8_t len, uint32_t delay);
+
+/* S2 commands that came encrypted */
+static void s2_secure_s2(sim_t *s, sim_node_t *n, const uint8_t *d, size_t len, zw_s2_slot_t used, uint32_t delay)
+{
+    sim_s2_t *x = &n->s2;
+    uint8_t cmd = d[1];
+    if (cmd == S2_KEX_REPORT && x->join == SIM_JOIN_ECHO && used == S2_KEY_TEMP && len >= 6) {
+        x->last_echo_keys = d[5];
+        if (!(d[2] & 0x01) || d[5] != x->request) {
+            const uint8_t f[] = {CC_SECURITY_2, S2_KEX_FAIL, KEX_FAIL_AUTH};
+            s2_send(s, n, S2_KEY_TEMP, f, sizeof(f), delay);
+            x->join = SIM_JOIN_IDLE;
+            return;
+        }
+        x->keys_left = x->granted;
+        x->held = 0;
+        x->join = SIM_JOIN_KEYS;
+        s2_next_key(s, n, delay);
+        return;
+    }
+    if (cmd == S2_NET_KEY_REPORT && x->join == SIM_JOIN_KEYS && used == S2_KEY_TEMP && len >= 19) {
+        uint8_t k = d[2];
+        zw_s2_slot_t sl = zw_s2_slot_for(n->id, k);
+        if (sl == S2_KEY_NONE) return;
+        zw_s2_set_key(&x->st, sl, d + 3);
+        x->keys_left &= (uint8_t)~k;
+        x->held |= k;
+        zw_s2_reset_span(&x->st, 1);
+        const uint8_t v[] = {CC_SECURITY_2, S2_NET_KEY_VERIFY};
+        s2_send(s, n, sl, v, sizeof(v), delay);
+        return;
+    }
+    if (cmd == S2_TRANSFER_END && x->join == SIM_JOIN_KEYS && used == S2_KEY_TEMP && len >= 3) {
+        if (d[2] & 0x02) s2_next_key(s, n, delay);
+        return;
+    }
+    if (cmd == S2_CMDS_SUPPORTED_GET && x->joined && used != S2_KEY_TEMP) {
+        uint8_t r[48] = {CC_SECURITY_2, S2_CMDS_SUPPORTED_REPORT};
+        uint8_t k = 2;
+        for (int i = 0; i < n->n_ccs && k < sizeof(r); i++)
+            if (!plain_ok(n->ccs[i])) r[k++] = n->ccs[i];
+        s2_send(s, n, used, r, k, delay);
+        return;
+    }
+}
+
+static void s2_handle(sim_t *s, sim_node_t *n, const uint8_t *d, uint8_t len, uint32_t delay)
+{
+    sim_s2_t *x = &n->s2;
+    if (!x->on || len < 2) return;
+    s2_sync(s, n);
+    uint8_t b[96];
+    switch (d[1]) {
+    case S2_NONCE_GET: {
+        size_t k = zw_s2_nonce_report(&x->st, 1, b, sizeof(b));
+        if (k) deliver_raw(s, n, b, (uint8_t)k, delay);
+        break;
+    }
+    case S2_NONCE_REPORT:
+        if (zw_s2_on_nonce_report(&x->st, 1, d, len)) s2_flush(s, n, delay);
+        break;
+    case S2_MSG_ENCAP: {
+        zw_s2_slot_t cands[S2_KEY_COUNT + 1];
+        int nc = 0;
+        if (x->st.temp_peer == 1 && x->join != SIM_JOIN_IDLE && x->join != SIM_JOIN_DONE) cands[nc++] = S2_KEY_TEMP;
+        for (int sl = S2_KEY_LR_ACCESS; sl >= 0; sl--)
+            if (zw_s2_has_key(&x->st, (zw_s2_slot_t)sl)) cands[nc++] = (zw_s2_slot_t)sl;
+        if (x->join == SIM_JOIN_DONE && x->st.temp_peer == 1) cands[nc++] = S2_KEY_TEMP; /* its last bootstrap frames */
+        uint8_t plain[64];
+        size_t pl = 0;
+        zw_s2_slot_t used = S2_KEY_NONE;
+        int r = nc ? zw_s2_decap(&x->st, 1, d, len, cands, nc, plain, sizeof(plain), &pl, &used) : S2_NO_SPAN;
+        if (r == S2_OK) {
+            x->secure_rx++;
+            if (pl >= 2 && plain[0] == CC_SECURITY_2) {
+                s2_secure_s2(s, n, plain, pl, used, delay);
+            } else if (pl >= 1 && used != S2_KEY_TEMP) {
+                x->rx_secure = true;
+                node_handle(s, n, 0, plain, (uint8_t)pl, delay);
+                x->rx_secure = false;
+            }
+        } else if (r == S2_NO_SPAN || r == S2_AUTH_FAILED) {
+            x->decrypt_fail++;
+            size_t k = zw_s2_nonce_report(&x->st, 1, b, sizeof(b));
+            if (k) deliver_raw(s, n, b, (uint8_t)k, delay);
+        }
+        break;
+    }
+    case S2_KEX_GET:
+        if (x->joined) break;
+        b[0] = CC_SECURITY_2; b[1] = S2_KEX_REPORT; b[2] = 0x00; b[3] = 0x02; b[4] = 0x01; b[5] = x->request;
+        deliver_raw(s, n, b, 6, delay);
+        break;
+    case S2_KEX_SET:
+        if (x->joined || len < 6) break;
+        if (x->kex_fail) {
+            b[0] = CC_SECURITY_2; b[1] = S2_KEX_FAIL; b[2] = x->kex_fail;
+            deliver_raw(s, n, b, 3, delay);
+            break;
+        }
+        if (x->silent_after_kex_set) {
+            n->unreachable = true;
+            break;
+        }
+        x->granted = d[5];
+        b[0] = CC_SECURITY_2; b[1] = S2_PUBKEY_REPORT; b[2] = 0x00;
+        memcpy(b + 3, x->pub, 32);
+        if (x->granted & (S2_CLASS_AUTH | S2_CLASS_ACCESS)) b[3] = b[4] = 0; /* the user types these (PIN) */
+        deliver_raw(s, n, b, 35, delay);
+        x->join = SIM_JOIN_PUB;
+        break;
+    case S2_PUBKEY_REPORT: {
+        if (x->join != SIM_JOIN_PUB || len < 35) break;
+        uint8_t secret[32];
+        zw_x25519(secret, x->priv, d + 3);
+        zw_s2_set_temp(&x->st, 1, secret, d + 3, x->pub);
+        x->join = SIM_JOIN_ECHO;
+        const uint8_t echo[] = {CC_SECURITY_2, S2_KEX_SET, 0x01, 0x02, 0x01, x->granted};
+        s2_send(s, n, S2_KEY_TEMP, echo, sizeof(echo), delay + 100);
+        break;
+    }
+    case S2_KEX_FAIL:
+        x->join = SIM_JOIN_IDLE;
+        zw_s2_clear_temp(&x->st);
+        break;
+    default:
+        break;
+    }
+}
+
+void sim_s2_enable(sim_t *s, sim_node_t *n, uint8_t classes)
+{
+    sim_s2_t *x = &n->s2;
+    x->on = true;
+    x->request = classes;
+    uint8_t seed[32];
+    for (int i = 0; i < 32; i++) seed[i] = (uint8_t)(0xA5 ^ (i * 29) ^ (int)(n - s->nodes) * 71);
+    memcpy(x->priv, seed, 32);
+    zw_x25519_base(x->pub, x->priv);
+    seed[0] ^= 0x5A;
+    zw_s2_init(&x->st, seed);
+    bool have = false;
+    for (int i = 0; i < n->n_ccs; i++)
+        if (n->ccs[i] == CC_SECURITY_2) have = true;
+    if (!have) add_cc(n, CC_SECURITY_2, 1);
+}
+
+void sim_s2_dsk(const sim_node_t *n, uint8_t dsk[16]) { memcpy(dsk, n->s2.pub, 16); }
+uint16_t sim_s2_pin(const sim_node_t *n) { return (uint16_t)(n->s2.pub[0] << 8 | n->s2.pub[1]); }
+
+bool sim_smart_start_request(sim_t *s, sim_node_t *n)
+{
+    if (!s->smart_listen || n->in_network) return false;
+    uint8_t pl[64];
+    size_t k = 0;
+    pl[k++] = n->s2.lr ? UPDATE_SMART_START_LR_HOME_ID : UPDATE_SMART_START_HOME_ID;
+    k += put_id(s, pl + k, 0);
+    pl[k++] = 0; /* rx status */
+    zw_dsk_nwi_home_id(n->s2.pub, pl + k);
+    k += 4;
+    size_t nl = build_nif(n, pl + k + 1);
+    pl[k] = (uint8_t)nl;
+    k += 1 + nl;
+    push_frame(s, ZW_TYPE_REQ, FUNC_APPLICATION_UPDATE, pl, k, 10);
+    return true;
 }
 
 void sim_send_report(sim_t *s, sim_node_t *n, uint8_t ep, const uint8_t *cmd, uint8_t len)
@@ -315,6 +570,14 @@ static void node_handle(sim_t *s, sim_node_t *n, uint8_t ep, const uint8_t *d, u
         n->last_len = len;
     }
     if (len < 1) return;
+    if (d[0] == CC_SECURITY_2) {
+        s2_handle(s, n, d, len, delay);
+        return;
+    }
+    if (n->s2.joined && !n->s2.rx_secure && !plain_ok(d[0])) {
+        n->s2.plain_ignored++;
+        return;
+    }
     uint8_t cc = d[0], cmd = len > 1 ? d[1] : 0;
     uint8_t r[48];
     uint8_t rl = 0;
@@ -767,7 +1030,30 @@ static void handle_host_frame(sim_t *s, const zw_frame_t *f)
         push_frame(s, ZW_TYPE_RES, f->func_id, pl, 3, 3);
         break;
     case FUNC_ADD_NODE:
+        if ((p[0] & 0x0F) == ADD_NODE_SMART_START_LISTEN) {
+            s->smart_listen = true;
+            s->adding = false;
+            break;
+        }
+        if ((p[0] & 0x0F) == ADD_NODE_SMART_START_DSK && f->len >= 10) {
+            s->smart_adds++;
+            s->smart_listen = false;
+            for (int i = 0; i < s->n_nodes; i++) {
+                sim_node_t *n = &s->nodes[i];
+                uint8_t nwi[4];
+                if (n->in_network || !n->s2.on) continue;
+                zw_dsk_nwi_home_id(n->s2.pub, nwi);
+                if (memcmp(nwi, p + 2, 4)) continue;
+                n->s2.lr = (p[0] & ADD_NODE_OPT_LONG_RANGE) != 0;
+                s->adding = true;
+                s->add_cb = p[1];
+                sim_press_button(s, n);
+                break;
+            }
+            break;
+        }
         if (p[0] == ADD_NODE_STOP || (p[0] & 0x0F) == ADD_NODE_STOP) {
+            s->smart_listen = false;
             s->adding = false;
             s->add_stops++;
             if (f->len >= 2 && p[1]) {
@@ -779,6 +1065,7 @@ static void handle_host_frame(sim_t *s, const zw_frame_t *f)
             push_frame(s, ZW_TYPE_REQ, f->func_id, pl, 4, 10);
         } else {
             s->adding = true;
+            s->smart_listen = false; /* classic add mode replaces SmartStart listening */
             s->add_cb = p[1];
             pl[0] = p[1]; pl[1] = ADD_STATUS_READY; pl[2] = 0; pl[3] = 0;
             push_frame(s, ZW_TYPE_REQ, f->func_id, pl, 4, 10);
@@ -868,7 +1155,7 @@ void sim_press_button(sim_t *s, sim_node_t *n)
             push_frame(s, ZW_TYPE_REQ, FUNC_ADD_NODE, pl, 4, 2000);
             return;
         }
-        n->id = s->next_node_id++;
+        n->id = n->s2.lr ? s->next_lr_id++ : s->next_node_id++;
         n->in_network = true;
         n->awake = true;
         k = 0;

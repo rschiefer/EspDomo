@@ -137,6 +137,7 @@ void ctrl_delete_node(zw_ctrl_t *c, uint16_t id)
         if (n->info.id != id) continue;
         if (c->hooks.node_deleting) c->hooks.node_deleting(c->hooks.ctx, c, n);
         node_abort_all(c, n);
+        sec_on_node_deleted(c, id);
         memmove(&c->nodes[i], &c->nodes[i + 1], sizeof(c->nodes[0]) * (size_t)(c->node_count - i - 1));
         c->node_count--;
         c->nodes[c->node_count] = NULL;
@@ -197,6 +198,22 @@ void zw_ctrl_restore_values(zw_ctrl_t *c, uint16_t node_id, const zw_value_t *va
         n->values[i].updated = 0;
     }
     n->value_count = count;
+}
+
+_Static_assert(ZW_NODE_INFO_V4_DATA <= ZW_NODE_INFO_V4_SIZE, "v4 node record layout");
+
+bool zw_node_info_upgrade(zw_node_info_t *out, const void *raw, size_t len, unsigned version)
+{
+    memset(out, 0, sizeof(*out));
+    if (version == ZW_NODE_INFO_VERSION && len == sizeof(*out)) {
+        memcpy(out, raw, sizeof(*out));
+        return true;
+    }
+    if (version == 4 && len == ZW_NODE_INFO_V4_SIZE) {
+        memcpy(out, raw, ZW_NODE_INFO_V4_DATA);
+        return true;
+    }
+    return false;
 }
 
 void zw_ctrl_restore_node(zw_ctrl_t *c, const zw_node_info_t *info)
@@ -561,6 +578,12 @@ static void handle_app_command(zw_ctrl_t *c, uint16_t src, const uint8_t *cmd, s
         interview_start(c, n, IV_PROTOCOL_INFO);
     }
     node_seen(c, n);
+    if (sec_on_command(c, n, cmd, len)) return;
+    if (!sec_plain_ok(c, n, cmd[0])) {
+        /* a securely included device sends these encrypted: a plain one is someone else's */
+        n->s2_plain_dropped++;
+        return;
+    }
     node_on_command(c, n, 0, cmd, len);
 }
 
@@ -599,7 +622,12 @@ static void incl_finish_add(zw_ctrl_t *c)
     }
     n->awake = true; /* nodes stay awake right after inclusion */
     ctrl_emit(c, ZW_EVT_NODE_ADDED, id, NULL, "node %u added", id);
-    interview_start(c, n, IV_PROTOCOL_INFO);
+    if (sec_boot_wants(c, n)) {
+        sec_boot_start(c, n); /* the interview follows the key exchange */
+    } else {
+        c->incl_prov = -1;
+        interview_start(c, n, IV_PROTOCOL_INFO);
+    }
 }
 
 /* Add/remove ended without a node: leave add/remove mode and report why. */
@@ -797,6 +825,10 @@ static void handle_app_update(zw_ctrl_t *c, const uint8_t *p, size_t len)
     case UPDATE_DELETE_DONE:
         if (k) ctrl_log(c, id, "controller reports node %u deleted", id);
         break;
+    case UPDATE_SMART_START_HOME_ID:
+    case UPDATE_SMART_START_LR_HOME_ID:
+        sec_smart_update(c, status, p, len);
+        break;
     case UPDATE_NEW_ID_ASSIGNED:
         if (k) ctrl_log(c, id, "controller reports new node id %u", id);
         break;
@@ -912,6 +944,9 @@ void zw_ctrl_init(zw_ctrl_t *c, const zw_port_t *port, const zw_ctrl_hooks_t *ho
     c->info.rf_region = 0xFF;
     c->info.node_id_type = 1;
     c->clock_key = -1;
+    uint8_t zero[32] = {0};
+    zw_s2_init(&c->s2, zero); /* zw_ctrl_s2_seed adds real entropy */
+    c->incl_prov = -1;
 }
 
 void zw_ctrl_deinit(zw_ctrl_t *c)
@@ -966,6 +1001,7 @@ void zw_ctrl_start(zw_ctrl_t *c, uint32_t now)
     for (int i = 0; i < c->node_count; i++) node_abort_all(c, c->nodes[i]);
     c->incl_state = ZW_INCL_IDLE;
     c->incl_grace_func = 0;
+    c->smart_listen = false;
     heal_cancel(c);
     c->startup_retry = false;
     c->soft_reset_wait = false;
@@ -985,6 +1021,7 @@ void zw_ctrl_stop(zw_ctrl_t *c)
     for (int i = 0; i < c->node_count; i++) node_abort_all(c, c->nodes[i]);
     c->incl_state = ZW_INCL_IDLE;
     c->incl_grace_func = 0;
+    c->smart_listen = false;
     heal_cancel(c);
     c->startup_retry = false;
     c->soft_reset_wait = false;
@@ -1151,7 +1188,11 @@ void zw_ctrl_poll(zw_ctrl_t *c, uint32_t now)
     }
 
     for (int i = 0; i < c->node_count; i++) node_poll(c, c->nodes[i]);
-    if (c->state == ZW_CTRL_READY) rules_poll(c);
+    sec_poll(c);
+    if (c->state == ZW_CTRL_READY) {
+        rules_poll(c);
+        sec_smart_listen(c);
+    }
     noise_poll(c, now);
     nbrs_poll(c, now);
     for (int i = 0; i < c->node_count; i++) node_kick(c, c->nodes[i]);
@@ -1170,6 +1211,10 @@ uint32_t zw_ctrl_next_timeout(zw_ctrl_t *c, uint32_t now)
     if (c->startup_retry) MIN_DEADLINE(c->startup_retry_at);
     if (c->soft_reset_wait) MIN_DEADLINE(c->soft_reset_at);
     if (c->incl_state != ZW_INCL_IDLE) MIN_DEADLINE(c->incl_deadline);
+    {
+        uint32_t st = sec_next_timeout(c);
+        if (st < t) t = st;
+    }
     for (int i = 0; i < c->node_count; i++) {
         uint32_t nt = node_next_timeout(c, c->nodes[i]);
         if (nt < t) t = nt;
@@ -1201,6 +1246,7 @@ static zw_status_t start_add_remove(zw_ctrl_t *c, uint8_t func, zw_incl_state_t 
 {
     if (c->state != ZW_CTRL_READY || zw_ctrl_nvm_busy(c)) return ZW_ERR_INVALID;
     if (c->incl_state != ZW_INCL_IDLE) return ZW_ERR_INVALID;
+    if (c->boot.state != ZW_BOOT_IDLE) return ZW_ERR_INVALID; /* the last one is still getting its keys */
     zw_request_t req;
     zw_request_init(&req, func);
     req.payload[0] = ADD_NODE_ANY | ADD_NODE_OPT_HIGH_POWER | ADD_NODE_OPT_NETWORK_WIDE;
@@ -1217,7 +1263,37 @@ static zw_status_t start_add_remove(zw_ctrl_t *c, uint8_t func, zw_incl_state_t 
     c->incl_result = ZW_INCL_RES_NONE;
     c->incl_grace_func = 0;
     c->incl_deadline = c->now + ZW_INCLUSION_TIMEOUT_MS;
+    c->smart_listen = false; /* add/remove mode replaces SmartStart listening */
+    c->incl_prov = -1;
     set_incl_state(c, st, 0);
+    return ZW_OK;
+}
+
+/* A device on the SmartStart list asked to join: include it by its home ids (the stick then
+ * reports the add as for a button press). */
+zw_status_t ctrl_start_smart(zw_ctrl_t *c, const uint8_t nwi[4], const uint8_t auth[4], bool long_range)
+{
+    if (c->state != ZW_CTRL_READY || zw_ctrl_nvm_busy(c) || c->incl_state != ZW_INCL_IDLE) return ZW_ERR_INVALID;
+    zw_request_t req;
+    zw_request_init(&req, FUNC_ADD_NODE);
+    req.payload[0] = ADD_NODE_SMART_START_DSK | ADD_NODE_OPT_HIGH_POWER | ADD_NODE_OPT_NETWORK_WIDE |
+                     (long_range ? ADD_NODE_OPT_LONG_RANGE : 0);
+    req.payload[1] = 0;
+    memcpy(&req.payload[2], nwi, 4);
+    memcpy(&req.payload[6], auth, 4);
+    req.len = 10;
+    req.cb_id_offset = 1;
+    req.expect_response = false;
+    req.done = incl_start_done;
+    req.ctx = c;
+    zw_status_t s = ctrl_submit(c, &req);
+    if (s != ZW_OK) return s;
+    c->incl_node_id = 0;
+    c->incl_have_nif = false;
+    c->incl_result = ZW_INCL_RES_NONE;
+    c->incl_grace_func = 0;
+    c->incl_deadline = c->now + ZW_INCLUSION_TIMEOUT_MS;
+    set_incl_state(c, ZW_INCL_INCLUDING, 0);
     return ZW_OK;
 }
 

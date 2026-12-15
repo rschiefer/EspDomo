@@ -81,6 +81,16 @@ void node_apply_nif(zw_ctrl_t *c, zw_node_t *n, const uint8_t *nif, size_t len)
         }
         count++;
     }
+    /* a securely included device lists only its plain CCs: keep the encrypted ones */
+    for (uint8_t i = 0; i < n->info.sec_cc_count && count < ZW_MAX_CCS; i++) {
+        uint8_t cc = n->info.sec_ccs[i];
+        bool dup = false;
+        for (int k = 0; k < count; k++) dup |= ccs[k] == cc;
+        if (dup) continue;
+        ccs[count] = cc;
+        vers[count] = zw_node_cc_version(n, cc);
+        count++;
+    }
     memcpy(n->info.ccs, ccs, count);
     memcpy(n->info.cc_versions, vers, count);
     n->info.cc_count = count;
@@ -138,24 +148,47 @@ static void complete_head(zw_ctrl_t *c, zw_node_t *n, zw_cmd_result_t res)
 
 static bool send_data_ok(const zw_frame_t *res) { return res->len >= 1 && res->payload[0] != 0; }
 
+/* The most a SendData carries for a mesh node (the stick's frame limit). */
+#define ZW_MAX_SEND_DATA 46
+
+/* SendData payload: [node id, length, command, tx options, callback id]. With a key slot the
+ * command (and its Multi Channel wrapper) goes inside an S2 frame. Returns the payload length,
+ * or a negative zw_s2_err_t (S2_NEED_NONCE: get the node's nonce first). */
+static int build_send_data_sec(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *data, uint8_t len,
+                               zw_s2_slot_t slot, uint8_t *out)
+{
+    uint8_t plain[ZW_MAX_CMD_LEN + 4];
+    size_t pl = 0;
+    if (ep > 0) {
+        plain[pl++] = CC_MULTI_CHANNEL;
+        plain[pl++] = MC_CMD_ENCAP;
+        plain[pl++] = 0x00; /* source endpoint */
+        plain[pl++] = ep;
+    }
+    memcpy(&plain[pl], data, len);
+    pl += len;
+    size_t k = put_node_id(c, out, n->info.id);
+    uint8_t *lenp = &out[k++];
+    if (slot != S2_KEY_NONE) {
+        int r = sec_wrap(c, n, slot, plain, pl, &out[k], ZW_MAX_SEND_DATA);
+        if (r < 0) return r;
+        k += (size_t)r;
+        *lenp = (uint8_t)r;
+    } else {
+        memcpy(&out[k], plain, pl);
+        k += pl;
+        *lenp = (uint8_t)pl;
+    }
+    out[k++] = TX_OPTIONS_DEFAULT;
+    out[k++] = 0; /* callback id (stamped by engine) */
+    return (int)k;
+}
+
 static size_t build_send_data(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *data,
                               uint8_t len, uint8_t *out)
 {
-    size_t k = put_node_id(c, out, n->info.id);
-    uint8_t *lenp = &out[k++];
-    size_t start = k;
-    if (ep > 0) {
-        out[k++] = CC_MULTI_CHANNEL;
-        out[k++] = MC_CMD_ENCAP;
-        out[k++] = 0x00; /* source endpoint */
-        out[k++] = ep;
-    }
-    memcpy(&out[k], data, len);
-    k += len;
-    *lenp = (uint8_t)(k - start);
-    out[k++] = TX_OPTIONS_DEFAULT;
-    out[k++] = 0; /* callback id (stamped by engine) */
-    return k;
+    int k = build_send_data_sec(c, n, ep, data, len, S2_KEY_NONE, out);
+    return k > 0 ? (size_t)k : 0;
 }
 
 /* The transmit report after [callback id, status, time x2] (sticks that give one):
@@ -254,6 +287,15 @@ static void send_done(void *ctx, zw_status_t st, const zw_frame_t *res, const zw
     if (tx_status == TX_STATUS_OK) {
         node_seen(c, n);
         zw_cmd_t *cmd = &n->queue[n->q_head];
+        if (sec_tx_slot(c, n, cmd->sec, cmd->data, cmd->len) != S2_KEY_NONE) {
+            /* it may answer with a Nonce Report if it couldn't decrypt: then it goes again once */
+            memcpy(n->s2_last, cmd->data, cmd->len);
+            n->s2_last_len = cmd->len;
+            n->s2_last_ep = cmd->endpoint;
+            n->s2_last_sec = cmd->sec;
+            n->s2_last_at = c->now;
+            n->s2_last_retried = false;
+        }
         if (cmd->expect_cc) {
             n->waiting_report = true;
             n->report_deadline = c->now + (cmd->timeout_ms ? cmd->timeout_ms : ZW_REPORT_TIMEOUT_MS);
@@ -334,7 +376,9 @@ static void send_nmi(zw_ctrl_t *c, zw_node_t *n)
     static const uint8_t nmi[] = {CC_WAKE_UP, WAKEUP_NO_MORE_INFO};
     zw_request_t req;
     zw_request_init(&req, FUNC_SEND_DATA);
-    req.len = (uint8_t)build_send_data(c, n, 0, nmi, sizeof(nmi), req.payload);
+    int k = build_send_data_sec(c, n, 0, nmi, sizeof(nmi), sec_tx_slot(c, n, ZW_CMD_SEC_AUTO, nmi, sizeof(nmi)), req.payload);
+    if (k <= 0) k = (int)build_send_data(c, n, 0, nmi, sizeof(nmi), req.payload); /* no SPAN: plain */
+    req.len = (uint8_t)k;
     req.cb_id_offset = (int16_t)(req.len - 1);
     req.expect_callback = true;
     req.callback_timeout_ms = SEND_DATA_CALLBACK_TIMEOUT_MS;
@@ -343,6 +387,45 @@ static void send_nmi(zw_ctrl_t *c, zw_node_t *n)
         node_send_direct(c, n, 0, nmi, sizeof(nmi)); /* the queue is full: as before, no report */
     n->awake = false;
     node_set_status(c, n, ZW_STATUS_ASLEEP);
+}
+
+/* the Nonce Get went out: the Nonce Report ends the wait (node_s2_nonce), its absence the deadline */
+static void nonce_get_done(void *ctx, zw_status_t st, const zw_frame_t *res, const zw_frame_t *cb)
+{
+    zw_send_slot_t *slot = ctx;
+    zw_ctrl_t *c = slot->c;
+    zw_node_t *n = zw_ctrl_node(c, slot->node_id);
+    if (!n || !n->in_flight || !n->s2_nonce_wait || n->send_seq != slot->seq || st == ZW_ERR_ABORTED) return;
+    uint8_t tx_status = (st == ZW_OK && cb && cb->len >= 2) ? cb->payload[1] : 0xFF;
+    if (tx_status == TX_STATUS_OK) return;
+    n->s2_nonce_wait = false;
+    n->waiting_report = false;
+    if (zw_node_is_sleeping(n)) {
+        n->in_flight = false;
+        node_set_awake(c, n, false);
+        return;
+    }
+    n->tx_failed++;
+    ctrl_log(c, n->info.id, "node %u: nonce request not delivered", n->info.id);
+    complete_head(c, n, ZW_CMD_TX_FAILED);
+    node_kick(c, n);
+}
+
+void node_s2_nonce(zw_ctrl_t *c, zw_node_t *n)
+{
+    if (n->s2_nonce_wait) {
+        n->s2_nonce_wait = false;
+        n->in_flight = false;
+        n->waiting_report = false;
+        node_kick(c, n);
+        return;
+    }
+    /* unasked: it couldn't decrypt what we just sent. Once, send it again with a new SPAN. */
+    if (n->s2_last_len && !n->s2_last_retried && (uint32_t)(c->now - n->s2_last_at) < 3000u) {
+        n->s2_last_retried = true;
+        ctrl_log(c, n->info.id, "node %u: it couldn't decrypt, sending again", n->info.id);
+        node_send_direct_sec(c, n, n->s2_last_ep, n->s2_last, n->s2_last_len, n->s2_last_sec);
+    }
 }
 
 void node_kick(zw_ctrl_t *c, zw_node_t *n)
@@ -371,7 +454,33 @@ void node_kick(zw_ctrl_t *c, zw_node_t *n)
             req.done = nif_req_done;
         } else {
             zw_request_init(&req, FUNC_SEND_DATA);
-            req.len = (uint8_t)build_send_data(c, n, cmd->endpoint, cmd->data, cmd->len, req.payload);
+            zw_s2_slot_t slot = sec_tx_slot(c, n, cmd->sec, cmd->data, cmd->len);
+            int k = build_send_data_sec(c, n, cmd->endpoint, cmd->data, cmd->len, slot, req.payload);
+            if (k == S2_NEED_NONCE) {
+                /* ask for its nonce; the command goes when the Nonce Report comes */
+                uint8_t ng[4];
+                size_t nl = sec_nonce_get(c, n, ng, sizeof(ng));
+                k = build_send_data_sec(c, n, 0, ng, (uint8_t)nl, S2_KEY_NONE, req.payload);
+                req.len = (uint8_t)k;
+                req.cb_id_offset = (int16_t)(req.len - 1);
+                req.expect_callback = true;
+                req.callback_timeout_ms = SEND_DATA_CALLBACK_TIMEOUT_MS;
+                req.response_ok = send_data_ok;
+                req.done = nonce_get_done;
+                if (ctrl_submit_slot(c, &req, n->info.id, n->send_seq, true) != ZW_OK) return;
+                n->in_flight = true;
+                n->waiting_report = true;
+                n->s2_nonce_wait = true;
+                n->report_deadline = c->now + ZW_REPORT_TIMEOUT_MS;
+                continue;
+            }
+            if (k < 0) {
+                ctrl_log(c, n->info.id, "node %u: can't encrypt the command (%s)", n->info.id,
+                         k == S2_TOO_BIG ? "too long" : k == S2_NO_KEY ? "no key" : "error");
+                complete_head(c, n, ZW_CMD_TX_FAILED);
+                continue;
+            }
+            req.len = (uint8_t)k;
             req.cb_id_offset = (int16_t)(req.len - 1);
             req.expect_callback = true;
             req.callback_timeout_ms = SEND_DATA_CALLBACK_TIMEOUT_MS;
@@ -411,7 +520,11 @@ void node_poll(zw_ctrl_t *c, zw_node_t *n)
     if (n->radio_dirty && time_reached(c->now, n->radio_save_at)) node_save_radio(c, n);
     if (n->waiting_report && time_reached(c->now, n->report_deadline)) {
         zw_cmd_t *cmd = &n->queue[n->q_head];
-        if (cmd->kind == ZW_CMD_KIND_NIF) {
+        if (n->s2_nonce_wait) {
+            n->s2_nonce_wait = false;
+            ctrl_log(c, n->info.id, "node %u: no nonce (Security 2) received", n->info.id);
+            complete_head(c, n, ZW_CMD_TX_FAILED);
+        } else if (cmd->kind == ZW_CMD_KIND_NIF) {
             ctrl_log(c, n->info.id, "node %u: no node info received", n->info.id);
             complete_head(c, n, ZW_CMD_TX_FAILED);
         } else {
@@ -469,6 +582,12 @@ zw_status_t node_enqueue(zw_ctrl_t *c, zw_node_t *n, const zw_cmd_t *cmd)
 zw_status_t node_send(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *data, uint8_t len,
                       uint8_t expect_cc, uint8_t expect_cmd, zw_cmd_done_fn done, void *arg)
 {
+    return node_send_ex(c, n, ep, data, len, expect_cc, expect_cmd, done, arg, ZW_CMD_SEC_AUTO);
+}
+
+zw_status_t node_send_ex(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *data, uint8_t len,
+                         uint8_t expect_cc, uint8_t expect_cmd, zw_cmd_done_fn done, void *arg, uint8_t sec)
+{
     if (len > ZW_MAX_CMD_LEN || len == 0) return ZW_ERR_INVALID;
     zw_cmd_t cmd;
     memset(&cmd, 0, sizeof(cmd));
@@ -480,6 +599,7 @@ zw_status_t node_send(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *dat
     cmd.expect_cmd = expect_cmd;
     cmd.done = done;
     cmd.arg = arg;
+    cmd.sec = sec;
     return node_enqueue(c, n, &cmd);
 }
 
@@ -495,9 +615,20 @@ zw_status_t node_barrier(zw_ctrl_t *c, zw_node_t *n, zw_cmd_done_fn done, void *
 
 zw_status_t node_send_direct(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *data, uint8_t len)
 {
+    return node_send_direct_sec(c, n, ep, data, len, ZW_CMD_SEC_AUTO);
+}
+
+/* Not queued (replies). Encrypted the same way queued commands are; if the SPAN isn't there
+ * yet it goes through the queue instead, which asks for the nonce first. */
+zw_status_t node_send_direct_sec(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *data, uint8_t len, uint8_t sec)
+{
     zw_request_t req;
     zw_request_init(&req, FUNC_SEND_DATA);
-    req.len = (uint8_t)build_send_data(c, n, ep, data, len, req.payload);
+    zw_s2_slot_t slot = sec_tx_slot(c, n, sec, data, len);
+    int k = build_send_data_sec(c, n, ep, data, len, slot, req.payload);
+    if (k == S2_NEED_NONCE) return node_send_ex(c, n, ep, data, len, 0, 0, NULL, NULL, sec);
+    if (k < 0) return ZW_ERR_INVALID;
+    req.len = (uint8_t)k;
     /* callback id 0: controller sends no callback */
     return zw_engine_submit(&c->engine, &req);
 }

@@ -684,6 +684,57 @@ def main():
     rows = json.loads(ctx.eval('JSON.stringify(__find(document.getElementById("savedBackups"), (e) => e.className === "actions saved").map((e) => e.textContent))'))
     check(len(rows) == 2 and "network " not in rows[0] and "network 00c0ffee" in rows[1], f"this network's backups listed first {rows}")
     check(errors() == [], "no errors in settings")
+    # Security 2: the lock badge, the PIN prompt after a device joins, and how it ended
+    ctx.eval('closeModals()')
+    check("🔒 S2 Authenticated" in ctx.eval(f'{card("Lamp")}.textContent'), "a securely included device shows its lock")
+    ctx.eval('__api["/api/status"].controller.security = {keys: true, bootstrap: "pin", node: 10, left_s: 200, '
+             'granting: ["S2 Authenticated"], dsk_hint: "xxxxx-11111-22222-33333-44444-55555-66666-77777"}; refreshStatus()')
+    for _ in range(3):
+        ctx.eval("0")
+    sb = ctx.eval('document.getElementById("secBanner").classList.contains("show") + "|" + document.getElementById("secBanner").textContent')
+    check(sb.startswith("true|") and "enter its PIN" in sb and "…11111-22222" in sb and "S2 Authenticated" in sb, f"PIN prompt ({sb[:140]})")
+    secbtn = lambda t: f'__find(document.getElementById("secBanner"), (e) => e.tagName === "BUTTON" && e.textContent === {json.dumps(t)})[0]'
+    secpin = '__find(document.getElementById("secBanner"), (e) => e.tagName === "INPUT")[0]'
+    ctx.eval(f'{secpin}.value = "123"; {secbtn("Confirm")}.click()')
+    ctx.eval("0")
+    check(posts() == [], "a short PIN isn't sent")
+    ctx.eval(f'{secpin}.value = "01234"; {secbtn("Confirm")}.click()')
+    ctx.eval("0")
+    p = posts()
+    check(p and p[0]["path"] == "/api/inclusion/pin" and p[0]["body"] == {"pin": "01234"}, f"PIN sent -> {p}")
+    ctx.eval(f'{secbtn("Without security")}.click()')
+    ctx.eval("0")
+    p = posts()
+    check(p and p[0]["path"] == "/api/inclusion/security/cancel", f"skip security -> {p}")
+    ctx.eval('__api["/api/status"].controller.security = {keys: true, bootstrap: "idle", '
+             'last: {ok: false, node: 10, granted: [], why: "the PIN didn\'t match the device"}}; refreshStatus()')
+    for _ in range(3):
+        ctx.eval("0")
+    sb = ctx.eval('document.getElementById("secBanner").classList.contains("warn") + "|" + document.getElementById("secBanner").textContent')
+    check(sb.startswith("true|") and "without security" in sb and "PIN didn't match" in sb, f"failed key exchange explained ({sb[:140]})")
+    ctx.eval(f'{secbtn("Dismiss")}.click()')
+    check(not ctx.eval('document.getElementById("secBanner").classList.contains("show")'), "dismissed")
+    # SmartStart list
+    ss = ctx.eval('document.getElementById("ssList").textContent')
+    check("Garage sensor" in ss and "Long Range" in ss and "waiting for it" in ss, f"SmartStart list ({ss[:120]})")
+    ctx.eval('document.getElementById("ssAdd").click()')
+    ctx.eval("0")
+    check(posts() == [], "no code: nothing sent")
+    ctx.eval('document.getElementById("ssCode").value = " 9001 "; document.getElementById("ssName").value = "Porch"; document.getElementById("ssAdd").click()')
+    ctx.eval("0")
+    p = posts()
+    check(p and p[0]["path"] == "/api/smartstart" and p[0]["body"] == {"code": "9001", "name": "Porch"}, f"SmartStart add -> {p}")
+    ssbtn = lambda t: f'__find(document.getElementById("ssList"), (e) => e.tagName === "BUTTON" && e.textContent === {json.dumps(t)})[0]'
+    ctx.eval(f'{ssbtn("Pause")}.click()')
+    ctx.eval("0")
+    p = posts()
+    check(p and p[0]["path"] == "/api/smartstart/active" and p[0]["body"]["active"] is False, f"SmartStart pause -> {p}")
+    ctx.eval(f'confirm = () => true; {ssbtn("Remove")}.click()')
+    for _ in range(2):
+        ctx.eval("0")
+    p = posts()
+    check(p and p[0]["path"] == "/api/smartstart/remove", f"SmartStart remove -> {p}")
+    check(errors() == [], "no errors in security and SmartStart")
     # CSRF guard: the device rejects POSTs not typed as JSON (or octet-stream uploads)
     allp = json.loads(ctx.eval("JSON.stringify(__allPosts)"))
     bad = [(x["path"], x["ctype"]) for x in allp

@@ -127,7 +127,19 @@ header label.top { color: #D5DEE8; }
     <button id="bannerRetry">Try again</button>
     <button id="bannerStop">Stop</button>
   </div>
+  <div class="banner" id="secBanner"></div>
   <div class="grid" id="nodes"></div>
+  <section class="panel" id="smartPanel">
+    <h2>SmartStart</h2>
+    <div class="muted">Devices on this list join by themselves, securely, as soon as they are powered: scan or type the
+      code on the device or its box (the QR code text starting 90, or the 40-digit DSK).</div>
+    <div class="form" style="margin-top:8px">
+      <label for="ssCode">Code</label><input id="ssCode" type="text" placeholder="90… or 12345-12345-…">
+      <label for="ssName">Name</label><input id="ssName" type="text" maxlength="31" placeholder="e.g. Back door sensor">
+    </div>
+    <div class="actions"><button class="primary" id="ssAdd">Add to the list</button></div>
+    <div id="ssList"></div>
+  </section>
   <section class="panel">
     <h2 style="display:flex;align-items:center;gap:10px">Automations <button id="btnAddRule">+ Add</button></h2>
     <div id="rules"></div>
@@ -414,6 +426,10 @@ function renderCard(n) {
   const badges = [];
   if (n.state !== "ready") badges.push(el("span", { class: "badge warn" }, "interviewing: " + (n.interview_stage || n.state)));
   if (n.status === "dead") badges.push(el("span", { class: "badge bad" }, "dead"));
+  const sec = n.security || {};
+  if (sec.secure) badges.push(el("span", { class: "badge", title: "Encrypted: " + sec.level }, "🔒 " + sec.level));
+  else if (sec.level === "failed") badges.push(el("span", { class: "badge warn", title: "Its key exchange didn't finish: it works unencrypted" }, "not secured"));
+  if (n.long_range) badges.push(el("span", { class: "badge", title: "Z-Wave Long Range: talks to the stick directly" }, "Long Range"));
   const batt = n.values.find((v) => v.cc === CC.BATTERY);
   if (batt && typeof batt.value === "number" && batt.value <= 15) {
     badges.push(el("span", { class: "badge bad", title: "Replace the batteries soon" }, `battery low (${batt.value}%)`));
@@ -464,6 +480,86 @@ function renderNodes() {
   }
 }
 
+function securityText(s) {
+  if (s.secure) return `${(s.classes || [s.level]).join(", ")}${s.dsk ? " · DSK " + s.dsk : ""}` +
+    (s.decrypt_failures ? ` · ${s.decrypt_failures} unreadable frame(s)` : "") +
+    (s.plain_dropped ? ` · ${s.plain_dropped} unencrypted frame(s) ignored` : "");
+  return s.level === "failed" ? "None: the key exchange didn't finish when it was added (remove and add it again to secure it)" : "None (unencrypted)";
+}
+
+/* Security 2 after a device joins: progress, the PIN prompt, how it ended */
+let secDismissed = null;
+function renderSecurity(s) {
+  const box = $("secBanner");
+  if (!s) { box.classList.remove("show"); return; }
+  const kids = [];
+  if (s.bootstrap === "pin") {
+    const pin = el("input", { type: "text", inputmode: "numeric", maxlength: "5", placeholder: "5 digits", id: "secPin", "aria-label": "Device PIN" });
+    if (renderSecurity.typed) pin.value = renderSecurity.typed;
+    pin.addEventListener("input", () => { renderSecurity.typed = pin.value; });
+    kids.push(el("div", { style: "font-size:28px" }, "🔐"),
+      el("div", { style: "flex:1" },
+        el("div", { class: "big" }, `Node ${s.node}: enter its PIN for a secure connection`),
+        el("div", { class: "muted" }, `The first 5 digits of the code on the device or its box (the DSK ending …${(s.dsk_hint || "").slice(6, 17)}). ` +
+          `Grants ${(s.granting || []).join(", ")}${s.left_s ? ` · ${Math.ceil(s.left_s / 60)} min left` : ""}.`),
+        pin),
+      el("button", { class: "primary", onclick: async () => {
+        if (!/^\d{5}$/.test(pin.value.trim())) { toast("Type the 5 digits"); return; }
+        if (await action("POST", "/api/inclusion/pin", { pin: pin.value.trim() })) renderSecurity.typed = "";
+      } }, "Confirm"),
+      el("button", { onclick: () => action("POST", "/api/inclusion/security/cancel") }, "Without security"));
+    if (document.activeElement && document.activeElement.id === "secPin") return; /* don't redraw under the typing */
+  } else if (s.bootstrap && s.bootstrap !== "idle") {
+    kids.push(el("div", { style: "font-size:28px" }, "🔐"),
+      el("div", { style: "flex:1" }, el("div", { class: "big" }, `Node ${s.node}: securing the connection…`),
+        el("div", { class: "muted" }, "Exchanging keys (Security 2). Keep the device near the stick.")));
+  } else if (s.last && secDismissed !== JSON.stringify(s.last) && renderSecurity.sawRun) {
+    const l = s.last;
+    kids.push(el("div", { style: "font-size:28px" }, l.ok ? "🔒" : "⚠️"),
+      el("div", { style: "flex:1" },
+        el("div", { class: "big" }, l.ok ? `Node ${l.node} is secure` : `Node ${l.node} was added without security`),
+        el("div", { class: "muted" }, l.ok ? `Encrypted: ${(l.granted || []).join(", ")}.` :
+          `${l.why || "The key exchange didn't finish"}. It works unencrypted; to secure it, remove it and add it again.`)),
+      el("button", { onclick: () => { secDismissed = JSON.stringify(l); renderSecurity(s); } }, "Dismiss"));
+  }
+  if (s.bootstrap && s.bootstrap !== "idle") {
+    renderSecurity.sawRun = true;
+    if (!renderSecurity.timer) renderSecurity.timer = setTimeout(() => { renderSecurity.timer = null; refreshStatus(); }, 1500);
+  }
+  box.classList.toggle("warn", !!(s.last && !s.last.ok && s.bootstrap === "idle"));
+  box.classList.toggle("show", kids.length > 0);
+  box.replaceChildren(...kids);
+}
+
+async function refreshSmart() {
+  let r;
+  try { r = await api("GET", "/api/smartstart"); } catch (e) { return; }
+  const rows = (r.devices || []).map((d) => el("tr", null,
+    el("td", null, d.name || "(no name)"),
+    el("td", { class: "muted", style: "font-size:12px" }, d.dsk.slice(0, 11) + "…"),
+    el("td", null, d.protocol === "long_range" ? "Long Range" : "Mesh"),
+    el("td", null, (d.classes || []).join(", ") || "any"),
+    el("td", null, d.node ? `added (node ${d.node})` : d.active ? "waiting for it" : "paused"),
+    el("td", null,
+      d.node ? "" : el("button", { onclick: async () => { await action("POST", "/api/smartstart/active", { dsk: d.dsk, active: !d.active }); refreshSmart(); } }, d.active ? "Pause" : "Resume"),
+      el("button", { onclick: async () => {
+        if (!confirm(`Take ${d.name || "this device"} off the SmartStart list?${d.node ? " (It stays in the network.)" : ""}`)) return;
+        await action("POST", "/api/smartstart/remove", { dsk: d.dsk }); refreshSmart();
+      } }, "Remove"))));
+  $("ssList").replaceChildren(rows.length ? el("table", null,
+    el("tr", null, ...["Name", "DSK", "Radio", "Security", "State", ""].map((h) => el("th", null, h))), ...rows)
+    : el("div", { class: "muted" }, "No devices listed."),
+    r.listening ? el("div", { class: "muted" }, "Listening for listed devices.") : "");
+}
+$("ssAdd").addEventListener("click", async () => {
+  const code = $("ssCode").value.trim();
+  if (!code) { toast("Scan or type the device's code first"); return; }
+  if (await action("POST", "/api/smartstart", { code, name: $("ssName").value.trim() }, "Added to the SmartStart list")) {
+    $("ssCode").value = ""; $("ssName").value = "";
+    refreshSmart();
+  }
+});
+
 function renderStatus() {
   if (!status) return;
   const c = status.controller;
@@ -475,6 +571,7 @@ function renderStatus() {
     el("span", null, c.state === "ready" ? (nvmBusy ? `${c.nvm_backup.op === "restore" ? "Restoring" : "Backing up"} controller…` : "Stick ready")
       : c.state === "disconnected" ? "Stick disconnected" : "Stick " + c.state));
   $("netPill").textContent = c.home_id ? `Home ${c.home_id} · ${c.region_name}` : "";
+  renderSecurity(c.security);
   const inclBusy = ["including", "adding", "stopping", "excluding"].includes(c.inclusion);
   for (const id of ["btnInclude", "btnExclude"]) {
     $(id).disabled = c.state !== "ready" || nvmBusy || inclBusy;
@@ -694,6 +791,7 @@ async function loadNodeDetail() {
       el("tr", null, el("th", null, "Manufacturer / product"), el("td", null, `${n.manufacturer && n.manufacturer !== n.manufacturer_id ? n.manufacturer + " (" + n.manufacturer_id + ")" : n.manufacturer_id} / ${n.product_type} / ${n.product_id}`)),
       el("tr", null, el("th", null, "Firmware / protocol"), el("td", null, `${n.firmware} / ${n.protocol}`)),
       el("tr", null, el("th", null, "Endpoints"), el("td", null, n.endpoints || "none")),
+      el("tr", null, el("th", null, "Security"), el("td", null, securityText(n.security || {}))),
       el("tr", null, el("th", null, "Last seen"), el("td", null, n.last_seen_s >= 0 ? n.last_seen_s + "s ago" : "never")),
       n.radio ? el("tr", null, el("th", null, "Radio"), el("td", null,
         `sent ${n.radio.tx_ok}` + (n.radio.tx_failed ? ` (${n.radio.tx_failed} failed)` : "") + ` · received ${n.radio.rx}` +
@@ -1226,6 +1324,8 @@ setInterval(pollEvents, 1500);
 setInterval(refreshStatus, 5000);
 setInterval(refreshNodes, 10000);
 setInterval(refreshRules, 15000);
+refreshSmart();
+setInterval(refreshSmart, 30000);
 setInterval(() => { if (status) renderStatus(); }, 1000);
 </script>
 </body>

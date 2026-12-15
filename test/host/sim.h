@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "zw_frame.h"
+#include "zw_s2.h"
 
 #define SIM_MAX_NODES 8
 #define SIM_MAX_OUT 256
@@ -18,6 +19,34 @@ typedef struct {
     uint8_t n_ccs;
     uint8_t sw;
 } sim_ep_t;
+
+/* A device that supports Security 2 (joining side of the key exchange). */
+typedef struct {
+    bool on;
+    uint8_t request;          /* S2_CLASS_* it asks for in its KEX Report */
+    uint8_t priv[32], pub[32];/* its key pair: the DSK is pub[0..16) */
+    zw_s2_t st;
+    uint8_t join;             /* SIM_JOIN_* */
+    uint8_t granted;          /* what the KEX Set granted */
+    uint8_t keys_left, held;  /* keys still to fetch / received */
+    uint8_t joined;           /* classes it holds once the exchange ended (0 = not secure) */
+    uint8_t pend[4][64];      /* encrypted sends waiting for a nonce */
+    uint8_t pend_len[4], pend_slot[4];
+    int n_pend;
+    uint8_t last[64], last_len, last_slot; /* last encrypted send: again after an SOS Nonce Report */
+    bool last_resent;
+    int resends;
+    uint8_t kex_fail;         /* behaviour: answer the KEX Set with this KEX Fail */
+    bool silent_after_kex_set;/* behaviour: stops answering after the KEX Set */
+    bool smart_start;         /* asks to join by itself (SmartStart) */
+    bool lr;                  /* ... over Z-Wave Long Range */
+    bool rx_secure;           /* the command being handled came encrypted */
+    int plain_ignored;        /* plain commands for its secure CCs it dropped */
+    int decrypt_fail, secure_rx, nonce_gets;
+    uint8_t last_echo_keys;   /* keys in the KEX Report echo it got */
+} sim_s2_t;
+
+enum { SIM_JOIN_IDLE = 0, SIM_JOIN_PUB, SIM_JOIN_ECHO, SIM_JOIN_KEYS, SIM_JOIN_DONE };
 
 typedef struct sim_node {
     uint16_t id;          /* 0 until included */
@@ -67,6 +96,7 @@ typedef struct sim_node {
     bool incl_ignore;          /* still in another network: ignores add mode */
     bool is_controller;        /* joins as a controller (ADDING_CONTROLLER) */
     bool incl_no_found;        /* NODE_FOUND frame lost */
+    sim_s2_t s2;
 } sim_node_t;
 
 typedef struct {
@@ -90,6 +120,9 @@ typedef struct {
     sim_node_t nodes[SIM_MAX_NODES];
     int n_nodes;
     uint16_t next_node_id;
+    uint16_t next_lr_id;       /* Long Range ids start at 256 */
+    bool smart_listen;         /* the host put the stick in SmartStart listen mode */
+    int smart_adds;            /* SmartStart add requests from the host */
 
     bool adding, removing;
     bool not_primary;          /* answer add/remove mode with status 0x23 */
@@ -137,4 +170,11 @@ void sim_push_request(sim_t *s, uint8_t func, const uint8_t *pl, size_t len, uin
 void sim_wake_up(sim_t *s, sim_node_t *n);           /* sends Wake Up Notification */
 void sim_local_toggle(sim_t *s, sim_node_t *n);      /* physical switch: report to lifeline */
 void sim_send_report(sim_t *s, sim_node_t *n, uint8_t ep, const uint8_t *cmd, uint8_t len);
+/* Security 2: the device asks for these classes; its DSK and PIN. */
+void sim_s2_enable(sim_t *s, sim_node_t *n, uint8_t classes);
+void sim_s2_dsk(const sim_node_t *n, uint8_t dsk[16]);
+uint16_t sim_s2_pin(const sim_node_t *n);
+/* SmartStart: a powered-up listed device announces itself (only heard while the stick listens).
+ * false if the stick isn't listening. */
+bool sim_smart_start_request(sim_t *s, sim_node_t *n);
 void sim_send_supervised(sim_t *s, sim_node_t *n, const uint8_t *cmd, uint8_t len, uint8_t session);

@@ -26,6 +26,7 @@
 #include "cJSON.h"
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
@@ -585,6 +586,8 @@ static void alarm_changed(void *ctx, const char *id)
 static void alarm_save(void *ctx, const char *json) { storage_save_blob("alarm", json); }
 static const hub_sink_t s_tap = {.state = tap_state, .event = tap_event};
 
+static void s2_tick(uint32_t now);
+
 static void driver_task(void *arg)
 {
     uint8_t buf[256];
@@ -608,6 +611,7 @@ static void driver_task(void *arg)
         if ((uint32_t)(now_ms() - last_tick) >= 1000) {
             last_tick = now_ms();
             backup_tick(&s_ctrl, last_tick);
+            s2_tick(last_tick);
             /* lost bytes break Serial API frames (bad checksums, missing callbacks): say so */
             static uint32_t logged_drops, last_drop_log;
             uint32_t drops = s_rx_dropped;
@@ -819,6 +823,59 @@ static void usb_task(void *arg)
 
 /* ------------------------------------------------------------------------- */
 
+static bool s_s2_need_keys;
+
+/* On the driver task, every second. The chip's random numbers are only truly random with the
+ * radio on (WiFi starts after the driver): new keys wait for it, and the generator gets fresh
+ * entropy every 10 minutes. */
+static void s2_tick(uint32_t now)
+{
+    static uint32_t last_reseed;
+    if (now < 20000) return;
+    if (s_s2_need_keys) {
+        uint8_t pnk[S2_KEY_COUNT][16];
+        esp_fill_random(pnk, sizeof(pnk));
+        uint8_t mask = (1u << S2_KEY_COUNT) - 1;
+        storage_save_s2_keys(NULL, (const uint8_t(*)[16])pnk, mask);
+        zw_ctrl_s2_set_keys(&s_ctrl, (const uint8_t(*)[16])pnk, mask);
+        memset(pnk, 0, sizeof(pnk));
+        s_s2_need_keys = false;
+        ESP_LOGI(TAG, "Security 2: new network keys made");
+    }
+    if (!last_reseed || now - last_reseed >= 600000) {
+        uint8_t seed[32];
+        esp_fill_random(seed, sizeof(seed));
+        zw_ctrl_s2_seed(&s_ctrl, seed);
+        memset(seed, 0, sizeof(seed));
+        last_reseed = now;
+    }
+}
+
+/* Security 2: seed the generator, and the network keys: made once (random), then kept. Without
+ * them devices would be included without security. The keys are never logged. */
+static void s2_setup(void)
+{
+    uint8_t seed[32];
+    esp_fill_random(seed, sizeof(seed));
+    zw_ctrl_s2_seed(&s_ctrl, seed);
+    uint8_t pnk[S2_KEY_COUNT][16];
+    uint8_t mask = 0;
+    if (storage_load_s2_keys(pnk, &mask)) {
+        zw_ctrl_s2_set_keys(&s_ctrl, (const uint8_t(*)[16])pnk, mask);
+    } else {
+        s_s2_need_keys = true; /* made by s2_tick once the radio is on */
+    }
+    memset(pnk, 0, sizeof(pnk));
+    memset(seed, 0, sizeof(seed));
+    zw_prov_t *list = calloc(ZW_MAX_PROV, sizeof(zw_prov_t));
+    if (list) {
+        int n = storage_load_prov(list, ZW_MAX_PROV);
+        zw_ctrl_prov_restore(&s_ctrl, list, (uint8_t)n);
+        if (n) ESP_LOGI(TAG, "SmartStart: %d device(s) listed", n);
+        free(list);
+    }
+}
+
 esp_err_t zw_driver_start(const zw_driver_app_hooks_t *app)
 {
     s_q = xQueueCreate(64, sizeof(msg_t));
@@ -899,12 +956,16 @@ esp_err_t zw_driver_start(const zw_driver_app_hooks_t *app)
         .save_rules = storage_save_rules,
         .recover = on_recover,
         .node_deleting = on_node_deleting,
+        .save_prov = storage_save_prov,
+        .save_s2_keys = storage_save_s2_keys,
     };
     zw_ctrl_init(&s_ctrl, &port, &hooks);
     s_ctrl.engine.trace = trace;
+    s2_setup();
 
     esp_register_shutdown_handler(on_shutdown);
-    xTaskCreatePinnedToCore(driver_task, "zw_driver", 8192, NULL, 6, &s_driver_task, 1);
+    /* 10 KB: the S2 key exchange (X25519) runs here, from the radio receive path */
+    xTaskCreatePinnedToCore(driver_task, "zw_driver", 10240, NULL, 6, &s_driver_task, 1);
     xTaskCreate(usb_task, "zw_usb", 4096, NULL, 7, &s_usb_task);
     return ESP_OK;
 }

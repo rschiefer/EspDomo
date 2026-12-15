@@ -44,6 +44,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < s_count; i++) {
         if (filter && !strstr(s_tests[i].name, filter)) continue;
         g_test_name = s_tests[i].name;
+        if (getenv("TEST_TRACE")) fprintf(stderr, "> %s\n", g_test_name); /* which one crashed */
         int before = g_test_failures;
         s_tests[i].fn();
         run++;

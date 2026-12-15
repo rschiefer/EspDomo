@@ -1001,6 +1001,34 @@ def main():
     settle()
     zt = ctx.eval('document.getElementById("adZw").textContent + " | " + JSON.stringify(addZw) + " | " + JSON.stringify(__api["/api/status"].controller.inclusion)')
     check("No device answered" in zt, f"Z-Wave timeout explained {zt!r}")
+    # Z-Wave with a code (PIN / QR) given first, then a device that needs its PIN typed
+    ctx.eval('__find(document.getElementById("adZw"), (e) => e.tagName === "INPUT")[0].value = " 12345 "')
+    ctx.eval('__find(document.getElementById("adZw"), (e) => e.tagName === "BUTTON")[0].click()')
+    settle()
+    p = [x for x in posts() if x["path"] == "/api/inclusion/start"]
+    check(p and p[0]["body"] == {"code": "12345"}, f"Start with the device's code -> {p}")
+    ctx.eval('__api["/api/status"].controller.inclusion = "including"; __runTimers()')
+    settle()
+    ctx.eval('__api["/api/status"].controller.inclusion = "idle"; __api["/api/status"].controller.inclusion_result = "added"; '
+             '__api["/api/status"].controller.security = {keys: true, bootstrap: "pin", node: 12, left_s: 230, granting: ["S2 Access Control"], '
+             'dsk_hint: "xxxxx-11111-22222-33333-44444-55555-66666-77777"}; __runTimers()')
+    settle()
+    zt = ctx.eval('document.getElementById("adZw").textContent')
+    check("Enter the device's PIN" in zt and "S2 Access Control" in zt and "…11111-22222" in zt, f"PIN asked after adding ({zt[:200]!r})")
+    pin = '__find(document.getElementById("adZw"), (e) => e.tagName === "INPUT" && e.attrs.placeholder === "5 digits")[0]'
+    zbtn = lambda t: f'__find(document.getElementById("adZw"), (e) => e.tagName === "BUTTON" && e.textContent === {json.dumps(t)})[0]'
+    ctx.eval(f'{pin}.value = "9"; {zbtn("Confirm")}.click()')
+    settle()
+    check(not [x for x in posts() if x["path"] == "/api/inclusion/pin"], "a short PIN isn't sent")
+    ctx.eval(f'{pin}.value = "54321"; {zbtn("Confirm")}.click()')
+    settle()
+    p = [x for x in posts() if x["path"] == "/api/inclusion/pin"]
+    check(p and p[0]["body"] == {"pin": "54321"}, f"PIN sent -> {p}")
+    ctx.eval('__api["/api/status"].controller.security = {keys: true, bootstrap: "idle", last: {ok: true, node: 12, granted: ["S2 Access Control"]}}; __runTimers()')
+    settle()
+    zt = ctx.eval('document.getElementById("adZw").textContent')
+    check("Secure" in zt and "encrypted: S2 Access Control" in zt, f"secure result shown ({zt[:200]!r})")
+    check(errors() == [], "no errors adding a secure Z-Wave device")
     # Look again starts a scan with Bluetooth, no Wi-Fi list
     ctx.eval('document.getElementById("adAgain").click()')
     settle()
@@ -1419,7 +1447,8 @@ def main():
       ns[0].radio = Object.assign({}, ns[0].radio, {rssi_avg_dbm: -98, rssi_dbm: -97, rssi_min_dbm: -99, rssi_max_dbm: -95,
                                                     noise_dbm: -101, route: {via: [ns[1].id], speed: "40k", attempts: 2}});
       ns[1].radio = Object.assign({}, ns[1].radio, {rssi_avg_dbm: -70, noise_dbm: -101, route: {via: [], speed: "100k", attempts: 1},
-                                                    restored: true, rx_at: Math.floor(Date.now() / 1000) - 3 * 3600});
+                                                    restored: true, rx_at: Math.floor(Date.now() / 1000) - 3 * 3600,
+                                                    tx_at: Math.floor(Date.now() / 1000) - 3 * 3600});
       __api["/api/cams"] = {cameras: [{id: "cam_1", name: "Porch cam", online: true, signal: 48, channel: 4},
                                       {id: "cam_2", name: "Garage cam", online: true, signal_unsupported: true}]};
       __api["/api/kasa"] = {plugs: [{id: "kasa_1", name: "", alias: "Lamp", host: "h", online: true, rssi: -72}]};

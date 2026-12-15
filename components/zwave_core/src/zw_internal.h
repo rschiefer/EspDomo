@@ -24,6 +24,7 @@
 enum {
     IV_PROTOCOL_INFO = 0,
     IV_NODE_INFO,
+    IV_SECURITY,      /* S2: the CCs it takes only encrypted */
     IV_MANUFACTURER,
     IV_VERSION,
     IV_CC_VERSIONS,
@@ -69,10 +70,36 @@ void ctrl_save_node(zw_ctrl_t *c, zw_node_t *n);
 zw_status_t ctrl_submit(zw_ctrl_t *c, const zw_request_t *req);
 zw_status_t ctrl_submit_slot(zw_ctrl_t *c, zw_request_t *req, uint16_t node_id, uint16_t seq, bool quiet);
 
+/* zw_secure.c: Security 2 */
+zw_s2_slot_t sec_tx_slot(zw_ctrl_t *c, const zw_node_t *n, uint8_t sec, const uint8_t *data, uint8_t len);
+int sec_wrap(zw_ctrl_t *c, zw_node_t *n, zw_s2_slot_t slot, const uint8_t *plain, size_t plen, uint8_t *out,
+             size_t max);
+size_t sec_nonce_get(zw_ctrl_t *c, zw_node_t *n, uint8_t *out, size_t max);
+/* an S2 frame from n (cmd[0] == 0x9F): handled (decrypted and passed on); false if not S2 */
+/* a plain (unencrypted) command with this CC may be believed from n */
+bool sec_plain_ok(const zw_ctrl_t *c, const zw_node_t *n, uint8_t cc);
+bool sec_on_command(zw_ctrl_t *c, zw_node_t *n, const uint8_t *cmd, size_t len);
+bool sec_boot_wants(const zw_ctrl_t *c, const zw_node_t *n);
+bool sec_boot_active(const zw_ctrl_t *c, uint16_t id);
+void sec_boot_start(zw_ctrl_t *c, zw_node_t *n);
+void sec_poll(zw_ctrl_t *c);
+uint32_t sec_next_timeout(const zw_ctrl_t *c);
+void sec_on_node_deleted(zw_ctrl_t *c, uint16_t id);
+void sec_merge_ccs(zw_node_t *n);
+void sec_smart_listen(zw_ctrl_t *c);
+void sec_smart_update(zw_ctrl_t *c, uint8_t status, const uint8_t *p, size_t len);
+/* zw_ctrl.c: start a SmartStart inclusion */
+zw_status_t ctrl_start_smart(zw_ctrl_t *c, const uint8_t nwi[4], const uint8_t auth[4], bool long_range);
+
 /* zw_node.c: per-node command queue */
 zw_status_t node_enqueue(zw_ctrl_t *c, zw_node_t *n, const zw_cmd_t *cmd);
 zw_status_t node_send(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *data, uint8_t len,
                       uint8_t expect_cc, uint8_t expect_cmd, zw_cmd_done_fn done, void *arg);
+zw_status_t node_send_ex(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *data, uint8_t len,
+                         uint8_t expect_cc, uint8_t expect_cmd, zw_cmd_done_fn done, void *arg, uint8_t sec);
+/* a nonce report came from n: send what waited for it, or again what it couldn't decrypt */
+void node_s2_nonce(zw_ctrl_t *c, zw_node_t *n);
+zw_status_t node_send_direct_sec(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *data, uint8_t len, uint8_t sec);
 zw_status_t node_barrier(zw_ctrl_t *c, zw_node_t *n, zw_cmd_done_fn done, void *arg);
 void node_kick(zw_ctrl_t *c, zw_node_t *n);
 void node_poll(zw_ctrl_t *c, zw_node_t *n);
