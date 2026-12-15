@@ -536,6 +536,7 @@ struct zw_ctrl {
     zw_prov_t prov[ZW_MAX_PROV];
     uint8_t prov_count;
     bool smart_listen;                    /* listening for SmartStart requests */
+    bool rx_secure;                       /* the command being handled came S2 encrypted */
     int8_t incl_prov;                     /* the entry being included, -1 none */
 };
 

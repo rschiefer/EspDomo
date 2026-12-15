@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "zw_internal.h"
+#include "zw_s2.h"
 
 static void run_stage(zw_ctrl_t *c, zw_node_t *n);
 
@@ -135,6 +136,59 @@ static void cc_version_next(zw_ctrl_t *c, zw_node_t *n, zw_cmd_result_t res, voi
 
 static void ep_caps_next(zw_ctrl_t *c, zw_node_t *n, zw_cmd_result_t res, void *arg);
 
+/* An S2 device whose keys we don't know (its record was lost or wiped): ask it under each of
+ * our keys, highest first; the one it answers under is what it holds. */
+static const uint8_t probe_order[] = {S2_CLASS_ACCESS, S2_CLASS_AUTH, S2_CLASS_UNAUTH};
+
+static bool sec_probe_wanted(const zw_ctrl_t *c, const zw_node_t *n)
+{
+    return zw_node_has_cc(n, 0, CC_SECURITY_2) && !(n->info.sec_flags & ZW_SEC_KNOWN) && c->s2_key_mask &&
+           !sec_boot_active(c, n->info.id);
+}
+
+static void sec_probe_done(zw_ctrl_t *c, zw_node_t *n, zw_cmd_result_t res, void *arg);
+
+static void sec_probe_next(zw_ctrl_t *c, zw_node_t *n)
+{
+    bool lr = n->info.id >= 256;
+    while (n->interview_index < sizeof(probe_order)) {
+        uint8_t cls = probe_order[n->interview_index];
+        zw_s2_slot_t sl = zw_s2_slot_for(n->info.id, cls);
+        if (sl != S2_KEY_NONE && sl < S2_KEY_COUNT && (c->s2_key_mask & (1u << sl)) && !(lr && cls == S2_CLASS_UNAUTH)) {
+            n->info.s2_granted = cls;
+            n->info.sec_flags &= (uint8_t)~ZW_SEC_LIST;
+            uint8_t cmd[] = {CC_SECURITY_2, S2_CMDS_SUPPORTED_GET};
+            node_send(c, n, 0, cmd, 2, CC_SECURITY_2, S2_CMDS_SUPPORTED_REPORT, sec_probe_done, NULL);
+            return;
+        }
+        n->interview_index++;
+    }
+    n->info.s2_granted = 0;
+    n->info.sec_flags |= ZW_SEC_KNOWN;
+    ctrl_log(c, n->info.id, "node %u: it answers under none of our keys: not secure", n->info.id);
+    ctrl_save_node(c, n);
+    advance(c, n);
+}
+
+static void sec_probe_done(zw_ctrl_t *c, zw_node_t *n, zw_cmd_result_t res, void *arg)
+{
+    if (res == ZW_CMD_ABORTED || n->interview_stage != IV_SECURITY) {
+        if (!(n->info.sec_flags & ZW_SEC_KNOWN)) n->info.s2_granted = 0; /* only a guess: drop it */
+        return;
+    }
+    if (n->info.sec_flags & ZW_SEC_LIST) {
+        char names[64];
+        n->info.sec_flags |= ZW_SEC_KNOWN;
+        ctrl_log(c, n->info.id, "node %u: it answers under its %s key: secure", n->info.id,
+                 zw_s2_class_names(n->info.s2_granted, names, sizeof(names)));
+        ctrl_save_node(c, n);
+        advance(c, n);
+        return;
+    }
+    n->interview_index++;
+    sec_probe_next(c, n);
+}
+
 /* Collect CCs that endpoints have but the root doesn't; their versions come next. */
 static void collect_ep_only_ccs(zw_node_t *n)
 {
@@ -168,8 +222,17 @@ static void ep_cc_version_next(zw_ctrl_t *c, zw_node_t *n, zw_cmd_result_t res, 
 static void send_next_ep_caps(zw_ctrl_t *c, zw_node_t *n)
 {
     if (n->interview_index < n->info.ep_count) {
-        uint8_t cmd[] = {CC_MULTI_CHANNEL, MC_CAP_GET, (uint8_t)(n->interview_index + 1)};
-        node_send(c, n, 0, cmd, sizeof(cmd), CC_MULTI_CHANNEL, MC_CAP_REPORT, ep_caps_next, NULL);
+        uint8_t e = (uint8_t)(n->interview_index + 1);
+        uint8_t cmd[] = {CC_MULTI_CHANNEL, MC_CAP_GET, e};
+        if (!n->info.s2_granted) {
+            node_send(c, n, 0, cmd, sizeof(cmd), CC_MULTI_CHANNEL, MC_CAP_REPORT, ep_caps_next, NULL);
+            return;
+        }
+        /* the capability report lists only what the endpoint takes plain: ask it what it takes
+         * encrypted too (after the report, which resets the list) */
+        node_send(c, n, 0, cmd, sizeof(cmd), CC_MULTI_CHANNEL, MC_CAP_REPORT, NULL, NULL);
+        uint8_t sg[] = {CC_SECURITY_2, S2_CMDS_SUPPORTED_GET};
+        node_send(c, n, e, sg, sizeof(sg), CC_SECURITY_2, S2_CMDS_SUPPORTED_REPORT, ep_caps_next, NULL);
         return;
     }
     advance(c, n);
@@ -237,6 +300,11 @@ static void run_stage(zw_ctrl_t *c, zw_node_t *n)
             }
             return;
         case IV_SECURITY:
+            if (!(n->info.sec_flags & ZW_SEC_KNOWN) && sec_probe_wanted(c, n)) {
+                n->info.s2_granted = 0;
+                sec_probe_next(c, n);
+                return;
+            }
             if (!n->info.s2_granted) break;
             {
                 uint8_t cmd[] = {CC_SECURITY_2, S2_CMDS_SUPPORTED_GET};

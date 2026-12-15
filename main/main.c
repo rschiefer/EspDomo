@@ -25,6 +25,7 @@
 #include "scan.h"
 #include "wifisniff.h"
 #include "weather.h"
+#include "rf433.h"
 #include "clock.h"
 #include "diag.h"
 #include "backup.h"
@@ -285,7 +286,7 @@ void app_main(void)
     if (notify_init() != ESP_OK) ESP_LOGE(TAG, "notifications failed to start");
 
     /* other providers next to Z-Wave */
-    static const hub_provider_t *providers[7];
+    static const hub_provider_t *providers[8];
     providers[0] = cam_init();
     providers[1] = kasa_init();
     providers[2] = presence_init();
@@ -293,7 +294,8 @@ void app_main(void)
     providers[4] = netplug_init();
     providers[5] = tuya_init();
     providers[6] = weather_init();
-    zw_driver_set_providers(providers, 7);
+    providers[7] = rf433_init();
+    zw_driver_set_providers(providers, 8);
 
     const zw_driver_app_hooks_t hooks = {.sys_status = sys_status, .sys_request = sys_request};
     ESP_ERROR_CHECK(zw_driver_start(&hooks));
@@ -314,6 +316,8 @@ void app_main(void)
         if (hubscan_auto_start() != ESP_OK) ESP_LOGE(TAG, "automatic device discovery failed to start");
         if (wifisniff_start() != ESP_OK) ESP_LOGE(TAG, "Wi-Fi listening failed to start");
         if (weather_start() != ESP_OK) ESP_LOGE(TAG, "weather failed to start");
+        esp_err_t rf = rf433_start();
+        if (rf != ESP_OK && rf != ESP_ERR_NOT_FOUND) ESP_LOGE(TAG, "433 MHz radio failed to start");
         err = web_start();
         if (err != ESP_OK) ESP_LOGE(TAG, "web server failed: %s", esp_err_to_name(err));
         web_ok = err == ESP_OK;

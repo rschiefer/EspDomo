@@ -166,6 +166,7 @@ const char *zw_manufacturer_name(uint16_t id)
     case 0x0154: return "Popp";
     case 0x0159: return "Qubino";
     case 0x027A: return "Zooz";
+    case 0x0312: return "Minoston";
     case 0x031E: return "Inovelli";
     case 0x0346: return "Ring";
     case 0x0371: return "Aeotec";

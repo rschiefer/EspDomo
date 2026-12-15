@@ -1029,6 +1029,15 @@ def main():
     zt = ctx.eval('document.getElementById("adZw").textContent')
     check("Secure" in zt and "encrypted: S2 Access Control" in zt, f"secure result shown ({zt[:200]!r})")
     check(errors() == [], "no errors adding a secure Z-Wave device")
+    # a SmartStart QR code in Add device goes on the SmartStart list instead
+    ctx.eval('__postReplies["/api/inclusion/start"] = {dsk: "12345-12345-12345-12345-12345-12345-12345-12345", protocol: "long_range", name: ""}')
+    ctx.eval('addZw = null; renderAddZw(); __find(document.getElementById("adZw"), (e) => e.tagName === "INPUT")[0].value = "9001"')
+    ctx.eval('__find(document.getElementById("adZw"), (e) => e.tagName === "BUTTON")[0].click()')
+    settle()
+    zt = ctx.eval('document.getElementById("adZw").textContent')
+    check("On the SmartStart list for Long Range" in zt and "plug the device in" in zt, f"SmartStart code in Add device ({zt[:160]!r})")
+    ctx.eval('delete __postReplies["/api/inclusion/start"]')
+    check(errors() == [], "no errors with a SmartStart code in Add device")
     # Look again starts a scan with Bluetooth, no Wi-Fi list
     ctx.eval('document.getElementById("adAgain").click()')
     settle()

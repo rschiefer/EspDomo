@@ -111,8 +111,10 @@ and running, with a simple automation tested end to end (December 2026).
 
 Security 2 (S2) inclusion with PIN or DSK, encrypted control and reports,
 SmartStart and Z-Wave Long Range inclusion are in, tested against simulated
-S2 devices (and the crypto against published test vectors). They haven't
-been tried with a real S2 or Long Range device yet. Not done: S0 (devices
+S2 devices (and the crypto against published test vectors). On real
+hardware, a two-outlet Long Range plug joined by SmartStart (S2
+Authenticated, node 256) and both outlets switch from the hub and Home
+Assistant. Classic-mesh S2 hasn't been tried with a real device yet. Not done: S0 (devices
 that only do S0 are added without security), S2 multicast, and NVM
 conversion between stick firmware versions.
 
@@ -133,7 +135,7 @@ to flash at most once a minute per device, and before any deliberate reboot.
 | 5 | Node lifecycle, resumable interviews, sleeping nodes (Wake Up CC, per-node queues), lifeline associations, Supervision CC, S2 bootstrap ✅ |
 | 6 | Backup/restore: controller NVM + host registry/keys, bound to Home ID — NVM backup ✅ (manual + automatic, kept on flash), restore ✅ (simulator-tested), names/rules export ✅ |
 | 7 | App layer: web UI ✅, authenticated admin ✅ (basic auth), automation rules (value + time of day) ✅, associations ✅, MQTT + HA discovery ✅ |
-| 8 | SmartStart + Z-Wave Long Range ✅ (simulator-tested; waiting for a real device) |
+| 8 | SmartStart + Z-Wave Long Range ✅ (a real Long Range plug works) |
 | 9 | Hardening: OTA ✅, task watchdog ✅, network heal ✅, metrics ✅ (serial counters, heap, per-device radio stats) |
 
 Cross-cutting from the start: `uint16_t` node IDs everywhere, deterministic
@@ -902,6 +904,33 @@ POST /api/mesh/find            turns Bluetooth Mesh on and listens for new light
 POST /api/mesh                 {"uuid","name"?} adds a light that was heard
 POST /api/mesh/{id}            {"name"} renames
 POST /api/mesh/{id}/delete     resets the bulb and forgets it
+```
+
+### 433 MHz sensors (CC1101 radio, optional)
+
+A CC1101 radio module wired to the S3 lets the hub hear 433.92 MHz sensors
+directly. Wiring (3.3 V only): CSN GPIO10, MOSI GPIO11, SCK GPIO12, MISO
+GPIO13, GDO0 GPIO4 (the received signal), GDO2 GPIO5. At start the hub
+looks for the chip; with none it carries on without it. When it is there,
+the `rf433` task listens all the time: GDO0 edges are timed by an interrupt,
+each burst is cut into pulses and gaps, and bursts that look like a real
+code (regular pulse widths, at least 16 bits, repeated) are kept; noise is
+counted and dropped.
+
+**Govee water leak sensors** (H5054 and the like, 433 MHz) are decoded, both
+the older parity format and the newer CRC format. A sensor appears as a hub
+device the first time it sends (press its button, or it sends on a leak or
+a battery change: newer ones send nothing in between) as `rf433_govee_<id>`,
+with a `moisture` binary sensor (or `door` for Govee door sensors), battery
+and signal. They are remembered across restarts and show up in Home
+Assistant like every other device. Govee's 900 MHz sensors (H5059) can't be
+heard by a 433 MHz radio.
+
+```
+GET  /api/diag/rf433[?raw]      {"running","rssi_dbm","noise_floor_dbm","state","signals_total","noise_bursts",
+                                 "signals":[{modulation,bits,hex,rssi,pulses,repeats,short,long,gap}],"govee":[...],
+                                 "latest_pulses_us"? (with ?raw)}
+POST /api/diag/rfprobe          looks for a CC1101 on the free pins and reports where it is (409 while listening)
 ```
 
 ### Signal strength (Devices › Signal)

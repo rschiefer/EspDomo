@@ -1,4 +1,6 @@
 #include "diag.h"
+#include "rfprobe.h"
+#include "rf433.h"
 
 #include <stdarg.h>
 #include <stdbool.h>
@@ -406,6 +408,12 @@ int diag_api(const char *method, const char *path, const char *query, char **out
         return reply(out, 200, log_json(q ? (uint32_t)strtoul(q + 6, NULL, 10) : 0));
     }
     if (get && !strcmp(path, "/api/diag/health")) return reply(out, 200, health_json());
+    /* look for a CC1101 radio on the free pins (drives them for a moment: on request only) */
+    if (!get && !strcmp(path, "/api/diag/rfprobe")) {
+        if (rf433_running()) return reply(out, 409, cJSON_CreateString("the 433 MHz listener has the radio"));
+        return reply(out, 200, rfprobe_run());
+    }
+    if (get && !strcmp(path, "/api/diag/rf433")) return reply(out, 200, rf433_json(query && strstr(query, "raw")));
 #if CONFIG_HEAP_TRACING_STANDALONE
     /* which code allocates internal RAM (a debugging build only): ?start, then ?stop */
     if (get && !strcmp(path, "/api/diag/trace")) {

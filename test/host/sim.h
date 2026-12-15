@@ -40,6 +40,7 @@ typedef struct {
     bool silent_after_kex_set;/* behaviour: stops answering after the KEX Set */
     bool smart_start;         /* asks to join by itself (SmartStart) */
     bool lr;                  /* ... over Z-Wave Long Range */
+    bool strict;              /* takes nothing plain but S2 itself and Transport Service (Long Range) */
     bool rx_secure;           /* the command being handled came encrypted */
     int plain_ignored;        /* plain commands for its secure CCs it dropped */
     int decrypt_fail, secure_rx, nonce_gets;

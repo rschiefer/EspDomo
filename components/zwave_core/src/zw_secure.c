@@ -73,12 +73,11 @@ zw_s2_slot_t sec_tx_slot(zw_ctrl_t *c, const zw_node_t *n, uint8_t sec, const ui
     if (!n->info.s2_granted) return S2_KEY_NONE;
     zw_s2_slot_t sl = zw_s2_highest_slot(n->info.id, n->info.s2_granted);
     if (!have_key(c, sl)) return S2_KEY_NONE;
+    /* S2 devices must take everything they support securely too, and Long Range ones take
+     * nothing else: so all of it goes encrypted, except a ping (No Operation) and Transport
+     * Service (which carries S2 frames, never the other way round) */
     uint8_t cc = len ? data[0] : 0;
-    if (cc == CC_SECURITY_2) return sl;
-    if (!(n->info.sec_flags & ZW_SEC_LIST)) return sl;
-    if (has(n->info.sec_ccs, n->info.sec_cc_count, cc)) return sl;
-    /* listed in its node info but not as secure: it takes that one plain */
-    if (has(n->info.ccs, n->info.cc_count, cc)) return S2_KEY_NONE;
+    if (!len || cc == 0x00 || cc == CC_TRANSPORT_SERVICE) return S2_KEY_NONE;
     return sl;
 }
 
@@ -141,7 +140,13 @@ static void boot_end(zw_ctrl_t *c, bool ok, const char *why)
     b->state = ZW_BOOT_IDLE;
     zw_wipe(b->priv, sizeof(b->priv));
     if (c->incl_prov >= 0 && c->incl_prov < c->prov_count) {
-        c->prov[c->incl_prov].node_id = id;
+        zw_prov_t *e = &c->prov[c->incl_prov];
+        e->node_id = id;
+        zw_node_t *nn = zw_ctrl_node(c, id);
+        if (ok && nn && !nn->info.name[0] && e->name[0]) {
+            snprintf(nn->info.name, sizeof(nn->info.name), "%s", e->name); /* the name it was listed under */
+            ctrl_save_node(c, nn);
+        }
         if (c->hooks.save_prov) c->hooks.save_prov(c->hooks.ctx, c->prov, c->prov_count);
     }
     c->incl_prov = -1;
@@ -444,7 +449,9 @@ bool sec_on_command(zw_ctrl_t *c, zw_node_t *n, const uint8_t *cmd, size_t len)
             if (pl >= 2 && plain[0] == CC_SECURITY_2) {
                 on_secure_s2(c, n, plain, pl, used);
             } else if (pl >= 1 && used != S2_KEY_TEMP) {
+                c->rx_secure = true;
                 node_on_command(c, n, 0, plain, pl);
+                c->rx_secure = false;
             }
             return true;
         }
@@ -469,7 +476,8 @@ bool sec_on_command(zw_ctrl_t *c, zw_node_t *n, const uint8_t *cmd, size_t len)
 bool sec_plain_ok(const zw_ctrl_t *c, const zw_node_t *n, uint8_t cc)
 {
     if (!n->info.s2_granted) return true;
-    if (n->info.sec_flags & ZW_SEC_LIST) return !has(n->info.sec_ccs, n->info.sec_cc_count, cc);
+    /* Long Range devices send everything encrypted */
+    if (n->info.id < 256 && (n->info.sec_flags & ZW_SEC_LIST)) return !has(n->info.sec_ccs, n->info.sec_cc_count, cc);
     /* before its secure list is known: only what any device sends plain */
     return cc == 0x5E || cc == 0x55 || cc == 0x56 || cc == 0x22 || cc == 0x00;
 }
@@ -635,7 +643,15 @@ void sec_smart_update(zw_ctrl_t *c, uint8_t status, const uint8_t *p, size_t len
             break;
         }
     }
-    if (found < 0) return; /* someone else's device, or not on our list */
+    if (found < 0) {
+        /* someone else's device, or not on our list (or listed for the other radio) */
+        static uint32_t last_said;
+        if (!last_said || c->now - last_said > 60000u) {
+            last_said = c->now ? c->now : 1;
+            ctrl_log(c, 0, "SmartStart: heard a device asking to join%s that isn't on the list", lr ? " over Long Range" : "");
+        }
+        return;
+    }
     zw_prov_t *e = &c->prov[found];
     if (!e->active) return;
     if (c->incl_state != ZW_INCL_IDLE || c->boot.state != ZW_BOOT_IDLE) return;

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "zw_internal.h"
+#include "zw_s2.h"
 
 
 int32_t cc_read_int(const uint8_t *p, uint8_t size)
@@ -316,9 +317,24 @@ void cc_handle(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8_t *d, size_t 
         if (cmd == SUPERVISION_GET) handle_supervision_get(c, n, ep, d, len);
         return;
 
-    case CC_SECURITY:
     case CC_SECURITY_2:
-        ctrl_log(c, n->info.id, "node %u: secure frame ignored (security not implemented)", n->info.id);
+        /* an endpoint's secure CC list (S2 Commands Supported Report inside Multi Channel) */
+        if (c->rx_secure && ep >= 1 && ep <= ZW_MAX_ENDPOINTS && cmd == S2_CMDS_SUPPORTED_REPORT) {
+            zw_endpoint_t *x = &n->info.ep[ep - 1];
+            for (size_t i = 2; i < len && x->cc_count < ZW_MAX_EP_CCS; i++) {
+                uint8_t cc2 = d[i];
+                if (cc2 == CC_MARK) break;
+                if (cc2 >= 0xF1) { i++; continue; }
+                bool dup = false;
+                for (int k = 0; k < x->cc_count; k++) dup |= x->ccs[k] == cc2;
+                if (!dup) x->ccs[x->cc_count++] = cc2;
+            }
+            ctrl_save_node(c, n);
+            node_check_report(c, n, ep, CC_SECURITY_2, cmd);
+        }
+        return;
+    case CC_SECURITY:
+        ctrl_log(c, n->info.id, "node %u: S0 frame ignored (S0 isn't supported)", n->info.id);
         return;
 
     case CC_BASIC:
@@ -688,6 +704,12 @@ zw_status_t zw_ctrl_reinterview(zw_ctrl_t *c, uint16_t node_id)
     n->info.id = keep.id;
     memcpy(n->info.name, keep.name, sizeof(keep.name));
     memcpy(n->info.location, keep.location, sizeof(keep.location));
+    /* its keys stay with it: what it was granted isn't something an interview can ask */
+    n->info.s2_granted = (keep.sec_flags & ZW_SEC_KNOWN) ? keep.s2_granted : 0; /* else a probe's guess */
+    n->info.sec_flags = keep.sec_flags;
+    n->info.sec_cc_count = keep.sec_cc_count;
+    memcpy(n->info.sec_ccs, keep.sec_ccs, sizeof(keep.sec_ccs));
+    memcpy(n->info.dsk, keep.dsk, sizeof(keep.dsk));
     n->value_count = 0;
     node_values_changed(c, n);
     interview_start(c, n, IV_PROTOCOL_INFO);

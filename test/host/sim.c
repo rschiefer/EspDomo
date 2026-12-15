@@ -261,6 +261,13 @@ static bool plain_ok(uint8_t cc)
     return cc == CC_SECURITY_2 || cc == 0x5E /* Z-Wave Plus Info */ || cc == 0x55 /* Transport Service */;
 }
 
+/* ...and what it actually answers when it comes plain */
+static bool plain_rx_ok(const sim_node_t *n, uint8_t cc)
+{
+    if (n->s2.strict) return cc == CC_SECURITY_2 || cc == 0x55;
+    return plain_ok(cc);
+}
+
 static size_t build_nif(const sim_node_t *n, uint8_t *b)
 {
     b[0] = n->basic;
@@ -570,11 +577,23 @@ static void node_handle(sim_t *s, sim_node_t *n, uint8_t ep, const uint8_t *d, u
         n->last_len = len;
     }
     if (len < 1) return;
+    if (d[0] == CC_SECURITY_2 && ep >= 1 && ep <= n->ep_count) {
+        /* an endpoint's secure CC list: only asked encrypted */
+        if (n->s2.joined && n->s2.rx_secure && len >= 2 && d[1] == S2_CMDS_SUPPORTED_GET) {
+            const sim_ep_t *x = &n->ep[ep - 1];
+            uint8_t r[24] = {CC_SECURITY_2, S2_CMDS_SUPPORTED_REPORT};
+            uint8_t k = 2;
+            for (int i = 0; i < x->n_ccs; i++)
+                if (!plain_ok(x->ccs[i])) r[k++] = x->ccs[i];
+            deliver(s, n, ep, r, k, delay);
+        }
+        return;
+    }
     if (d[0] == CC_SECURITY_2) {
         s2_handle(s, n, d, len, delay);
         return;
     }
-    if (n->s2.joined && !n->s2.rx_secure && !plain_ok(d[0])) {
+    if (n->s2.joined && !n->s2.rx_secure && !plain_rx_ok(n, d[0])) {
         n->s2.plain_ignored++;
         return;
     }
@@ -596,8 +615,17 @@ static void node_handle(sim_t *s, sim_node_t *n, uint8_t ep, const uint8_t *d, u
         } else if (cmd == MC_CAP_GET && len >= 3 && d[2] >= 1 && d[2] <= n->ep_count) {
             sim_ep_t *x = &n->ep[d[2] - 1];
             r[0] = CC_MULTI_CHANNEL; r[1] = MC_CAP_REPORT; r[2] = d[2]; r[3] = x->generic; r[4] = x->specific;
-            memcpy(r + 5, x->ccs, x->n_ccs);
-            rl = (uint8_t)(5 + x->n_ccs);
+            rl = 5;
+            if (n->s2.joined) {
+                /* a secure device lists only what the endpoint takes plain */
+                r[rl++] = 0x5E;
+                r[rl++] = CC_SECURITY_2;
+                for (int i = 0; i < x->n_ccs; i++)
+                    if (plain_ok(x->ccs[i]) && x->ccs[i] != CC_SECURITY_2) r[rl++] = x->ccs[i];
+            } else {
+                memcpy(r + 5, x->ccs, x->n_ccs);
+                rl = (uint8_t)(5 + x->n_ccs);
+            }
         }
         break;
     case CC_SWITCH_BINARY:

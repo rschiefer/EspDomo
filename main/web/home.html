@@ -2170,8 +2170,11 @@ function secCard(z) {
 }
 function renderAddZw() {
   const z = addZw || {};
-  let text = "Press Start, then press the button on your device (often 3 quick presses). Keep it near the hub.";
-  if (z.busy) text = `Now press the button on your device…${z.left ? ` (${z.left}s left)` : ""}`;
+  let text = "Press Start, then press the button on your device (often 3 quick presses). Keep it near the hub. " +
+    "A Long Range or SmartStart device: paste its QR code text (starting 90) first.";
+  if (z.smart) text = `On the SmartStart list${z.smart.protocol === "long_range" ? " for Long Range" : ""}: plug the device in ` +
+    "(or unplug it and plug it back in). It joins by itself, securely, usually within a few minutes; it shows up above when it does.";
+  else if (z.busy) text = `Now press the button on your device…${z.left ? ` (${z.left}s left)` : ""}`;
   else if (z.result === "added") text = "Added. Name it above; it may take a minute to show everything it can do.";
   else if (z.result === "timeout") text = "No device answered. If it was used with another hub before, remove it from that hub first (or with “Remove a device” in the Z-Wave settings), then try again.";
   else if (z.result === "failed") text = "Adding it failed. Bring it closer to the hub and try again.";
@@ -2187,8 +2190,10 @@ function renderAddZw() {
       if (z.busy) await api("POST", "/api/inclusion/stop");
       else {
         const c = code ? code.value.trim() : "";
-        await api("POST", "/api/inclusion/start", c ? { code: c } : undefined);
-        addZw = { busy: true, since: Date.now(), seen: false, code: c };
+        const r = await api("POST", "/api/inclusion/start", c ? { code: c } : undefined);
+        /* a SmartStart QR code went on the SmartStart list: the device joins by itself */
+        if (r && r.dsk) addZw = { busy: false, smart: r, smartSince: Date.now(), code: "" };
+        else addZw = { busy: true, since: Date.now(), seen: false, code: c };
       }
     } catch (e) { toast(e.message); }
     renderAddZw();
@@ -2225,7 +2230,16 @@ async function pollAdd() {
   if (meshWas && !(addMesh && addMesh.adding && addMesh.adding.active)) await afterAdd();
   renderAdd();
   const m = addMesh || {};
-  if ((addScan && addScan.running) || (addZw && (addZw.busy || addZw.sec || (addZw.secUntil && Date.now() < addZw.secUntil))) || m.starting || (m.adding && m.adding.active) ||
+  if (addZw && addZw.smart && Date.now() - addZw.smartSince < 10 * 60000) {
+    try {
+      const st = (await api("GET", "/api/status")).controller || {};
+      if (st.security && st.security.bootstrap !== "idle") addZw.sec = st.security;
+      else if (addZw.sec) { addZw.sec = null; addZw.secLast = (st.security || {}).last || null; }
+      if (addZw.nodes === undefined) addZw.nodes = st.nodes;
+      else if (st.nodes !== addZw.nodes) { addZw.nodes = st.nodes; await afterAdd(); }
+    } catch (e) { /* next time */ }
+  }
+  if ((addZw && addZw.smart && Date.now() - addZw.smartSince < 10 * 60000) || (addScan && addScan.running) || (addZw && (addZw.busy || addZw.sec || (addZw.secUntil && Date.now() < addZw.secUntil))) || m.starting || (m.adding && m.adding.active) ||
       (m.running && !(m.found || []).length && (addScan && (addScan.bluetooth || []).some((b) => b.add === "mesh_light"))))
     addTimer = setTimeout(pollAdd, 2000);
 }

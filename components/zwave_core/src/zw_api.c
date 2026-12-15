@@ -806,6 +806,8 @@ static int handle_smartstart(zw_ctrl_t *c, bool get, bool post, const char *sub,
         zw_status_t st = zw_ctrl_prov_add(c, &e);
         if (st == ZW_ERR_QUEUE_FULL) return reply_msg(out, 409, "error", "the SmartStart list is full");
         if (st != ZW_OK) return reply_status(out, st);
+        for (int i = 0; i < c->prov_count; i++) /* as stored (Long Range keeps only what LR can do) */
+            if (!memcmp(c->prov[i].dsk, e.dsk, 16)) return reply(out, 200, prov_json(&c->prov[i]));
         return reply(out, 200, prov_json(&e));
     }
     uint8_t dsk[16];
@@ -1710,7 +1712,12 @@ int zw_api_handle(zw_ctrl_t *c, const zw_api_t *api, const char *method, const c
     } else if (!strcmp(path, "/api/inclusion/start") && post) {
         /* optional: the device's PIN, DSK or QR code, so no PIN prompt is needed */
         const char *code = json_str(body, "code");
-        if (code && *code && incl_refusal(c)) {
+        zw_qr_info_t q;
+        if (code && zw_qr_parse(code, &q, NULL) && q.smart_start) {
+            /* a SmartStart QR code (every Long Range device has one): Add device can't take it
+             * over Long Range, the SmartStart list can. The reply is the list entry (has "dsk"). */
+            rc = handle_smartstart(c, false, true, "", body, out);
+        } else if (code && *code && incl_refusal(c)) {
             rc = reply_msg(out, 409, "error", incl_refusal(c));
         } else if (zw_ctrl_s2_preset(c, code) != ZW_OK) {
             rc = reply_msg(out, 400, "error", "not a 5-digit PIN, DSK or Z-Wave QR code");

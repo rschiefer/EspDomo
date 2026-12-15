@@ -354,6 +354,69 @@ TEST(sec_plain_report_ignored)
     h_deinit(h);
 }
 
+/* an interview again keeps what it was granted */
+TEST(sec_reinterview_keeps_keys)
+{
+    harness_t *h = setup_keys(true);
+    sim_node_t *s;
+    zw_node_t *n = secure_switch(h, &s);
+    if (!n) return;
+    CHECK_EQ(zw_ctrl_reinterview(&h->ctrl, s->id), ZW_OK);
+    h_run(h, 10000);
+    CHECK_EQ(n->info.state, ZW_NODE_READY);
+    CHECK_EQ(n->info.s2_granted, S2_CLASS_UNAUTH);
+    CHECK(n->info.sec_flags & ZW_SEC_LIST);
+    CHECK_EQ(s->s2.plain_ignored, 0);
+    zw_ctrl_set_value(&h->ctrl, s->id, 0, CC_SWITCH_BINARY, 0, 1, 0);
+    h_run(h, 2000);
+    CHECK_EQ(s->sw, 0xFF);
+    h_deinit(h);
+}
+
+/* its record lost what it holds: the interview finds out by asking under each key */
+TEST(sec_lost_keys_found_by_asking)
+{
+    harness_t *h = setup_keys(true);
+    sim_node_t *s;
+    zw_node_t *n = secure_switch(h, &s);
+    if (!n) return;
+    n->info.s2_granted = 0;
+    n->info.sec_flags = 0;
+    n->info.sec_cc_count = 0;
+    CHECK_EQ(zw_ctrl_reinterview(&h->ctrl, s->id), ZW_OK);
+    h_run(h, 60000);
+    CHECK_EQ(n->info.state, ZW_NODE_READY);
+    CHECK_EQ(n->info.s2_granted, S2_CLASS_UNAUTH);
+    CHECK(h_has_text(h, "answers under its S2 Unauthenticated key"));
+    zw_ctrl_set_value(&h->ctrl, s->id, 0, CC_SWITCH_BINARY, 0, 1, 0);
+    h_run(h, 2000);
+    CHECK_EQ(s->sw, 0xFF);
+    h_deinit(h);
+}
+
+/* an S2-capable device that was added without security: asked once, then left plain */
+TEST(sec_probe_finds_plain_device)
+{
+    harness_t *h = setup_keys(true);
+    sim_node_t *s = sim_add_switch(&h->sim, 2);
+    sim_s2_enable(&h->sim, s, S2_CLASS_UNAUTH); /* never bootstrapped: holds no keys */
+    CHECK(h_start_ready(h));
+    h_run(h, 8000);
+    zw_node_t *n = zw_ctrl_node(&h->ctrl, 2);
+    CHECK(n != NULL);
+    if (!n) return;
+    CHECK_EQ(zw_ctrl_reinterview(&h->ctrl, 2), ZW_OK);
+    h_run(h, 60000);
+    CHECK_EQ(n->info.state, ZW_NODE_READY);
+    CHECK_EQ(n->info.s2_granted, 0);
+    CHECK(n->info.sec_flags & ZW_SEC_KNOWN);
+    CHECK(h_has_text(h, "answers under none of our keys"));
+    zw_ctrl_set_value(&h->ctrl, 2, 0, CC_SWITCH_BINARY, 0, 1, 0);
+    h_run(h, 2000);
+    CHECK_EQ(s->sw, 0xFF);
+    h_deinit(h);
+}
+
 /* ---- SmartStart ---- */
 
 static zw_prov_t entry_for(const sim_node_t *s, uint8_t classes, uint8_t protocol)
@@ -459,6 +522,50 @@ TEST(smartstart_long_range)
     sim_local_toggle(&h->sim, s);
     h_run(h, 1000);
     const zw_value_t *v = zw_node_value(n, 0, CC_SWITCH_BINARY, 0, 0);
+    CHECK(v && v->value == 0);
+    h_deinit(h);
+}
+
+/* Like a real Long Range plug: two outlets, nothing taken plain, and each outlet's
+ * switch listed only in its secure list */
+TEST(smartstart_long_range_two_outlets)
+{
+    harness_t *h = setup_keys(true);
+    sim_node_t *s = sim_add_power_strip(&h->sim, 0);
+    sim_s2_enable(&h->sim, s, S2_CLASS_AUTH);
+    s->s2.smart_start = true;
+    s->s2.lr = true;
+    s->s2.strict = true;
+    CHECK(h_start_ready(h));
+    zw_prov_t e = entry_for(s, S2_CLASS_AUTH, 1);
+    zw_ctrl_prov_add(&h->ctrl, &e);
+    h_run(h, 500);
+    CHECK(sim_smart_start_request(&h->sim, s));
+    h_run(h, 20000);
+    zw_node_t *n = zw_ctrl_node(&h->ctrl, s->id);
+    CHECK(n != NULL);
+    if (!n) return;
+    CHECK_EQ(n->info.state, ZW_NODE_READY);
+    CHECK_EQ(s->s2.plain_ignored, 0);           /* nothing went plain */
+    CHECK(n->info.zwplus_version > 0);          /* Z-Wave Plus Info went encrypted */
+    CHECK(strcmp(n->info.name, "Porch switch") == 0); /* named as listed */
+    CHECK_EQ(n->info.ep_count, 2);
+    CHECK(zw_node_has_cc(n, 1, CC_SWITCH_BINARY)); /* from the endpoint's secure list */
+    CHECK(zw_node_has_cc(n, 2, CC_SWITCH_BINARY));
+    CHECK(zw_node_value(n, 1, CC_SWITCH_BINARY, 0, 0) != NULL);
+    CHECK(zw_node_value(n, 2, CC_SWITCH_BINARY, 0, 0) != NULL);
+    zw_ctrl_set_value(&h->ctrl, s->id, 2, CC_SWITCH_BINARY, 0, 1, 0);
+    h_run(h, 2000);
+    CHECK_EQ(s->ep[1].sw, 0xFF);
+    CHECK_EQ(s->ep[0].sw, 0x00);
+    /* a plain report in its name is not believed */
+    uint8_t joined = s->s2.joined;
+    s->s2.joined = 0; /* make the sim send plain */
+    const uint8_t fake[] = {CC_SWITCH_BINARY, CMD_REPORT, 0xFF};
+    sim_send_report(&h->sim, s, 1, fake, sizeof(fake));
+    s->s2.joined = joined;
+    h_run(h, 500);
+    const zw_value_t *v = zw_node_value(n, 1, CC_SWITCH_BINARY, 0, 0);
     CHECK(v && v->value == 0);
     h_deinit(h);
 }
@@ -652,6 +759,10 @@ TEST(sec_api_smartstart_list)
     CHECK_EQ(st, 200);
     CHECK_STR(jstr(j, "protocol"), "long_range");
     CHECK_STR(jstr(j, "manufacturer_id"), "0x027a");
+    {   /* the reply shows the entry as stored */
+        cJSON *cl = cJSON_GetObjectItem(j, "classes");
+        CHECK(cJSON_IsArray(cl) && cJSON_GetArraySize(cl) == 1);
+    }
     cJSON_Delete(j);
     CHECK_EQ(h->ctrl.prov[0].classes, S2_CLASS_AUTH);
     /* the same device again, for the mesh: replaces the entry */
@@ -751,5 +862,31 @@ TEST(sec_only_the_highest_key_is_believed)
     CHECK(!v || v->value == 0);
     CHECK(n->s2_rx_fail >= 1);
     s->s2.joined = joined;
+    h_deinit(h);
+}
+
+/* a SmartStart QR code typed in Add device: put on the SmartStart list, joins by itself over LR */
+TEST(sec_api_smartstart_code_in_add_device)
+{
+    harness_t *h = setup_keys(true);
+    sim_node_t *s = sim_add_switch(&h->sim, 0);
+    sim_s2_enable(&h->sim, s, S2_CLASS_AUTH);
+    s->s2.lr = true;
+    CHECK(h_start_ready(h));
+    h->ctrl.info.rf_region = RF_REGION_US_LR;
+    char qr[200], body[300];
+    make_qr(s, S2_CLASS_AUTH, 3, 1, qr, sizeof(qr));
+    snprintf(body, sizeof(body), "{\"code\":\"%s\"}", qr);
+    int st;
+    cJSON *j = call(h, "POST", "/api/inclusion/start", body, &st);
+    CHECK_EQ(st, 200);
+    CHECK_STR(jstr(j, "protocol"), "long_range");
+    cJSON_Delete(j);
+    CHECK_EQ(h->ctrl.incl_state, ZW_INCL_IDLE); /* no classic add */
+    h_run(h, 500);
+    CHECK(sim_smart_start_request(&h->sim, s));
+    h_run(h, 12000);
+    zw_node_t *n = zw_ctrl_node(&h->ctrl, s->id);
+    CHECK(s->id >= 256 && n && n->info.s2_granted == S2_CLASS_AUTH);
     h_deinit(h);
 }
