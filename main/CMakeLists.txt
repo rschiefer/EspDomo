@@ -16,3 +16,13 @@ foreach(page index home)
     add_custom_target(${page}_gz DEPENDS "${gz}")
     target_add_binary_data(${COMPONENT_LIB} "${gz}" BINARY DEPENDS ${page}_gz)
 endforeach()
+
+# The QR scanner (jsQR + ours): one gzip'd script, loaded only when someone taps "Scan"
+set(qr_src "${CMAKE_CURRENT_SOURCE_DIR}/web/vendor/jsQR.js" "${CMAKE_CURRENT_SOURCE_DIR}/web/qrscan.js")
+set(qr_gz "${CMAKE_CURRENT_BINARY_DIR}/qr.js.gz")
+add_custom_command(OUTPUT "${qr_gz}"
+    COMMAND ${python} "${CMAKE_CURRENT_SOURCE_DIR}/gzip_page.py" ${qr_src} "${qr_gz}"
+    DEPENDS ${qr_src} "${CMAKE_CURRENT_SOURCE_DIR}/gzip_page.py"
+    VERBATIM)
+add_custom_target(qr_gz DEPENDS "${qr_gz}")
+target_add_binary_data(${COMPONENT_LIB} "${qr_gz}" BINARY DEPENDS qr_gz)

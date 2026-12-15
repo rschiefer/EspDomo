@@ -990,7 +990,7 @@ def main():
     p = posts()
     check(p and p[0]["path"] == "/api/presence" and p[0]["body"] == {"name": "Alex", "mac": "02:11:22:33:44:55", "ip": "192.168.1.40"}, f"track phone -> {p}")
     # Z-Wave: start, then the controller says nobody answered
-    ctx.eval('__find(document.getElementById("adZw"), (e) => e.tagName === "BUTTON")[0].click()')
+    ctx.eval('__find(document.getElementById("adZw"), (e) => e.tagName === "BUTTON" && ["Start", "Try again"].includes(e.textContent))[0].click()')
     settle()
     check(any(x["path"] == "/api/inclusion/start" for x in posts()), "Z-Wave Start pairs")
     check("press the button" in ctx.eval('document.getElementById("adZw").textContent'), "says to press the device's button")
@@ -1003,7 +1003,7 @@ def main():
     check("No device answered" in zt, f"Z-Wave timeout explained {zt!r}")
     # Z-Wave with a code (PIN / QR) given first, then a device that needs its PIN typed
     ctx.eval('__find(document.getElementById("adZw"), (e) => e.tagName === "INPUT")[0].value = " 12345 "')
-    ctx.eval('__find(document.getElementById("adZw"), (e) => e.tagName === "BUTTON")[0].click()')
+    ctx.eval('__find(document.getElementById("adZw"), (e) => e.tagName === "BUTTON" && ["Start", "Try again"].includes(e.textContent))[0].click()')
     settle()
     p = [x for x in posts() if x["path"] == "/api/inclusion/start"]
     check(p and p[0]["body"] == {"code": "12345"}, f"Start with the device's code -> {p}")
@@ -1032,12 +1032,43 @@ def main():
     # a SmartStart QR code in Add device goes on the SmartStart list instead
     ctx.eval('__postReplies["/api/inclusion/start"] = {dsk: "12345-12345-12345-12345-12345-12345-12345-12345", protocol: "long_range", name: ""}')
     ctx.eval('addZw = null; renderAddZw(); __find(document.getElementById("adZw"), (e) => e.tagName === "INPUT")[0].value = "9001"')
-    ctx.eval('__find(document.getElementById("adZw"), (e) => e.tagName === "BUTTON")[0].click()')
+    ctx.eval('__find(document.getElementById("adZw"), (e) => e.tagName === "BUTTON" && ["Start", "Try again"].includes(e.textContent))[0].click()')
     settle()
     zt = ctx.eval('document.getElementById("adZw").textContent')
     check("On the SmartStart list for Long Range" in zt and "plug the device in" in zt, f"SmartStart code in Add device ({zt[:160]!r})")
     ctx.eval('delete __postReplies["/api/inclusion/start"]')
     check(errors() == [], "no errors with a SmartStart code in Add device")
+    # "Scan QR code": the real code check (qrscan.js), a stand-in camera that "sees" the given text
+    ctx.eval("var window = globalThis.window || globalThis; window.jsQR = () => null;")
+    ctx.eval(open(os.path.join(os.path.dirname(sys.argv[2]), "qrscan.js")).read())
+    dsk = "1111122222333334444455555666667777788888"
+    qrtext = "9001" + "12345" + "135" + dsk + "0010"
+    ctx.eval('window.__seen = []; espQr.scan = async (o) => { for (const t of window.__qrShow) { const why = o.accept(t); '
+             'window.__seen.push(why); if (!why) return t; } return null; };')
+    scanbtn = '__find(document.getElementById("adZw"), (e) => e.tagName === "BUTTON" && e.textContent === "📷 Scan QR code")[0]'
+    posts()
+    ctx.eval(f'addZw = null; renderAddZw(); window.__qrShow = ["https://example.com", {json.dumps(qrtext)}]; {scanbtn}.click()')
+    settle()
+    p = [x for x in posts() if x["path"] == "/api/inclusion/start"]
+    check(p and p[-1]["body"] == {"code": qrtext}, f"scanned QR code starts adding with it -> {p[-1:]}")
+    seen = json.loads(ctx.eval("JSON.stringify(window.__seen)"))
+    check(len(seen) == 2 and "isn't a Z-Wave" in seen[0] and seen[1] == "", f"a web link is refused, the Z-Wave code taken ({seen})")
+    # the PIN prompt: scanning gives the PIN; another device's label is refused
+    ctx.eval('__api["/api/status"].controller.inclusion = "idle"; __api["/api/status"].controller.inclusion_result = "added"; '
+             f'__api["/api/status"].controller.security = {{keys: true, bootstrap: "pin", node: 13, left_s: 200, granting: ["S2 Authenticated"], '
+             f'dsk_hint: "xxxxx-22222-33333-44444-55555-66666-77777-88888"}}; __runTimers()')
+    settle()
+    posts()
+    other = "9001" + "12345" + "135" + "1111199999" + dsk[10:]
+    ctx.eval(f'window.__seen = []; window.__qrShow = [{json.dumps(other)}, {json.dumps(qrtext)}]; {scanbtn}.click()')
+    settle()
+    p = [x for x in posts() if x["path"] == "/api/inclusion/pin"]
+    check(p and p[0]["body"] == {"pin": "11111"}, f"scanned QR code gives the PIN -> {p}")
+    seen = json.loads(ctx.eval("JSON.stringify(window.__seen)"))
+    check(seen and "different device" in seen[0], f"another device's code refused ({seen})")
+    ctx.eval('__api["/api/status"].controller.security = {keys: true, bootstrap: "idle"}; __runTimers()')
+    settle()
+    check(errors() == [], "no errors scanning QR codes")
     # Look again starts a scan with Bluetooth, no Wi-Fi list
     ctx.eval('document.getElementById("adAgain").click()')
     settle()

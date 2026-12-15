@@ -134,7 +134,7 @@ header label.top { color: #D5DEE8; }
     <div class="muted">Devices on this list join by themselves, securely, as soon as they are powered: scan or type the
       code on the device or its box (the QR code text starting 90, or the 40-digit DSK).</div>
     <div class="form" style="margin-top:8px">
-      <label for="ssCode">Code</label><input id="ssCode" type="text" placeholder="90… or 12345-12345-…">
+      <label for="ssCode">Code</label><div style="display:flex;gap:8px"><input id="ssCode" type="text" placeholder="90… or 12345-12345-…" style="flex:1;min-width:0"><button id="ssScan" type="button" aria-label="Scan the device's QR code">📷 Scan</button></div>
       <label for="ssName">Name</label><input id="ssName" type="text" maxlength="31" placeholder="e.g. Back door sensor">
       <label for="ssProto">Radio</label><select id="ssProto">
         <option value="">Automatic (from the QR code; a DSK alone: mesh)</option>
@@ -281,6 +281,35 @@ function toast(msg) {
   t.classList.add("show");
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => t.classList.remove("show"), 2500);
+}
+
+/* "Scan": the QR scanner (/qr.js, loaded the first time) reading a device's Z-Wave QR code.
+ * dskHint: the DSK the hub expects (all but its first 5 digits), to catch another device's label.
+ * -> {code, pin, dsk, smartstart}, or null if the scanner was closed */
+let qrLoading = null;
+function loadQr() {
+  if (window.espQr) return Promise.resolve(window.espQr);
+  if (!qrLoading) qrLoading = new Promise((ok, bad) => {
+    const s = document.createElement("script");
+    s.src = "/qr.js";
+    s.onload = () => ok(window.espQr);
+    s.onerror = () => { qrLoading = null; s.remove(); bad(new Error("The scanner couldn't be loaded")); };
+    document.head.append(s);
+  });
+  return qrLoading;
+}
+async function scanZwave(title, dskHint) {
+  let qr;
+  try { qr = await loadQr(); } catch (e) { toast(e.message); return null; }
+  const t = await qr.scan({ title,
+    hint: "The Z-Wave QR code is on the device or its box, often next to the letters DSK.",
+    accept: (text) => {
+      const z = qr.zwave(text);
+      if (!z) return "That isn't a Z-Wave QR code. Look for the one printed with DSK under it.";
+      if (dskHint && dskHint.length === 47 && z.dsk.slice(6) !== dskHint.slice(6)) return "That code belongs to a different device.";
+      return "";
+    } });
+  return t ? qr.zwave(t) : null;
 }
 
 async function api(method, path, body) {
@@ -511,6 +540,11 @@ function renderSecurity(s) {
         if (!/^\d{5}$/.test(pin.value.trim())) { toast("Type the 5 digits"); return; }
         if (await action("POST", "/api/inclusion/pin", { pin: pin.value.trim() })) renderSecurity.typed = "";
       } }, "Confirm"),
+      el("button", { "aria-label": "Scan the device's QR code for its PIN", onclick: async () => {
+        const r = await scanZwave("Scan the device's QR code", s.dsk_hint);
+        if (!r) return;
+        if (await action("POST", "/api/inclusion/pin", { pin: r.pin })) renderSecurity.typed = "";
+      } }, "📷 Scan"),
       el("button", { onclick: () => action("POST", "/api/inclusion/security/cancel") }, "Without security"));
     if (document.activeElement && document.activeElement.id === "secPin") return; /* don't redraw under the typing */
   } else if (s.bootstrap && s.bootstrap !== "idle") {
@@ -555,6 +589,13 @@ async function refreshSmart() {
     : el("div", { class: "muted" }, "No devices listed."),
     r.listening ? el("div", { class: "muted" }, "Listening for listed devices.") : "");
 }
+$("ssScan").addEventListener("click", async () => {
+  const r = await scanZwave("Scan the device's QR code");
+  if (!r) return;
+  $("ssCode").value = r.code;
+  toast("QR code read: name it, then Add to the list");
+  $("ssName").focus();
+});
 $("ssAdd").addEventListener("click", async () => {
   const code = $("ssCode").value.trim();
   if (!code) { toast("Scan or type the device's code first"); return; }

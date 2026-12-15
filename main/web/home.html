@@ -1179,6 +1179,35 @@ function toast(msg) {
   toast.timer = setTimeout(() => t.classList.remove("show"), 2500);
 }
 
+/* "Scan": the QR scanner (/qr.js, loaded the first time) reading a device's Z-Wave QR code.
+ * dskHint: the DSK the hub expects (all but its first 5 digits), to catch another device's label.
+ * -> {code, pin, dsk, smartstart}, or null if the scanner was closed */
+let qrLoading = null;
+function loadQr() {
+  if (window.espQr) return Promise.resolve(window.espQr);
+  if (!qrLoading) qrLoading = new Promise((ok, bad) => {
+    const s = document.createElement("script");
+    s.src = "/qr.js";
+    s.onload = () => ok(window.espQr);
+    s.onerror = () => { qrLoading = null; s.remove(); bad(new Error("The scanner couldn't be loaded")); };
+    document.head.append(s);
+  });
+  return qrLoading;
+}
+async function scanZwave(title, dskHint) {
+  let qr;
+  try { qr = await loadQr(); } catch (e) { toast(e.message); return null; }
+  const t = await qr.scan({ title,
+    hint: "The Z-Wave QR code is on the device or its box, often next to the letters DSK.",
+    accept: (text) => {
+      const z = qr.zwave(text);
+      if (!z) return "That isn't a Z-Wave QR code. Look for the one printed with DSK under it.";
+      if (dskHint && dskHint.length === 47 && z.dsk.slice(6) !== dskHint.slice(6)) return "That code belongs to a different device.";
+      return "";
+    } });
+  return t ? qr.zwave(t) : null;
+}
+
 /* What the user just clicked or changed: requests it starts show a spinner on it (and the bar at
  * the top) until they are answered. Background refreshes don't. */
 let actor = null, actorAt = 0, userBusy = 0;
@@ -2157,10 +2186,16 @@ function secCard(z) {
       catch (e) { toast(e.message); ok.disabled = false; }
     });
     skip.addEventListener("click", async () => { try { await api("POST", "/api/inclusion/security/cancel"); } catch (e) { toast(e.message); } });
+    const scan = el("button", { text: "📷 Scan QR code", "aria-label": "Scan the device's QR code for its PIN", onclick: async () => {
+      const r = await scanZwave("Scan the device's QR code", s.dsk_hint);
+      if (!r || !(addZw && addZw.sec && addZw.sec.bootstrap === "pin")) return;
+      try { await api("POST", "/api/inclusion/pin", { pin: r.pin }); addZw.sec = { bootstrap: "echo" }; renderAddZw(); }
+      catch (e) { toast(e.message); }
+    } });
     return addCard("🔐", "Enter the device's PIN",
       `For a secure connection (${(s.granting || []).join(", ") || "S2"}): the first 5 digits of the code on the device or its box, ` +
-      `ending …${(s.dsk_hint || "").slice(6, 17)}.${s.left_s ? ` ${Math.ceil(s.left_s / 60)} min left.` : ""}`,
-      el("div", { class: "fields" }, pin), ok, skip);
+      `ending …${(s.dsk_hint || "").slice(6, 17)}, or scan its QR code.${s.left_s ? ` ${Math.ceil(s.left_s / 60)} min left.` : ""}`,
+      el("div", { class: "fields" }, pin, scan), ok, skip);
   }
   if (s) return addCard("🔐", "Securing the connection…", "Exchanging keys with the device (Security 2). Keep it near the hub.");
   const l = z.secLast;
@@ -2168,10 +2203,17 @@ function secCard(z) {
   return l.ok ? addCard("🔒", "Secure", `Talks to the hub encrypted: ${(l.granted || []).join(", ")}.`)
     : addCard("⚠️", "Added without security", `${l.why || "The key exchange didn't finish"}. It works, unencrypted; to secure it, remove it and add it again.`);
 }
+/* Start adding a Z-Wave device, with its PIN / DSK / QR code text if given */
+async function addZwStart(c) {
+  const r = await api("POST", "/api/inclusion/start", c ? { code: c } : undefined);
+  /* a SmartStart QR code went on the SmartStart list: the device joins by itself */
+  if (r && r.dsk) addZw = { busy: false, smart: r, smartSince: Date.now(), code: "" };
+  else addZw = { busy: true, since: Date.now(), seen: false, code: c };
+}
 function renderAddZw() {
   const z = addZw || {};
   let text = "Press Start, then press the button on your device (often 3 quick presses). Keep it near the hub. " +
-    "A Long Range or SmartStart device: paste its QR code text (starting 90) first.";
+    "A Long Range or SmartStart device: scan its QR code instead (or paste the code's text, starting 90).";
   if (z.smart) text = `On the SmartStart list${z.smart.protocol === "long_range" ? " for Long Range" : ""}: plug the device in ` +
     "(or unplug it and plug it back in). It joins by itself, securely, usually within a few minutes; it shows up above when it does.";
   else if (z.busy) text = `Now press the button on your device…${z.left ? ` (${z.left}s left)` : ""}`;
@@ -2188,18 +2230,23 @@ function renderAddZw() {
     b.disabled = true;
     try {
       if (z.busy) await api("POST", "/api/inclusion/stop");
-      else {
-        const c = code ? code.value.trim() : "";
-        const r = await api("POST", "/api/inclusion/start", c ? { code: c } : undefined);
-        /* a SmartStart QR code went on the SmartStart list: the device joins by itself */
-        if (r && r.dsk) addZw = { busy: false, smart: r, smartSince: Date.now(), code: "" };
-        else addZw = { busy: true, since: Date.now(), seen: false, code: c };
-      }
+      else await addZwStart(code ? code.value.trim() : "");
     } catch (e) { toast(e.message); }
     renderAddZw();
     pollAdd();
   });
-  $("adZw").replaceChildren(addCard("📡", "Z-Wave device", text, code ? el("div", { class: "fields" }, code) : null, b,
+  /* scan the QR code: adding starts at once (the card is redrawn meanwhile: don't rely on its buttons) */
+  const scan = code ? el("button", { text: "📷 Scan QR code", "aria-label": "Scan the device's QR code", onclick: async () => {
+    const r = await scanZwave("Scan the device's QR code");
+    if (!r || (addZw && (addZw.busy || addZw.sec))) return;
+    try {
+      await addZwStart(r.code);
+      toast(addZw.smart ? "QR code read: on the SmartStart list" : "QR code read: now press the button on the device");
+    } catch (e) { toast(e.message); }
+    renderAddZw();
+    pollAdd();
+  } }) : null;
+  $("adZw").replaceChildren(addCard("📡", "Z-Wave device", text, code ? el("div", { class: "fields" }, code, scan) : null, b,
     z.result === "timeout" ? el("a", { class: "btn", href: "/zwave", text: "Z-Wave settings" }) : null), ...[secCard(z)].filter(Boolean));
 }
 async function pollAdd() {

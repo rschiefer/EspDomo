@@ -52,10 +52,13 @@ extern const char index_gz_start[] asm("_binary_index_html_gz_start");
 extern const char index_gz_end[] asm("_binary_index_html_gz_end");
 extern const char home_gz_start[] asm("_binary_home_html_gz_start");
 extern const char home_gz_end[] asm("_binary_home_html_gz_end");
+extern const char qr_gz_start[] asm("_binary_qr_js_gz_start");
+extern const char qr_gz_end[] asm("_binary_qr_js_gz_end");
 
 /* A page (gzip'd at build time) with an ETag: a browser that has it gets "304 Not Modified"
  * (a few bytes) instead of the whole page again. */
-static esp_err_t send_page(httpd_req_t *req, const char *start, const char *end, char *etag, size_t etag_len)
+static esp_err_t send_gz(httpd_req_t *req, const char *type, const char *start, const char *end, char *etag,
+                         size_t etag_len)
 {
     if (!etag[0]) {
         uint32_t h = 2166136261u; /* FNV-1a of the compressed page */
@@ -69,10 +72,15 @@ static esp_err_t send_page(httpd_req_t *req, const char *start, const char *end,
         httpd_resp_set_status(req, "304 Not Modified");
         return httpd_resp_send(req, NULL, 0);
     }
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_type(req, type);
     httpd_resp_set_hdr(req, "Content-Encoding", "gzip"); /* every browser takes it */
     httpd_resp_set_hdr(req, "Vary", "Accept-Encoding");
     return httpd_resp_send(req, start, end - start);
+}
+
+static esp_err_t send_page(httpd_req_t *req, const char *start, const char *end, char *etag, size_t etag_len)
+{
+    return send_gz(req, "text/html; charset=utf-8", start, end, etag, etag_len);
 }
 
 static char s_auth[128]; /* expected "Basic ..." header, empty = no auth */
@@ -1100,6 +1108,14 @@ static esp_err_t home_get(httpd_req_t *req)
     return send_page(req, home_gz_start, home_gz_end, etag, sizeof(etag));
 }
 
+/* GET /qr.js: the QR code scanner (jsQR, Apache-2.0, + main/web/qrscan.js), only fetched when used.
+ * Public like /brand: no secrets in it, and the pages that load it are behind the login anyway. */
+static esp_err_t qr_get(httpd_req_t *req)
+{
+    static char etag[12];
+    return send_gz(req, "text/javascript; charset=utf-8", qr_gz_start, qr_gz_end, etag, sizeof(etag));
+}
+
 esp_err_t web_start(void)
 {
     load_auth();
@@ -1119,6 +1135,7 @@ esp_err_t web_start(void)
         {.uri = "/index.html", .method = HTTP_GET, .handler = index_get},
         {.uri = "/home", .method = HTTP_GET, .handler = home_get},
         {.uri = "/brand/*", .method = HTTP_GET, .handler = brand_get},
+        {.uri = "/qr.js", .method = HTTP_GET, .handler = qr_get},
         {.uri = "/favicon.ico", .method = HTTP_GET, .handler = brand_get},
         {.uri = "/manifest.webmanifest", .method = HTTP_GET, .handler = manifest_get},
         {.uri = "/api/system/ota", .method = HTTP_POST, .handler = ota_handler},

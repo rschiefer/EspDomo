@@ -268,10 +268,21 @@ shown) and gives each device the keys it asks for.
   the right label). You have 4 minutes. A wrong PIN, a skipped PIN or a
   device that stops answering leaves it added **without security**: it
   works, unencrypted, and says so. Remove it and add it again to secure it.
-- To skip the prompt, type the PIN, the whole DSK or the QR code text
-  (starting `90`) in **Device PIN or QR code** before **Start**. With a
-  whole DSK or QR code the hub also checks that the device that joined is
-  that one.
+- To skip the prompt, tap **📷 Scan QR code** and scan the device's QR
+  code (adding starts right away), or type the PIN, the whole DSK or the QR
+  code text (starting `90`) in **Device PIN or QR code** before **Start**.
+  With a whole DSK or QR code the hub also checks that the device that
+  joined is that one. The PIN prompt has a **Scan** button too: it takes
+  the PIN from the QR code, and refuses another device's label.
+
+**Scanning QR codes.** The scanner (`/qr.js`: [jsQR](https://github.com/cozmo/jsQR),
+Apache-2.0, in `main/web/vendor/`, plus `main/web/qrscan.js`) loads the
+first time someone taps Scan. Browsers only let a page use the camera live
+over HTTPS, and the hub is plain HTTP on the home network, so on a phone
+**Take a photo** opens the camera app: take a picture of the code and the
+page reads it from the photo (**Choose a picture** takes one already
+taken, such as a photo of the box). On an HTTPS page (or localhost) it
+scans live from the camera. Only Z-Wave codes (starting `90`) are taken.
 
 Each device's details show its level (🔒 S2 Authenticated, …), its DSK,
 and the command classes it takes encrypted. The hub sends those encrypted
@@ -282,8 +293,9 @@ keys, **Add device** waits.
 
 #### SmartStart and Long Range
 
-On the Z-Wave page, **SmartStart** takes the QR code text of a SmartStart
-device (or its DSK). The device then joins by itself, securely, as soon as
+On the Z-Wave page, **SmartStart** takes the QR code of a SmartStart
+device (**📷 Scan**, or its text or DSK typed). **Add device** does the same
+with a SmartStart code. The device then joins by itself, securely, as soon as
 it's powered: no button, no PIN. A QR code that says the device does
 **Z-Wave Long Range** puts it on Long Range when the stick's region has it
 (USA Long Range here). Those devices talk to the stick directly over up to
@@ -1398,10 +1410,11 @@ each test's name as it starts.
 
 The web UI has its own check. It runs the page's JavaScript in V8, with a
 minimal DOM, against API responses from the simulator, and clicks the main
-controls:
+controls. It also reads generated Z-Wave QR codes (turned, small, dim,
+light-on-dark) with the bundled QR scanner:
 
 ```bash
-pip install mini-racer
+pip install mini-racer qrcode
 make -C test/ui
 ```
 
