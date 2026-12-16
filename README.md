@@ -106,9 +106,12 @@ Working today (v0.3.0), verified on the real ZST39 unless noted:
   binary/notification sensors, thermostat setpoint/mode, scene buttons as
   events), per-device
   availability, and a controller device with pairing/heal/backup buttons. The topic mapping is host-tested. On the board, the client was
-  run against a loopback test broker (`selftest-mqtt`): it connects, publishes
-  its status, subscribes, and a `/set` reaches the controller. It hasn't yet
-  talked to a real broker over WiFi.
+  first run against a loopback test broker (`selftest-mqtt`): it connects, publishes
+  its status, subscribes, and a `/set` reaches the controller. It has since
+  talked to a real broker over WiFi: on Dec 15, 2026 it ran against a real
+  broker with a real Home Assistant instance, which discovered the devices
+  and shared them in. The hub can also be the broker: tick "Run the broker
+  on this hub" and it runs Mosquitto itself (section 5).
 - Clock: internet time (SNTP) with a time zone setting, or the browser's
   clock on networks without internet
 - Web UI and JSON REST API, serial console, WiFi setup access point,
@@ -118,8 +121,11 @@ Working today (v0.3.0), verified on the real ZST39 unless noted:
 
 Inclusion, device control and the interview are covered by simulated
 devices in the host test suite. On real hardware, the stick link is verified
-on the ZST39, and three Z-Wave door sensors and a Z-Wave siren are paired
-and running, with a simple automation tested end to end (December 2026).
+on the ZST39. Three Z-Wave door sensors and a Z-Wave siren are paired
+and running, with a simple automation tested end to end, and two Z-Wave
+thermostats (one older, one brand new) are tested and working. Govee leak
+sensors are heard through a CC1101 433 MHz radio. ESPDomo runs the whole
+house now; the old commercial controller is unplugged (December 2026).
 
 Security 2 (S2) inclusion with PIN or DSK, encrypted control and reports,
 SmartStart and Z-Wave Long Range inclusion are in, tested against simulated
@@ -811,8 +817,8 @@ answers there and takes its name. Each plug is a switch (device `kasa_<n>`,
 entity `kasa_<n>_switch`); plugs with energy monitoring also get Power (W)
 and Energy (kWh). The `kasa` task reads every plug every 10 s and sends on /
 off as soon as it is asked. They work in rooms, groups, automations and
-history like any other switch, and are in the one-file backup (MQTT carries
-only Z-Wave entities for now). Power strips
+history like any other switch, and are in the one-file backup and
+published over MQTT like every other hub device. Power strips
 (HS300, KP303) and Kasa bulbs are not handled yet, nor plugs on the newer
 "KLAP" firmware that turned the local protocol off.
 
