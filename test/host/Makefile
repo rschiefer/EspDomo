@@ -45,7 +45,7 @@ OBJS     := $(patsubst $(CORE)/src/%.c,$(BUILD)/core/%.o,$(CORE_SRC)) \
             $(patsubst $(TUYA)/src/%.c,$(BUILD)/tuya/%.o,$(TUYA_SRC)) \
             $(patsubst $(WEATHER)/src/%.c,$(BUILD)/weather/%.o,$(WX_SRC)) \
             $(patsubst %.c,$(BUILD)/test/%.o,$(TEST_SRC)) \
-            $(BUILD)/main/rf_govee.o \
+            $(BUILD)/main/rf_govee.o $(BUILD)/main/rf_davis.o $(BUILD)/main/rf_share.o $(BUILD)/main/rf_mc.o $(BUILD)/main/rf_ft0203.o \
             $(BUILD)/cjson/cJSON.o
 
 .PHONY: all run clean
@@ -55,7 +55,7 @@ $(BUILD)/core/%.o: $(CORE)/src/%.c $(wildcard $(CORE)/include/*.h $(CORE)/src/*.
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/main/%.o: $(ROOT)/main/%.c $(ROOT)/main/rf_govee.h
+$(BUILD)/main/%.o: $(ROOT)/main/%.c $(ROOT)/main/rf_govee.h $(ROOT)/main/rf_davis.h $(ROOT)/main/rf_share.h $(ROOT)/main/rf_mc.h $(ROOT)/main/rf_ft0203.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -I$(ROOT)/main -c $< -o $@
 

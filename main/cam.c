@@ -334,6 +334,7 @@ static void cam_task(void *arg)
             slot_t *s = slot_of(c->id);
             if (!s) continue;
             int64_t every = now - s->live < LIVE_MS ? 0 : now - s->viewed < VIEWED_MS ? VIEWED_EVERY_MS : IDLE_EVERY_MS;
+            if (c->online && c->fails && every > CAM_RETRY_MS) every = CAM_RETRY_MS; /* missed one: try again soon */
             if (s->tried && now - s->tried < every) continue;
             s->tried = now;
             cam_snapshot_path(c, now - s->live < LIVE_MS, spath, sizeof(spath));
@@ -396,6 +397,7 @@ static void cam_task(void *arg)
                 s->stuck_since = 0;
             }
             if (cam_set_result(c, !*err, err, (int64_t)time(NULL))) what = ZW_PROVIDER_STATES;
+            else if (*err && c->online) ESP_LOGI(TAG, "%s: missed a check (%s), %d in a row: trying again soon", id, err, c->fails);
             if (!*err) {
                 free(s->jpg);
                 s->jpg = jpg;

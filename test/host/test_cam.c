@@ -152,9 +152,18 @@ TEST(cam_hub_device_and_state)
     CHECK(!cam_set_result(c, true, NULL, 1001));
     CHECK(cam_state(&l, "cam_1_camera", st, sizeof(st), NULL));
     CHECK_STR(st, "idle");
-    CHECK(cam_set_result(c, false, "timed out", 1002));
+    /* one or two misses: still online (weak Wi-Fi); the third in a row: offline */
+    CHECK(!cam_set_result(c, false, "timed out", 1002));
+    CHECK(!cam_set_result(c, false, "timed out", 1003));
+    CHECK(cam_state(&l, "cam_1_camera", st, sizeof(st), NULL));
+    CHECK_STR(st, "idle");
+    CHECK(!cam_set_result(c, true, NULL, 1004)); /* an answer clears the count */
+    CHECK(!cam_set_result(c, false, "timed out", 1005));
+    CHECK(!cam_set_result(c, false, "timed out", 1006));
+    CHECK(cam_set_result(c, false, "timed out", 1007));
     CHECK(cam_state(&l, "cam_1_camera", st, sizeof(st), NULL));
     CHECK_STR(st, "unavailable");
+    CHECK(!cam_set_result(c, false, "timed out", 1008));
     CHECK_STR(c->error, "timed out");
     CHECK(!cam_state(&l, "cam_1", st, sizeof(st), NULL));
     CHECK(!cam_state(&l, "cam_10_camera", st, sizeof(st), NULL));
@@ -209,7 +218,7 @@ TEST(cam_motion_sensor)
     CHECK_STR(ids[0], "cam_1");
     CHECK(cam_state(&l, "cam_1_motion", st, sizeof(st), NULL));
     CHECK_STR(st, "off");
-    cam_set_result(c, false, "timed out", 200);
+    for (int k = 0; k < CAM_OFFLINE_FAILS; k++) cam_set_result(c, false, "timed out", 200);
     CHECK(cam_state(&l, "cam_1_motion", st, sizeof(st), NULL));
     CHECK_STR(st, "unavailable");
 

@@ -51,6 +51,7 @@ typedef struct {
     /* learnt from the camera */
     bool online;
     bool checked; /* at least one attempt was made */
+    uint8_t fails; /* failed attempts in a row (one miss isn't offline: see CAM_OFFLINE_FAILS) */
     char model[32];
     char firmware[32];
     char mac[18];
@@ -93,6 +94,10 @@ bool cam_set_info(cam_t *c, const char *query_text);
  * reply also has the network name and WPS PIN). True when the signal moved by 5 or more. */
 bool cam_set_signal(cam_t *c, const char *text, int64_t now);
 /* Online/offline after a snapshot attempt; returns true if online changed. */
+/* An online camera is shown offline only after this many failed attempts in a row: cameras on
+ * weak Wi-Fi miss one now and then (the hub then retries sooner, CAM_RETRY_MS). */
+#define CAM_OFFLINE_FAILS 3
+#define CAM_RETRY_MS 10000
 bool cam_set_result(cam_t *c, bool ok, const char *error, int64_t now);
 
 /* Motion events. cam_motion: an event with this key (false = wrong key or motion off);

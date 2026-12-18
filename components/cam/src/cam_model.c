@@ -239,6 +239,9 @@ bool cam_set_result(cam_t *c, bool ok, const char *error, int64_t now)
 {
     bool was = c->online, first = !c->checked;
     c->checked = true;
+    if (ok) c->fails = 0;
+    else if (c->fails < 255) c->fails++;
+    if (!ok && was && c->fails < CAM_OFFLINE_FAILS) return false; /* a miss: still online */
     c->online = ok;
     copy(c->error, sizeof(c->error), ok ? "" : error);
     if (ok) c->last_image = now;

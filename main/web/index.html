@@ -75,6 +75,8 @@ section.panel h2 { font-size: 15px; margin: 0 0 8px; color: var(--muted); font-w
 .modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: flex-start;
          justify-content: center; padding: 40px 12px; z-index: 10; overflow: auto; }
 .modal.show { display: flex; }
+html:has(.modal.show), html:has(.modal.show) body { overflow: hidden; }
+.modal { overscroll-behavior: contain; }
 .dialog { background: var(--card); border-radius: 14px; width: min(680px, 100%); padding: 20px 22px; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
 .dialog h3 { margin: 0 0 4px; font-size: 18px; }
 .dialog h4 { margin: 18px 0 6px; font-size: 14px; color: var(--muted); }

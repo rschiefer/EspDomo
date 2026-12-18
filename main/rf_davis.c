@@ -1,0 +1,92 @@
+#include "rf_davis.h"
+
+#include <string.h>
+
+const uint8_t davis_freq_us[DAVIS_CHANNELS][3] = {
+    {0x23, 0x0D, 0xEC}, {0x22, 0xB4, 0xFE}, {0x23, 0x12, 0xDB}, {0x23, 0x7F, 0x8A}, {0x23, 0x30, 0x82},
+    {0x22, 0xDC, 0x84}, {0x23, 0x9D, 0x31}, {0x23, 0x53, 0x16}, {0x22, 0xF5, 0x37}, {0x23, 0x66, 0xD9},
+    {0x23, 0x21, 0xAE}, {0x22, 0xC3, 0xD2}, {0x23, 0x44, 0x45}, {0x23, 0x8E, 0x5D}, {0x23, 0x04, 0x09},
+    {0x22, 0xCD, 0xB1}, {0x23, 0x3A, 0x61}, {0x23, 0x70, 0xB9}, {0x22, 0xE6, 0x65}, {0x23, 0xA7, 0x11},
+    {0x23, 0x1C, 0xBE}, {0x22, 0xBE, 0xDF}, {0x23, 0x49, 0x33}, {0x23, 0x84, 0x7E}, {0x22, 0xFA, 0x29},
+    {0x23, 0xA2, 0x21}, {0x22, 0xD7, 0x94}, {0x23, 0x2B, 0x90}, {0x23, 0x5C, 0xF6}, {0x23, 0x93, 0x4D},
+    {0x22, 0xB9, 0xF1}, {0x23, 0x08, 0xFB}, {0x23, 0x75, 0xA9}, {0x23, 0x35, 0x72}, {0x22, 0xE1, 0x75},
+    {0x23, 0x4E, 0x23}, {0x23, 0xAC, 0x03}, {0x23, 0x6B, 0xC9}, {0x22, 0xF0, 0x46}, {0x23, 0x17, 0xCD},
+    {0x23, 0x58, 0x07}, {0x22, 0xC8, 0xC2}, {0x23, 0x89, 0x6D}, {0x23, 0x3F, 0x54}, {0x22, 0xFF, 0x1B},
+    {0x23, 0x61, 0xE8}, {0x22, 0xD2, 0xA1}, {0x23, 0x7A, 0x9B}, {0x22, 0xEB, 0x56}, {0x23, 0x26, 0x9F},
+    {0x23, 0x98, 0x3E},
+};
+
+uint8_t davis_reverse(uint8_t x)
+{
+    x = (uint8_t)((x & 0xF0) >> 4 | (x & 0x0F) << 4);
+    x = (uint8_t)((x & 0xCC) >> 2 | (x & 0x33) << 2);
+    return (uint8_t)((x & 0xAA) >> 1 | (x & 0x55) << 1);
+}
+
+uint16_t davis_crc(const uint8_t *b, int n)
+{
+    uint16_t crc = 0;
+    for (int i = 0; i < n; i++) {
+        crc ^= (uint16_t)(b[i] << 8);
+        for (int k = 0; k < 8; k++) crc = (uint16_t)(crc & 0x8000 ? crc << 1 ^ 0x1021 : crc << 1);
+    }
+    return crc;
+}
+
+uint32_t davis_period_ms(int id) { return (uint32_t)(40 + id) * 1000u / 16u; }
+
+bool davis_parse(const uint8_t *raw, davis_msg_t *m)
+{
+    memset(m, 0, sizeof(*m));
+    for (int i = 0; i < DAVIS_PACKET; i++) m->b[i] = davis_reverse(raw[i]);
+    const uint8_t *b = m->b;
+    /* an all-zero packet passes a CRC that starts at 0: not a reading */
+    bool zero = true;
+    for (int i = 0; i < 8; i++) if (b[i]) zero = false;
+    if (zero || davis_crc(b, 8) != 0) return false;
+    m->id = (uint8_t)((b[0] & 7) + 1);
+    m->type = b[0] >> 4;
+    m->low_battery = (b[0] & 8) != 0;
+    m->wind_mph = b[1];
+    m->wind_dir = b[2] ? (int)(b[2] * 1.40625f + 0.3f + 0.5f) : 360;
+    switch (m->type) {
+    case 0x2:
+        m->has_cap = true;
+        m->supercap_v = (b[3] * 4 + ((b[4] & 0xC0) >> 6)) / 100.0f;
+        break;
+    case 0x4:
+        if (b[3] != 0xFF) { m->has_uv = true; m->uv = ((b[3] << 8 | b[4]) >> 6) / 50.0f; }
+        break;
+    case 0x5:
+        m->has_rate = true;
+        if (b[3] == 0xFF) m->rain_rate_inh = 0;
+        else {
+            int t = ((b[4] & 0x30) >> 4) * 250 + b[3];
+            /* seconds between bucket tips (heavy rain: sixteenths), 0.01 in a tip */
+            if (t) m->rain_rate_inh = (b[4] & 0x40) ? 576.0f / t : 36.0f / t;
+        }
+        break;
+    case 0x6:
+        if (b[3] != 0xFF) { m->has_solar = true; m->solar_wm2 = ((b[3] << 8 | b[4]) >> 6) * 1.757936f; }
+        break;
+    case 0x8:
+        m->has_temp = true;
+        m->temp_f = (int16_t)(b[3] << 8 | b[4]) / 160.0f;
+        break;
+    case 0x9:
+        m->has_gust = true;
+        m->gust_mph = b[3];
+        break;
+    case 0xA:
+        m->has_hum = true;
+        m->humidity = (((b[4] >> 4) << 8) + b[3]) / 10.0f;
+        break;
+    case 0xE:
+        m->has_rain = true;
+        m->rain_tips = b[3] & 0x7F;
+        break;
+    default:
+        break;
+    }
+    return true;
+}

@@ -988,11 +988,51 @@ and signal. They are remembered across restarts and show up in Home
 Assistant like every other device. Govee's 900 MHz sensors (H5059) can't be
 heard by a 433 MHz radio.
 
+Signals are read as pulse width (PWM), pulse position (PPM) or Manchester
+(pulses and gaps of one and two half-bits; decoded as rtl_433 does, a fall
+mid-bit = 1), so an unknown sensor's hex is its real bits.
+
+**Cotech FT0203 / 18-3676 anemometer** (wind only, Manchester, a frame every
+16 s; checked against a real frame by its CRC). The first one heard appears as
+`rf433_wind_<id>` "Anemometer": wind speed and gust (mph), direction, a
+low-battery sensor and signal. Its id changes with its batteries, so another
+id replaces it once the old one has been quiet for a day.
+
 ```
 GET  /api/diag/rf433[?raw]      {"running","rssi_dbm","noise_floor_dbm","state","signals_total","noise_bursts",
                                  "signals":[{modulation,bits,hex,rssi,pulses,repeats,short,long,gap}],"govee":[...],
-                                 "latest_pulses_us"? (with ?raw)}
+                                 "anemometer"?, with ?raw: "latest_pulses_us" and "recent_bursts" (the last
+                                 six whole bursts that held a signal, as heard: for working out new sensors)}
 POST /api/diag/rfprobe          looks for a CC1101 on the free pins and reports where it is (409 while listening)
+```
+
+**Davis weather station** (Vantage Vue / Vantage Pro2 outdoor unit, North
+American 915 MHz). The same CC1101 shares its time between the bands
+(`rf_share.c`): the station sends one packet every (40 + id) / 16 s, each on
+the next of 51 channels, so once the hub has heard one it knows when and
+where the next comes. It leaves 433.92 MHz only for a short window around each
+(a few percent of the time), and gives a window up to a 433 MHz signal that is
+arriving at that moment (never more than three in a row). Until it has heard
+the station (after a restart, or when the station went quiet for about two
+minutes) it searches in bursts whose channels are chosen so that together
+they cover every timing the station could have: two thirds of the time on
+915 MHz for the first ten minutes (found in about two minutes on average),
+then a sixth. Sensors that send at random times (leak, door) are heard only on
+433 MHz, so they stay on the band the radio comes back to.
+
+The first station a search finds is remembered and appears as a hub device,
+`rf433_davis_<id>` "Weather station": temperature, humidity, wind speed, gust
+and direction, rain (inches since the hub started; Home Assistant's
+`total_increasing` handles the restarts), rain rate, a low-battery sensor and
+signal. A CC1101 board made for 433 MHz hears the station much more weakly
+than a 915 MHz one would (about -95 dBm here, still decoded).
+
+```
+GET  /api/diag/davis            {"sharing","station","mode","band_now","percent_on_915","windows","caught","missed",
+                                 "given_to_433","searches","packets","good","stations":[...],"recent":[...]}
+POST /api/diag/davis/share?on=1 share the radio with the station (on=0: 433 MHz only)
+POST /api/diag/davis?minutes=N[&channel=C][&loose=1]  search by hand: 915 MHz only for N minutes
+POST /api/diag/davis/stop       end a search by hand
 ```
 
 ### 802.15.4 radio (ESP32-C6, optional, on the USB hub)

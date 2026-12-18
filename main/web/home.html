@@ -217,6 +217,9 @@ details#edSettings summary { cursor: pointer; font-weight: 600; margin-bottom: 6
 .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; align-items: center;
            justify-content: center; z-index: 20; padding: 16px; }
 .overlay.show { display: flex; }
+/* while a dialog is open the page behind it doesn't scroll: a swipe scrolls the dialog, or nothing */
+html:has(.overlay.show:not(.page)), html:has(.overlay.show:not(.page)) body { overflow: hidden; }
+.overlay, .panel { overscroll-behavior: contain; }
 .panel { background: var(--card); border-radius: 14px; padding: 18px 20px; width: min(480px, 100%);
          max-height: 90vh; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
 .panel h3 { margin: 0; font-size: 17px; }

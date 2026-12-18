@@ -416,6 +416,25 @@ int diag_api(const char *method, const char *path, const char *query, char **out
     }
     if (get && !strcmp(path, "/api/diag/usb")) return reply(out, 200, usbinfo_json());
     if (get && !strcmp(path, "/api/diag/rf433")) return reply(out, 200, rf433_json(query && strstr(query, "raw")));
+    /* the Davis weather station: GET what was heard; POST ?minutes=N[&channel=C][&loose=1] to look */
+    if (get && !strcmp(path, "/api/diag/davis")) return reply(out, 200, rf433_davis_json());
+    if (!get && !strcmp(path, "/api/diag/davis/stop")) {
+        rf433_davis_stop();
+        return reply(out, 200, cJSON_CreateString("stopping"));
+    }
+    /* ?on=1: share the radio with the station (433 MHz most of the time, 915 MHz around its packets) */
+    if (!get && !strcmp(path, "/api/diag/davis/share")) {
+        esp_err_t e = rf433_davis_share(!(query && strstr(query, "on=0")));
+        if (e != ESP_OK) return reply(out, 409, cJSON_CreateString("no CC1101 radio running"));
+        return reply(out, 200, cJSON_CreateString(query && strstr(query, "on=0") ? "433 MHz only" : "sharing"));
+    }
+    if (!get && !strcmp(path, "/api/diag/davis")) {
+        const char *q = query ? strstr(query, "minutes=") : NULL, *c = query ? strstr(query, "channel=") : NULL;
+        esp_err_t e = rf433_davis_hunt(q ? atoi(q + 8) : 10, c ? atoi(c + 8) : -1, query && strstr(query, "loose=1"));
+        if (e == ESP_ERR_INVALID_STATE) return reply(out, 409, cJSON_CreateString("no CC1101 radio running"));
+        if (e != ESP_OK) return reply(out, 400, cJSON_CreateString("minutes 1-240, channel 0-50"));
+        return reply(out, 202, cJSON_CreateString("looking"));
+    }
 #if CONFIG_HEAP_TRACING_STANDALONE
     /* which code allocates internal RAM (a debugging build only): ?start, then ?stop */
     if (get && !strcmp(path, "/api/diag/trace")) {
