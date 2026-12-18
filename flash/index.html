@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Install ESPDomo on an ESP32-S3 from your browser</title>
+<meta name="description" content="Flash ESPDomo onto an ESP32-S3 N16R8 board straight from Chrome or Edge over USB. No tools to install.">
+<link rel="canonical" href="https://espdomo.com/flash/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Install ESPDomo from your browser">
+<meta property="og:description" content="Flash ESPDomo onto an ESP32-S3 N16R8 board straight from Chrome or Edge over USB.">
+<meta property="og:url" content="https://espdomo.com/flash/">
+<meta property="og:image" content="https://espdomo.com/og-image.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2314284b'/%3E%3Ctext x='32' y='40' text-anchor='middle' font-family='monospace' font-size='20' font-weight='700' fill='%23ffffff'%3EESP%3C/text%3E%3C/svg%3E">
+<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-W41E0J4ZW5"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-W41E0J4ZW5');
+</script>
+<!-- ESP Web Tools (Apache-2.0), pinned: https://github.com/esphome/esp-web-tools -->
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+<style>
+:root{
+  --bg:#fafbfc; --bg2:#edf1f6; --panel:#ffffff; --ink:#14284b; --muted:#51637a; --line:#d8e0ea;
+  --accent:#2563a8; --accent-ink:#ffffff; --accent-soft:#e4edf8; --amber:#b45309;
+  --radius:18px;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#081120; --bg2:#0d1a30; --panel:#14284b; --ink:#f3f5f7; --muted:#9db1c9; --line:#2a4066; --accent:#7fb0e6; --accent-ink:#081426; --accent-soft:#1d355f; --amber:#fbbf24; }
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.6}
+a{color:var(--accent)}
+.mono,code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+code{font-size:.92em;background:var(--bg2);border:1px solid var(--line);border-radius:6px;padding:1px 5px}
+.wrap{max-width:820px;margin:0 auto;padding:0 20px}
+.topbar{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.topbar-in{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.02em;font-size:18px;color:var(--ink);text-decoration:none}
+.brand-mark{width:34px;height:34px;border-radius:9px;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-family:ui-monospace,monospace;font-size:11px;font-weight:600}
+.nav{display:flex;gap:4px;align-items:center}
+.nav a{color:var(--muted);text-decoration:none;font-size:14px;font-weight:500;padding:10px}
+.nav a:hover{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:999px;padding:11px 18px;font-weight:600;font-size:15px;text-decoration:none;border:1px solid transparent;cursor:pointer;min-height:44px;font-family:inherit}
+.btn-teal{background:var(--accent);color:var(--accent-ink)}
+.btn-ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.eyebrow{font-family:ui-monospace,monospace;font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:600}
+h1{font-size:clamp(32px,4.6vw,48px);line-height:1.05;letter-spacing:-.035em;margin:12px 0 14px}
+h2{font-size:22px;letter-spacing:-.02em;margin:0 0 10px}
+.lede{font-size:18px;color:var(--muted);margin:0 0 8px;max-width:60ch}
+section{padding:26px 0 6px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:22px}
+.install{display:flex;flex-direction:column;gap:14px;align-items:flex-start}
+.facts{display:flex;flex-wrap:wrap;gap:8px}
+.fact{font-family:ui-monospace,monospace;font-size:12.5px;padding:6px 10px;border:1px solid var(--line);border-radius:999px;background:var(--bg2);color:var(--muted)}
+.fact b{color:var(--ink);font-weight:600}
+.warn{border-left:4px solid var(--amber);background:var(--bg2);border-radius:10px;padding:12px 14px;font-size:15px}
+ol,ul{padding-left:22px;margin:8px 0}
+li{margin:6px 0}
+.muted{color:var(--muted);font-size:14px}
+.unsupported{display:none}
+footer{border-top:1px solid var(--line);margin-top:36px;padding:20px 0 28px;color:var(--muted);font-size:14px}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <a class="brand" href="/"><span class="brand-mark">ESP</span> ESPDomo</a>
+    <nav class="nav" aria-label="Site">
+      <a href="/">Home</a>
+      <a href="https://github.com/rschiefer/EspDomo" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section style="padding-top:40px">
+    <div class="eyebrow">Install from your browser</div>
+    <h1>Put ESPDomo on your <span style="white-space:nowrap">ESP32-S3</span></h1>
+    <p class="lede">Plug the board into this computer with a USB cable and press Install. Nothing to download or set up: Chrome or Edge talks to the board directly.</p>
+  </section>
+
+  <section>
+    <div class="card install">
+      <div class="facts">
+        <span class="fact">Version <b>0.3.0</b></span>
+        <span class="fact">Board <b>ESP32-S3 N16R8</b> (16 MB flash, 8 MB PSRAM)</span>
+        <span class="fact">Browser <b>Chrome or Edge</b> on a computer</span>
+      </div>
+      <esp-web-install-button manifest="manifest.json">
+        <button slot="activate" class="btn btn-teal">Install ESPDomo</button>
+        <span slot="unsupported" class="warn" style="display:block">This browser can't talk to USB devices. Open this page in <b>Chrome</b> or <b>Edge</b> on a Windows, Mac, Linux or ChromeOS computer (not a phone, not Firefox or Safari).</span>
+        <span slot="not-allowed" class="warn" style="display:block">The browser only allows USB access on a secure page. Open <a href="https://espdomo.com/flash/">https://espdomo.com/flash/</a>.</span>
+      </esp-web-install-button>
+      <p class="muted" style="margin:0">Takes about a minute. The board restarts into ESPDomo when it's done.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Before you press Install</h2>
+    <ol>
+      <li><b>Use the right board.</b> This build is for an ESP32-S3 with <b>16 MB flash and 8 MB octal PSRAM</b> (N16R8), like the ESP32-S3-DevKitC-1 N16R8. Other memory sizes won't start.</li>
+      <li><b>Use the port labelled UART</b> (or COM). The other port, labelled USB, is where the Z-Wave stick's USB hub goes later.</li>
+      <li><b>Use a data cable.</b> Some USB-C cables only charge. If the board doesn't show up in the list, try another cable.</li>
+      <li><b>Windows only:</b> if no port shows up, install the board's USB-serial driver (CH343 from WCH, or CP210x from Silicon Labs, depending on the board), then reload this page.</li>
+      <li><b>Board not detected?</b> Hold the <b>BOOT</b> button, press and release <b>RESET</b> (or RST), then release BOOT, and try again.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>New board, or updating a hub you already use?</h2>
+    <div class="warn">
+      <b>New board:</b> when asked, choose <b>Erase device</b>. That gives a clean start.<br>
+      <b>A hub you already use:</b> <b>don't erase</b>. Erasing wipes the hub's Wi-Fi, devices, names, rooms, automations and keys. Easier still: skip the cable and update over Wi-Fi in the hub's <b>Settings → Backup → Firmware update</b> with
+      <a href="firmware/0.3.0/espdomo.bin" download>espdomo.bin (0.3.0)</a>. Take a backup first (same page).
+    </div>
+  </section>
+
+  <section>
+    <h2>After it's installed</h2>
+    <ol>
+      <li>The board opens its own Wi-Fi network named <code>EspDomo-XXXX</code>. Join it from a phone or laptop; the password is <code>zwavesetup</code>.</li>
+      <li>Open <code>http://192.168.4.1</code> and go to <b>Settings → Wi-Fi</b>. Enter your home Wi-Fi.</li>
+      <li>The board restarts and joins your network. Open <a href="http://espdomo.local">http://espdomo.local</a>.</li>
+      <li>Connect a powered USB hub to the board's <b>USB</b> port (with an OTG adapter) and plug the Zooz ZST39 Z-Wave stick into it. The full setup is in the <a href="https://github.com/rschiefer/EspDomo#hardware-setup" target="_blank" rel="noopener">README</a>.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>What gets written</h2>
+    <p class="muted">The same files as <code>idf.py flash</code>, built from the source on GitHub:</p>
+    <ul class="muted mono" style="font-size:13px">
+      <li>0x0 bootloader.bin</li>
+      <li>0x8000 partition-table.bin</li>
+      <li>0x19000 ota_data_initial.bin</li>
+      <li>0x20000 espdomo.bin (the hub)</li>
+    </ul>
+    <p class="muted">ESPDomo is MIT licensed. The firmware includes ESP-IDF (Apache-2.0), Eclipse Mosquitto (EPL-2.0 / EDL-1.0), MicroLink (MIT) and Espressif components (Apache-2.0); their licenses are in the <a href="https://github.com/rschiefer/EspDomo" target="_blank" rel="noopener">repository</a>. The installer is <a href="https://github.com/esphome/esp-web-tools" target="_blank" rel="noopener">ESP Web Tools</a> (Apache-2.0).</p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap" style="display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap">
+    <span>ESPDomo, a small, self-contained smart-home hub on an ESP32-S3. MIT License.</span>
+    <span><a href="/">espdomo.com</a> &nbsp;·&nbsp; <a href="https://github.com/rschiefer/EspDomo" target="_blank" rel="noopener">GitHub</a></span>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "ESPDomo",
+  "version": "0.3.0",
+  "new_install_prompt_erase": true,
+  "new_install_improv_wait_time": 0,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        { "path": "firmware/0.3.0/bootloader.bin", "offset": 0 },
+        { "path": "firmware/0.3.0/partition-table.bin", "offset": 32768 },
+        { "path": "firmware/0.3.0/ota_data_initial.bin", "offset": 102400 },
+        { "path": "firmware/0.3.0/espdomo.bin", "offset": 131072 }
+      ]
+    }
+  ]
+}
