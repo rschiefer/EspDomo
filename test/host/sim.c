@@ -657,8 +657,11 @@ static void node_handle(sim_t *s, sim_node_t *n, uint8_t ep, const uint8_t *d, u
             if (type == 5) {
                 r[2] = 5; r[3] = 0x01; r[4] = n->humidity; rl = 5; /* precision 0, scale 0 (%), size 1 */
             } else {
-                r[2] = 1; r[3] = 0x22; /* precision 1, scale 0 (C), size 2 */
-                r[4] = (uint8_t)(n->temp_x10 >> 8); r[5] = (uint8_t)n->temp_x10; rl = 6;
+                /* answers in the scale asked for, like real sensors: 0 °C, 1 °F */
+                bool f = len >= 4 && ((d[3] >> 3) & 3) == 1;
+                int t = f ? n->temp_x10 * 9 / 5 + 320 : n->temp_x10;
+                r[2] = 1; r[3] = f ? 0x2A : 0x22; /* precision 1, scale 0 (C) or 1 (F), size 2 */
+                r[4] = (uint8_t)(t >> 8); r[5] = (uint8_t)t; rl = 6;
             }
         }
         break;

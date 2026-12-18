@@ -1187,6 +1187,36 @@ TEST(ctrl_sleeping_values_persisted)
     h_deinit(h);
 }
 
+/* A sensor set to °F reports in °F by itself; refreshing it must ask in °F too, or the
+ * unit flips between °C and °F and Home Assistant reads one as the other. */
+TEST(ctrl_sensor_refresh_keeps_reported_scale)
+{
+    harness_t *h = setup();
+    sim_node_t *s = sim_add_sensor(&h->sim, 3);
+    CHECK(h_start_ready(h));
+    h_run(h, 2000);
+    sim_wake_up(&h->sim, s);
+    h_run(h, 10000);
+    zw_node_t *n = zw_ctrl_node(&h->ctrl, 3);
+    CHECK(n != NULL);
+    if (!n) return;
+    const zw_value_t *t = zw_node_value(n, 0, CC_SENSOR_MULTILEVEL, 1, 0);
+    CHECK(t && t->scale == 0 && t->value == 215); /* nothing known yet: asked in °C */
+
+    uint8_t rep[] = {CC_SENSOR_MULTILEVEL, 0x05, 0x01, 0x2A, 0x02, 0x72}; /* 62.6 °F, on its own */
+    sim_send_report(&h->sim, s, 0, rep, sizeof(rep));
+    h_run(h, 1000);
+    CHECK(t->scale == 1 && t->value == 626);
+
+    CHECK_EQ(zw_ctrl_refresh(&h->ctrl, 3), ZW_OK);
+    sim_wake_up(&h->sim, s);
+    h_run(h, 10000);
+    t = zw_node_value(n, 0, CC_SENSOR_MULTILEVEL, 1, 0);
+    CHECK(t && t->scale == 1);   /* still °F */
+    CHECK(t && t->value == 707); /* 21.5 °C asked for in °F */
+    h_deinit(h);
+}
+
 TEST(ctrl_color_bulb)
 {
     harness_t *h = setup();

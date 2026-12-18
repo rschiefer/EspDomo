@@ -100,6 +100,7 @@ static uint32_t s_dropped, s_published, s_sets, s_sets_dropped;
 /* Per node: which value slots have had their discovery config published (driver task only). */
 static EXT_RAM_BSS_ATTR uint64_t s_announced[MAX_NODE_ID];
 static EXT_RAM_BSS_ATTR uint8_t s_avail[MAX_NODE_ID]; /* published availability: 0 none, 1 online, 2 offline */
+static EXT_RAM_BSS_ATTR uint64_t s_ann_scale[MAX_NODE_ID][2]; /* 2 bits per value: the scale (unit) it was announced with */
 static EXT_RAM_BSS_ATTR uint32_t s_devsig[MAX_NODE_ID]; /* zw_mqtt_device_signature of the announced configs */
 static EXT_RAM_BSS_ATTR uint8_t s_extras[MAX_NODE_ID];  /* node diagnostics/buttons announced */
 static EXT_RAM_BSS_ATTR uint8_t s_diag_st[MAX_NODE_ID]; /* published diag: status + 1 (0 = none) */
@@ -252,6 +253,8 @@ static void announce(zw_ctrl_t *c, const zw_node_t *n, const zw_value_t *v)
     bool ok = s && push(topic, s, strlen(s), true);
     if (ok) {
         s_announced[n->info.id] |= 1ull << idx;
+        uint64_t *sc = &s_ann_scale[n->info.id][idx / 32];
+        *sc = (*sc & ~(3ull << (idx % 32 * 2))) | ((uint64_t)(v->scale & 3) << (idx % 32 * 2));
         s_devsig[n->info.id] = device_sig(c, n);
     }
     free(s);
@@ -334,6 +337,12 @@ static void publish_avail(const zw_node_t *n, bool force)
 static void publish_value(zw_ctrl_t *c, const zw_node_t *n, const zw_value_t *v, bool live)
 {
     char topic[96], payload[24];
+    /* The device switched units (a sensor set from °C to °F): Home Assistant reads the number in
+     * the unit it was told, so tell it again before the new value goes out. */
+    int idx = (int)(v - n->values);
+    if (n->info.id < MAX_NODE_ID && idx >= 0 && idx < 64 && (s_announced[n->info.id] >> idx) & 1 &&
+        ((s_ann_scale[n->info.id][idx / 32] >> (idx % 32 * 2)) & 3) != (uint64_t)(v->scale & 3))
+        s_announced[n->info.id] &= ~(1ull << idx);
     announce(c, n, v);
     bool retained = zw_mqtt_value_retained(v);
     if (!retained && !live) return; /* never replay an old key press */

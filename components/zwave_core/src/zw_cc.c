@@ -150,7 +150,11 @@ static void handle_sensor_ml(zw_ctrl_t *c, zw_node_t *n, uint8_t ep, const uint8
             for (int b = 0; b < 8 && queued < 8; b++) {
                 if (d[i] & (1 << b)) {
                     uint8_t type = (uint8_t)((i - 2) * 8 + b + 1);
-                    uint8_t get[] = {CC_SENSOR_MULTILEVEL, SENSOR_ML_GET, type, 0x00};
+                    /* ask in the scale the sensor reports in by itself (a sensor set to °F
+                     * answers a plain Get in °C otherwise, and the unit flips back and forth) */
+                    const zw_value_t *had = zw_node_value(n, ep, CC_SENSOR_MULTILEVEL, type, 0);
+                    uint8_t get[] = {CC_SENSOR_MULTILEVEL, SENSOR_ML_GET, type,
+                                     (uint8_t)(had ? (had->scale & 3) << 3 : 0x00)};
                     node_send(c, n, ep, get, sizeof(get), CC_SENSOR_MULTILEVEL, SENSOR_ML_REPORT, NULL,
                               NULL);
                     queued++;
